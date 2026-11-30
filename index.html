@@ -402,6 +402,53 @@
     font-weight:900; line-height:1.08; word-break:break-all; color:#000; }
   .qr-cell .qr-cap{ font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; font-size:9pt;
     color:#000; margin-top:2.5mm; letter-spacing:.05em; }
+  /* ---- 商品條碼板 ---- */
+  .lbl-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
+  .lbl-tabs button.on{background:var(--accent,#3c78d8);color:#fff;border-color:transparent;}
+  .lbl-pane{display:none;margin-bottom:8px;}
+  .lbl-pane.on{display:block;}
+  .lbl-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--border);}
+  .lbl-row img, .lbl-row .noimg{width:40px;height:40px;object-fit:cover;border-radius:4px;flex:none;background:var(--panel2);}
+  .lbl-row .noimg{display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--muted);}
+  .lbl-row .t{flex:1;min-width:0;font-size:13px;line-height:1.35;}
+  .lbl-row .t .s{color:var(--muted);font-size:12px;}
+  .lbl-row .t .warn{color:#d98324;font-size:12px;}
+  .lbl-row input.qty{width:54px;text-align:center;}
+  .lbl-list{max-height:34vh;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-sm);}
+  #lblPick{max-height:30vh;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:8px;}
+  #lblPick label.lbl-row{cursor:pointer;}
+  #lblPrintArea{ display:none; }
+  .lb-sheet{ width:210mm; height:296.6mm; overflow:hidden; display:grid; background:#fff;
+    break-after:page; page-break-after:always; }
+  .lb-sheet:last-child{ break-after:auto; page-break-after:auto; }
+  .lb-sheet.L{ grid-template-columns:105mm 105mm; grid-template-rows:repeat(5, 59.32mm); }
+  .lb-sheet.S{ grid-template-columns:70mm 70mm 70mm; grid-template-rows:repeat(7, 42.37mm); }
+  .lb-cell{ box-sizing:border-box; overflow:hidden; color:#000; background:#fff;
+    display:grid; font-family:"Noto Sans TC","Microsoft JhengHei",Arial,sans-serif; }
+  .lb-cell.cut{ outline:0.2mm dashed #999; outline-offset:-0.1mm; }
+  .L .lb-cell{ padding:4mm 5mm; grid-template-columns:36mm 1fr; grid-template-rows:1fr 15mm; column-gap:4mm; row-gap:2mm; }
+  .S .lb-cell{ padding:2.5mm 3mm; grid-template-columns:20mm 1fr; grid-template-rows:1fr 10.5mm; column-gap:2.5mm; row-gap:1.2mm; }
+  .lb-img{ width:100%; height:100%; object-fit:contain; display:block; }
+  .lb-noimg{ border:0.2mm solid #bbb; display:flex; align-items:center; justify-content:center; color:#888; font-size:8pt; }
+  .lb-txt{ min-width:0; display:flex; flex-direction:column; overflow:hidden; }
+  .lb-name{ font-weight:700; line-height:1.2; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .lb-spec{ line-height:1.2; margin-top:0.8mm; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .lb-price{ margin-top:auto; font-weight:900; line-height:1.05; white-space:nowrap; }
+  .lb-price .orig{ font-weight:400; text-decoration:line-through; margin-left:1.5mm; }
+  .lb-sku{ font-family:ui-monospace,Menlo,Consolas,monospace; line-height:1.1; margin-top:0.8mm; word-break:break-all; }
+  .lb-bar{ grid-column:1 / span 2; min-width:0; display:flex; flex-direction:column; align-items:center; }
+  .lb-bar svg{ flex:1; min-height:0; display:block; }
+  .lb-code{ font-family:ui-monospace,Menlo,Consolas,monospace; line-height:1; letter-spacing:.08em; }
+  .L .lb-name{ font-size:11pt; } .L .lb-spec{ font-size:9pt; } .L .lb-price{ font-size:20pt; }
+  .L .lb-price .orig{ font-size:9pt; } .L .lb-sku{ font-size:8.5pt; } .L .lb-code{ font-size:8pt; margin-top:0.6mm; }
+  .S .lb-name{ font-size:7.5pt; } .S .lb-spec{ font-size:6.5pt; } .S .lb-price{ font-size:13pt; }
+  .S .lb-price .orig{ font-size:6.5pt; } .S .lb-sku{ font-size:6pt; } .S .lb-code{ font-size:6pt; margin-top:0.3mm; }
+  @media print{
+    body.printing-lbl > *:not(#lblPrintArea){ display:none !important; }
+    body.printing-lbl{ background:#fff !important; margin:0 !important; padding:0 !important; }
+    body.printing-lbl #lblPrintArea{ display:block; }
+    .lb-cell, .lb-sheet{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  }
   @media print{
     body.printing-qr > *:not(#qrPrintArea){ display:none !important; }
     body.printing-qr{ background:#fff !important; margin:0 !important; padding:0 !important; }
@@ -641,6 +688,80 @@
         <p class="hint" style="margin:14px 0 8px;">不是的話，點你的名字：</p>
       </div>
       <div class="op-grid" id="opGrid"></div>
+    </div>
+  </div>
+
+  <div class="confirm-mask" id="lblMask">
+    <div class="confirm-box" style="max-width:640px;">
+      <h3>列印商品條碼板</h3>
+      <p class="hint" style="margin-top:0;">每張印：規格圖、條碼、貨號、主品名、規格、價格。四種方式加入，可以混著用、一組一組加；
+        同一個貨號只會出現一次。</p>
+      <div class="lbl-tabs">
+        <button type="button" class="btn gray sm on" data-lbl-tab="scan">掃條碼</button>
+        <button type="button" class="btn gray sm" data-lbl-tab="search">搜尋</button>
+        <button type="button" class="btn gray sm" data-lbl-tab="sib">同款不同規格</button>
+        <button type="button" class="btn gray sm" data-lbl-tab="loc">指定儲位</button>
+      </div>
+      <div class="lbl-pane on" id="lblPaneScan">
+        <input id="lblScanInput" class="scan-input" type="text" placeholder="掃商品條碼，或打貨號" autocomplete="off">
+        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;">
+          <input type="checkbox" id="lblScanSib"> 連同這個商品的其他規格一起列出來（可勾選要印哪些）</label>
+      </div>
+      <div class="lbl-pane" id="lblPaneSearch">
+        <div class="scan-row">
+          <input id="lblSearchInput" class="scan-input" type="text" placeholder="例如 2076262A36＊ 或 ＊頭巾＊" autocomplete="off">
+          <button class="btn sm" id="lblSearchGo" style="white-space:nowrap;">搜尋</button>
+        </div>
+        <p class="hint" style="margin:4px 0 0;"><b>＊</b>＝任何字；不打＊就是「包含」。品號、品名都搜得到。</p>
+      </div>
+      <div class="lbl-pane" id="lblPaneSib">
+        <div class="scan-row">
+          <input id="lblSibInput" class="scan-input" type="text" placeholder="掃一件或打貨號，列出同款所有規格" autocomplete="off">
+          <button class="btn sm" id="lblSibGo" style="white-space:nowrap;">找同款</button>
+        </div>
+        <p class="hint" style="margin:4px 0 0;">加完一組再掃下一個商品，就是第二組。</p>
+      </div>
+      <div class="lbl-pane" id="lblPaneLoc">
+        <div class="scan-row">
+          <input id="lblLocInput" class="scan-input" type="text" placeholder="掃儲位 QR 標籤，或打儲位（例 A04-3、B11）" autocomplete="off">
+          <button class="btn sm" id="lblLocGo" style="white-space:nowrap;">查這格</button>
+        </div>
+      </div>
+      <div id="lblPickWrap" style="display:none;">
+        <div class="row" style="justify-content:space-between;align-items:center;margin:4px 0 6px;gap:6px;flex-wrap:wrap;">
+          <span class="hint" id="lblPickHint" style="margin:0;"></span>
+          <span style="display:flex;gap:6px;">
+            <button type="button" class="btn gray sm" id="lblPickAll">全選</button>
+            <button type="button" class="btn gray sm" id="lblPickNone">全不選</button>
+            <button type="button" class="btn sm" id="lblPickAdd">加入勾選的</button>
+          </span>
+        </div>
+        <div id="lblPick"></div>
+      </div>
+      <div class="row" style="justify-content:space-between;align-items:center;margin:6px 0;">
+        <b id="lblStat">要印的商品：0 種</b>
+        <button type="button" class="btn gray sm" id="lblClear">清空</button>
+      </div>
+      <div class="lbl-list" id="lblList"></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px;align-items:flex-end;">
+        <label class="field" style="flex:1.4;min-width:150px;margin-bottom:0;"><span>尺寸</span>
+          <select id="lblSize">
+            <option value="L">大：A4 一張 10 格（105×59.4mm）</option>
+            <option value="S">小：A4 一張 21 格（70×42.4mm）</option>
+          </select></label>
+        <label class="field" style="flex:1.4;min-width:150px;margin-bottom:0;"><span>價格</span>
+          <select id="lblPrice">
+            <option value="both">有特惠印特惠價（旁邊小字原價）</option>
+            <option value="list">只印定價</option>
+          </select></label>
+        <label class="field" style="flex:0.8;min-width:90px;margin-bottom:0;"><span>從第幾格開始</span><select id="lblStart"></select></label>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;">
+        <input type="checkbox" id="lblCutLine"> 印裁切虛線</label>
+      <div class="row" style="margin-top:12px;">
+        <button class="btn gray" id="lblClose">關閉</button>
+        <button class="btn" id="lblPrintBtn">列印</button>
+      </div>
     </div>
   </div>
 
@@ -1043,6 +1164,7 @@
         <button class="btn gray block" id="btnClearLoc" style="margin-top:8px;">🧹 清空儲位</button>
         <button class="btn gray block" id="btnPriceQuery" style="margin-top:8px;">💰 查詢售價</button>
         <button class="btn gray block" id="btnQrGen" style="margin-top:8px;">🏷️ 產生儲位 QR 標籤</button>
+        <button class="btn gray block" id="btnLabelGen" style="margin-top:8px;">🖨️ 列印商品條碼板</button>
       </div>
 
       <div class="card" id="locBatchBox" style="display:none;">
@@ -1274,6 +1396,8 @@ const LS = {
   barcodePatch: 'ssz_barcode_patch',
   // 操作人員確認：今天確認過的是誰、最後一次有人碰這台的時間、最近用過的人（排在前面）
   opConfirm: 'ssz_op_confirm', lastActivity: 'ssz_last_activity', recentStaff: 'ssz_recent_staff',
+  // 商品條碼板：要印的清單（關掉視窗、重新整理都還在）
+  labelList: 'ssz_label_list',
   // 待送出的調撥驗收掃描，跟 pickQueue 同樣道理：關掉分頁/斷線也不會掉，開起來繼續送
   transferQueue: 'ssz_transfer_queue',
   // 上一次拿到的待驗收清單。進調撥頁先畫這份，不用空等一趟網路（見 showTransferCache_）
@@ -5204,6 +5328,393 @@ async function qrPrint(){
   window.print();
 }
 
+// ============================================================
+// 商品條碼板
+// ============================================================
+// 一張板子：規格圖、條碼、貨號、主品名、規格、價格。
+// 文字和價格來自 ERP 庫存表（後端 getLabelInfo）；圖片和條碼前端本來就有（productImages／
+// specImages、barcodeMap），不用再跟後端要一次。
+let lblItems = loadJSON(LS.labelList, []);   // [{sku, qty, baseName, spec, listPrice, specialPrice, notFound}]
+let lblPickCands = [];                       // 選單上目前列出的候選 [{sku, baseName, spec, sub, checked}]
+let lblTab = 'scan';
+let _barLibPromise = null;
+function loadBarcodeLib(){
+  if(window.JsBarcode) return Promise.resolve();
+  if(_barLibPromise) return _barLibPromise;
+  _barLibPromise = new Promise(function(resolve, reject){
+    const sc = document.createElement('script');
+    sc.src = 'jsbarcode.js';
+    sc.onload = function(){ resolve(); };
+    sc.onerror = function(){ _barLibPromise = null; reject(new Error('條碼函式庫載入失敗，請確認網路後再試')); };
+    document.head.appendChild(sc);
+  });
+  return _barLibPromise;
+}
+function lblSave_(){ saveJSON(LS.labelList, lblItems); }
+
+// 一個貨號要印哪個條碼：國際碼優先（EAN-13 → UPC-A → EAN-8，而且檢查碼要對），
+// 都沒有就印貨號本身（Code 128，掃描槍一樣掃得到、系統也認得貨號）。
+// barcodeMap 是「條碼 → 貨號」，這裡反過來找；同一個碼的 12／13／14 碼寫法都在裡面，挑最標準的那個。
+function lblBarcodeFor(sku){
+  const codes = [];
+  Object.keys(barcodeMap).forEach(function(code){
+    const list = barcodeMap[code];
+    if(list && list.indexOf(sku) >= 0) codes.push(code);
+  });
+  const rank = function(c){
+    if(/^\d{13}$/.test(c) && gtinCheckOk(c)) return c.charAt(0) === '0' ? 1 : 0;   // 0 開頭的 13 碼多半是 UPC 補 0
+    if(/^\d{12}$/.test(c) && gtinCheckOk(c)) return 1.5;
+    if(/^\d{8}$/.test(c) && gtinCheckOk(c)) return 2;
+    if(/^\d+$/.test(c)) return 3;
+    return 4;
+  };
+  codes.sort(function(a, b){ return rank(a) - rank(b) || (a < b ? -1 : 1); });
+  if(codes.length) return {code: codes[0], format: lblFormatFor_(codes[0])};
+  return {code: sku, format: 'CODE128', isSku: true};
+}
+function lblFormatFor_(code){
+  if(/^\d{13}$/.test(code) && gtinCheckOk(code)) return 'EAN13';
+  if(/^\d{12}$/.test(code) && gtinCheckOk(code)) return 'UPC';
+  if(/^\d{8}$/.test(code) && gtinCheckOk(code)) return 'EAN8';
+  return 'CODE128';
+}
+// 畫一個條碼的 SVG 字串。數字另外用文字印在下面（JsBarcode 自己的字會跟著拉伸變形）。
+// 條寬固定（moduleMm＝最細一條幾公釐），不是撐滿整格：EAN-13 標準是 0.33mm，
+// 撐滿 95mm 等於放大三倍，近距離的手持掃描槍一次掃不完整；短的貨號撐滿則會變成幾條粗黑柱。
+// 左右各留 10 條寬的空白（靜區），掃描槍要靠這段空白找到條碼的頭尾。
+// 格子不夠寬時才整體縮小（max-width），粗細比例不變，一樣掃得到。
+function lblBarcodeSvg(code, format, moduleMm){
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const opts = {format: format, displayValue: false, margin: 20, height: 60, width: 2, background: '#ffffff', lineColor: '#000000'};
+  try{ window.JsBarcode(svg, code, opts); }
+  catch(err){
+    try{ opts.format = 'CODE128'; window.JsBarcode(svg, code, opts); }catch(e2){ return ''; }
+  }
+  const w = svg.getAttribute('width'), h = svg.getAttribute('height');
+  svg.setAttribute('viewBox', '0 0 ' + parseFloat(w) + ' ' + parseFloat(h));
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.removeAttribute('width'); svg.removeAttribute('height');
+  svg.removeAttribute('style');
+  const modules = parseFloat(w) / 2;
+  svg.setAttribute('style', 'width:' + (modules * (moduleMm || 0.33)).toFixed(2) + 'mm;max-width:100%;');
+  return svg.outerHTML;
+}
+function lblMoney_(v){
+  const n = Number(String(v||'').replace(/,/g, ''));
+  if(!String(v||'').trim() || !isFinite(n)) return '';
+  return '$' + n.toLocaleString('en-US');
+}
+
+function lblSetTab_(tab){
+  lblTab = tab;
+  document.querySelectorAll('[data-lbl-tab]').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-lbl-tab') === tab); });
+  ['Scan','Search','Sib','Loc'].forEach(function(k){
+    document.getElementById('lblPane' + k).classList.toggle('on', k.toLowerCase() === tab);
+  });
+  lblHidePick_();
+  const inp = {scan:'lblScanInput', search:'lblSearchInput', sib:'lblSibInput', loc:'lblLocInput'}[tab];
+  setTimeout(function(){ const el = document.getElementById(inp); if(el) el.focus(); }, 40);
+}
+
+async function openLabelGen(){
+  if(!Object.keys(barcodeMap).length){ try{ await loadBarcodeMap(true); }catch(e){} }
+  const st = document.getElementById('lblStart');
+  const fill = function(){
+    const n = document.getElementById('lblSize').value === 'S' ? 21 : 10;
+    const keep = st.value;
+    let h = ''; for(let i = 1; i <= n; i++) h += '<option value="' + i + '">' + i + '</option>';
+    st.innerHTML = h;
+    st.value = (keep && Number(keep) <= n) ? keep : '1';
+  };
+  fill();
+  document.getElementById('lblSize').onchange = fill;
+  lblRenderList_();
+  document.getElementById('lblMask').classList.add('show');
+  lblSetTab_(lblTab);
+  lblFillInfo_();   // 上次留下來還沒補到資料的，順便補
+  loadBarcodeLib().catch(function(){});   // 先載好，按列印時不用等
+}
+function closeLabelGen(){ document.getElementById('lblMask').classList.remove('show'); }
+
+function lblRenderList_(){
+  const box = document.getElementById('lblList');
+  const total = lblItems.reduce(function(a, x){ return a + (Number(x.qty) || 0); }, 0);
+  document.getElementById('lblStat').textContent = '要印的商品：' + lblItems.length + ' 種、共 ' + total + ' 張';
+  if(!lblItems.length){
+    box.innerHTML = '<p class="hint" style="padding:12px;margin:0;">還沒有商品。用上面任一種方式加入。</p>';
+    return;
+  }
+  box.innerHTML = lblItems.map(function(x, i){
+    const url = productImageUrl(x.sku, true);
+    const bc = lblBarcodeFor(x.sku);
+    const price = x.loading ? '查詢中…' : (x.notFound ? '' : (lblMoney_(x.specialPrice) && x.specialPrice !== x.listPrice
+      ? '特惠 ' + lblMoney_(x.specialPrice) + '（原價 ' + (lblMoney_(x.listPrice) || '—') + '）' : (lblMoney_(x.listPrice) || '沒有定價')));
+    const warns = [];
+    if(x.notFound) warns.push('ERP 庫存表查不到這個貨號：沒有規格與價格');
+    if(bc.isSku) warns.push('沒有國際碼，條碼印貨號');
+    if(!url) warns.push('沒有圖片');
+    return '<div class="lbl-row">' +
+      (url ? '<img src="' + escapeHtml(url) + '" loading="lazy" alt="">' : '<div class="noimg">無圖</div>') +
+      '<div class="t"><div><b>' + escapeHtml(x.sku) + '</b>　' + escapeHtml(x.baseName || '') + '</div>' +
+      '<div class="s">' + escapeHtml(x.spec || '') + (x.spec ? '　' : '') + escapeHtml(price) + '</div>' +
+      (warns.length ? '<div class="warn">' + escapeHtml(warns.join('；')) + '</div>' : '') + '</div>' +
+      '<input class="qty" type="number" min="1" max="99" value="' + (Number(x.qty) || 1) + '" data-lbl-qty="' + i + '" title="張數">' +
+      '<button type="button" class="btn gray sm" data-lbl-del="' + i + '" title="移除">✕</button></div>';
+  }).join('');
+}
+
+// 加進清單（同一個貨號不重複），回傳實際新加了幾個
+function lblAddSkus_(entries){
+  const have = {};
+  lblItems.forEach(function(x){ have[x.sku] = 1; });
+  let n = 0;
+  entries.forEach(function(e){
+    const sku = String(e.sku || '').trim();
+    if(!sku || have[sku]) return;
+    have[sku] = 1; n++;
+    lblItems.push({sku: sku, qty: 1, baseName: e.baseName || '', spec: e.spec || '', listPrice: '', specialPrice: '', loading: true});
+  });
+  lblSave_();
+  lblRenderList_();
+  if(n) lblFillInfo_();
+  return n;
+}
+// 補上品名、規格、價格（後端 ERP 庫存表）。一次查一批。
+async function lblFillInfo_(){
+  const need = lblItems.filter(function(x){ return x.loading || (!x.listPrice && !x.notFound && !x.infoDone); }).map(function(x){ return x.sku; });
+  if(!need.length || !hasBackend()) return;
+  let res;
+  try{ res = await apiPost('getLabelInfo', {skus: need.slice(0, 500)}); }
+  catch(err){
+    lblItems.forEach(function(x){ if(need.indexOf(x.sku) >= 0) x.loading = false; });
+    lblRenderList_();
+    flash('err', '查不到品名與價格', (err.message || '') + '　可以先印，價格那格會是空的', 3200);
+    return;
+  }
+  if(!res || !res.ok){
+    lblItems.forEach(function(x){ if(need.indexOf(x.sku) >= 0) x.loading = false; });
+    lblRenderList_();
+    flash('err', '查不到品名與價格', (res && res.error) || '', 3200);
+    return;
+  }
+  lblItems.forEach(function(x){
+    const r = res.results[x.sku];
+    if(!r) return;
+    x.loading = false; x.infoDone = true;
+    if(r.notFound){ x.notFound = true; return; }
+    x.notFound = false;
+    x.baseName = r.baseName || x.baseName; x.spec = r.spec || x.spec;
+    x.listPrice = r.listPrice || ''; x.specialPrice = r.specialPrice || '';
+  });
+  lblSave_();
+  lblRenderList_();
+}
+
+// ---- 候選清單（搜尋、同款、儲位的結果先列出來勾選）----
+function lblShowPick_(hint, cands){
+  const have = {};
+  lblItems.forEach(function(x){ have[x.sku] = 1; });
+  lblPickCands = cands.map(function(c){ return Object.assign({}, c, {already: !!have[c.sku]}); });
+  document.getElementById('lblPickHint').textContent = hint;
+  const box = document.getElementById('lblPick');
+  if(!lblPickCands.length){
+    box.innerHTML = '<p class="hint" style="padding:12px;margin:0;">沒有找到商品。</p>';
+  }else{
+    box.innerHTML = lblPickCands.map(function(c, i){
+      const url = productImageUrl(c.sku, true);
+      return '<label class="lbl-row"><input type="checkbox" data-lbl-pick="' + i + '"' +
+        (c.checked && !c.already ? ' checked' : '') + (c.already ? ' disabled' : '') + '>' +
+        (url ? '<img src="' + escapeHtml(url) + '" loading="lazy" alt="">' : '<div class="noimg">無圖</div>') +
+        '<div class="t"><div><b>' + escapeHtml(c.sku) + '</b>　' + escapeHtml(c.baseName || '') + '</div>' +
+        '<div class="s">' + escapeHtml([c.spec, c.sub].filter(Boolean).join('　')) +
+        (c.already ? '　（已在清單）' : '') + '</div></div></label>';
+    }).join('');
+  }
+  document.getElementById('lblPickWrap').style.display = '';
+}
+function lblHidePick_(){ document.getElementById('lblPickWrap').style.display = 'none'; lblPickCands = []; }
+function lblPickAdd_(){
+  const chosen = [];
+  document.querySelectorAll('#lblPick input[data-lbl-pick]').forEach(function(cb){
+    if(cb.checked && !cb.disabled) chosen.push(lblPickCands[Number(cb.getAttribute('data-lbl-pick'))]);
+  });
+  if(!chosen.length){ errorBeep(); flash('err', '沒有勾選', '勾起要印的商品再按加入', 1600); return; }
+  const n = lblAddSkus_(chosen);
+  okBeep();
+  flash('ok', '已加入 ' + n + ' 個', '', 900);
+  lblHidePick_();
+  const inp = {scan:'lblScanInput', search:'lblSearchInput', sib:'lblSibInput', loc:'lblLocInput'}[lblTab];
+  const el = document.getElementById(inp); if(el){ el.value = ''; el.focus(); }
+}
+
+// 掃到的東西 → 貨號清單。條碼對照表優先；不在表裡就當成貨號（有圖或 ERP 查得到才算數）。
+async function lblResolveCode_(raw){
+  const code = String(raw || '').trim();
+  if(!code) return [];
+  const viaMap = barcodeMap[code];
+  if(viaMap && viaMap.length) return viaMap.slice();
+  if(productImages[code] || specImages[code]) return [code];
+  if(hasBackend()){
+    try{
+      const r = await apiPost('getLabelInfo', {skus: [code]});
+      if(r && r.ok && r.results[code] && !r.results[code].notFound) return [code];
+    }catch(e){}
+  }
+  return [];
+}
+
+async function lblFindSiblings_(skus, hintPrefix){
+  if(!hasBackend()){ errorBeep(); flash('err', '需要連線', '找同款要連上後端', 1800); return; }
+  lblShowPick_('查詢中…', []);
+  document.getElementById('lblPick').innerHTML = '<p class="hint" style="padding:12px;margin:0;">查詢中…</p>';
+  const cands = [], seen = {};
+  for(let i = 0; i < skus.length; i++){
+    let res;
+    try{ res = await apiPost('findSiblingSkus', {sku: skus[i]}); }catch(err){ res = null; }
+    if(!seen[skus[i]]){ seen[skus[i]] = 1; cands.push({sku: skus[i], checked: true, sub: '（掃到的這件）'}); }
+    ((res && res.siblings) || []).forEach(function(x){
+      if(seen[x.sku]) return;
+      seen[x.sku] = 1;
+      cands.push({sku: x.sku, baseName: x.baseName, spec: x.spec, checked: true});
+    });
+  }
+  lblShowPick_(hintPrefix + '：同款 ' + cands.length + ' 個規格（預設全勾）', cands);
+}
+
+async function lblScan(raw){
+  const code = String(raw || '').trim();
+  if(!code) return;
+  const skus = await lblResolveCode_(code);
+  if(!skus.length){ errorBeep(); flash('err', '認不得這個條碼', code + '　不在條碼對照表、也不是貨號', 2400); return; }
+  if(document.getElementById('lblScanSib').checked){
+    lblAddSkus_(skus.map(function(k){ return {sku: k}; }));
+    okBeep();
+    await lblFindSiblings_(skus, '掃到 ' + skus.join('、'));
+    return;
+  }
+  const n = lblAddSkus_(skus.map(function(k){ return {sku: k}; }));
+  if(n){ okBeep(); flash('ok', '已加入', skus.join('、'), 700); }
+  else{ errorBeep(); flash('err', '已經在清單裡了', skus.join('、'), 1200); }
+}
+async function lblSib(raw){
+  const code = String(raw || '').trim();
+  if(!code) return;
+  const skus = await lblResolveCode_(code);
+  if(!skus.length){ errorBeep(); flash('err', '認不得', code + '　不在條碼對照表、也不是貨號', 2400); return; }
+  await lblFindSiblings_(skus, skus.join('、'));
+}
+async function lblSearch(raw){
+  const q = String(raw || '').trim().replace(/＊/g, '*');
+  if(q.replace(/\*/g, '').length < 2){ errorBeep(); flash('err', '至少打 2 個字', '', 1400); return; }
+  if(!hasBackend()){ errorBeep(); flash('err', '需要連線', '', 1400); return; }
+  lblShowPick_('搜尋中…', []);
+  document.getElementById('lblPick').innerHTML = '<p class="hint" style="padding:12px;margin:0;">搜尋中…</p>';
+  let res;
+  try{ res = await apiPost('searchLocations', {q: q}); }
+  catch(err){ lblHidePick_(); errorBeep(); flash('err', '搜尋失敗', err.message || '', 2400); return; }
+  if(!res || !res.ok){ lblHidePick_(); errorBeep(); flash('err', '搜尋失敗', (res && res.error) || '', 2400); return; }
+  const hits = res.items || [];
+  // 搜尋一個＊可能命中幾百筆：預設不勾，自己挑
+  const hint = '找到 ' + (res['符合幾筆'] != null ? res['符合幾筆'] : hits.length) + ' 筆' +
+    (hits.length < (res['符合幾筆'] || 0) ? '（只列前 ' + hits.length + ' 筆，請把條件打窄一點）' : '') + '，勾選要印的';
+  lblShowPick_(hint, hits.map(function(h){ return {sku: h.sku, baseName: h.baseName, sub: h.location ? '儲位 ' + h.location : '', checked: false}; }));
+}
+async function lblLoc(raw){
+  const parsed = readLocScan_(raw);
+  if(!parsed){ errorBeep(); flash('err', '認不得這個儲位', String(raw||'').slice(0, 30), 2000); return; }
+  const loc = parsed.loc;
+  if(!hasBackend()){ errorBeep(); flash('err', '需要連線', '', 1400); return; }
+  const m = /^([A-Za-z]{1,2})(\d{1,3})(?:-(\d+))?/.exec(loc);
+  let body;
+  if(m && locZoneInfo(m[1].toUpperCase())) body = {zone: m[1].toUpperCase(), slot: String(parseInt(m[2], 10)), level: m[3] || ''};
+  else if(m && locZoneInfo(m[1])) body = {zone: m[1], slot: String(parseInt(m[2], 10)), level: m[3] || ''};
+  else body = {zone: loc, textZone: true};
+  lblShowPick_('查詢中…', []);
+  document.getElementById('lblPick').innerHTML = '<p class="hint" style="padding:12px;margin:0;">查詢 ' + escapeHtml(loc) + ' …</p>';
+  let res;
+  try{ res = await apiPost('listLocationContents', body); }
+  catch(err){ lblHidePick_(); errorBeep(); flash('err', '查詢失敗', err.message || '', 2400); return; }
+  if(!res || !res.ok){ lblHidePick_(); errorBeep(); flash('err', '查詢失敗', (res && res.error) || '', 2400); return; }
+  const items = res.items || [];
+  lblShowPick_(loc + '：' + items.length + ' 個商品（預設全勾）', items.map(function(x){
+    return {sku: x.sku, baseName: x.baseName, sub: '儲位 ' + (x.matched || x.location || ''), checked: true};
+  }));
+}
+
+// ---- 列印 ----
+const LBL_MODULE_MM = {L: 0.38, S: 0.28};
+function lblCellHtml_(x, priceMode, cut, size){
+  const url = productImageUrl(x.sku, false);
+  const bc = lblBarcodeFor(x.sku);
+  const sp = lblMoney_(x.specialPrice), lp = lblMoney_(x.listPrice);
+  let price = '';
+  if(priceMode === 'both' && sp && x.specialPrice !== x.listPrice){
+    price = sp + (lp ? '<span class="orig">原價 ' + lp + '</span>' : '');
+  }else price = lp || '';
+  return '<div class="lb-cell' + (cut ? ' cut' : '') + '">' +
+    (url ? '<img class="lb-img" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
+    '<div class="lb-txt"><div class="lb-name">' + escapeHtml(x.baseName || '') + '</div>' +
+    '<div class="lb-spec">' + escapeHtml(x.spec || '') + '</div>' +
+    '<div class="lb-price">' + price + '</div>' +
+    '<div class="lb-sku">' + escapeHtml(x.sku) + '</div></div>' +
+    '<div class="lb-bar">' + lblBarcodeSvg(bc.code, bc.format, LBL_MODULE_MM[size] || 0.33) + '<div class="lb-code">' + escapeHtml(bc.code) + '</div></div>' +
+    '</div>';
+}
+function lblBuildSheets(items, size, startCell, priceMode, cut){
+  const per = size === 'S' ? 21 : 10;
+  const cells = [];
+  for(let i = 1; i < startCell; i++) cells.push(null);   // 標籤紙前面幾格已經用掉了
+  items.forEach(function(x){ for(let k = 0; k < Math.max(1, Math.min(99, Number(x.qty) || 1)); k++) cells.push(x); });
+  let html = '';
+  for(let p = 0; p < cells.length; p += per){
+    html += '<div class="lb-sheet ' + size + '">';
+    for(let i = p; i < p + per; i++){
+      const x = cells[i];
+      html += x ? lblCellHtml_(x, priceMode, cut, size) : '<div class="lb-cell"></div>';
+    }
+    html += '</div>';
+  }
+  return html;
+}
+async function lblPrint(){
+  if(!lblItems.length){ errorBeep(); flash('err', '清單是空的', '先加入要印的商品', 1800); return; }
+  if(lblItems.some(function(x){ return x.loading; })) await lblFillInfo_();
+  try{ await loadBarcodeLib(); }
+  catch(err){ errorBeep(); flash('err', '無法產生條碼', err.message || '', 2600); return; }
+  const size = document.getElementById('lblSize').value;
+  const start = parseInt(document.getElementById('lblStart').value, 10) || 1;
+  let area = document.getElementById('lblPrintArea');
+  if(!area){
+    // 跟儲位 QR 一樣：一定要直接掛在 body 底下，不然列印時會跟著被藏起來
+    area = document.createElement('div');
+    area.id = 'lblPrintArea';
+    area.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(area);
+  }
+  area.innerHTML = lblBuildSheets(lblItems, size, start, document.getElementById('lblPrice').value,
+    document.getElementById('lblCutLine').checked);
+  // 圖片要載完才印，不然印出來是空框。最多等 8 秒，載不到的就算了（框裡留白）。
+  const imgs = Array.prototype.slice.call(area.querySelectorAll('img'));
+  flash('', '準備列印…', '載入 ' + imgs.length + ' 張圖片', 1200);
+  await Promise.race([
+    Promise.all(imgs.map(function(im){ return im.complete ? null : new Promise(function(r){ im.onload = im.onerror = r; }); })),
+    new Promise(function(r){ setTimeout(r, 8000); })
+  ]);
+  const st = document.createElement('style');
+  st.id = 'lblPageStyle';
+  st.textContent = '@page{ size:A4 portrait; margin:0; }';
+  document.head.appendChild(st);
+  document.body.classList.add('printing-lbl');
+  const cleanup = function(){
+    document.body.classList.remove('printing-lbl');
+    const e = document.getElementById('lblPageStyle'); if(e) e.parentNode.removeChild(e);
+    area.innerHTML = '';
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  window.print();
+}
+
 // 揀貨卡片上的「改儲位」：人就站在貨架前，這時候改最準。
 // 要是得先記在紙上、回辦公室再補，多半就不會補了。
 async function locFromPick(sku){
@@ -7720,6 +8231,36 @@ document.getElementById('qrList').addEventListener('input', qrUpdateStat);
 document.getElementById('qrStart').addEventListener('change', qrUpdateStat);
 document.getElementById('qrClear').addEventListener('click', function(){ document.getElementById('qrList').value = ''; qrUpdateStat(); });
 document.getElementById('qrClose').addEventListener('click', function(){ document.getElementById('qrMask').classList.remove('show'); });
+document.getElementById('btnLabelGen').addEventListener('click', openLabelGen);
+document.getElementById('lblClose').addEventListener('click', closeLabelGen);
+document.getElementById('lblPrintBtn').addEventListener('click', lblPrint);
+document.querySelectorAll('[data-lbl-tab]').forEach(function(b){ b.addEventListener('click', function(){ lblSetTab_(b.getAttribute('data-lbl-tab')); }); });
+wireScanInput(document.getElementById('lblScanInput'), lblScan);
+wireScanInput(document.getElementById('lblSibInput'), lblSib);
+wireScanInput(document.getElementById('lblSearchInput'), lblSearch);
+wireScanInput(document.getElementById('lblLocInput'), lblLoc);
+document.getElementById('lblSibGo').addEventListener('click', function(){ const el = document.getElementById('lblSibInput'); const v = el.value; el.value = ''; lblSib(v); });
+document.getElementById('lblSearchGo').addEventListener('click', function(){ const el = document.getElementById('lblSearchInput'); lblSearch(el.value); });
+document.getElementById('lblLocGo').addEventListener('click', function(){ const el = document.getElementById('lblLocInput'); const v = el.value; el.value = ''; lblLoc(v); });
+document.getElementById('lblPickAll').addEventListener('click', function(){ document.querySelectorAll('#lblPick input[data-lbl-pick]:not(:disabled)').forEach(function(cb){ cb.checked = true; }); });
+document.getElementById('lblPickNone').addEventListener('click', function(){ document.querySelectorAll('#lblPick input[data-lbl-pick]').forEach(function(cb){ cb.checked = false; }); });
+document.getElementById('lblPickAdd').addEventListener('click', lblPickAdd_);
+document.getElementById('lblClear').addEventListener('click', function(){
+  if(!lblItems.length) return;
+  if(!confirm('清掉全部 ' + lblItems.length + ' 個商品？')) return;
+  lblItems = []; lblSave_(); lblRenderList_();
+});
+document.getElementById('lblList').addEventListener('click', function(e){
+  const b = e.target.closest('[data-lbl-del]');
+  if(!b) return;
+  lblItems.splice(Number(b.getAttribute('data-lbl-del')), 1); lblSave_(); lblRenderList_();
+});
+document.getElementById('lblList').addEventListener('change', function(e){
+  const q = e.target.closest('[data-lbl-qty]');
+  if(!q) return;
+  const x = lblItems[Number(q.getAttribute('data-lbl-qty'))];
+  if(x){ x.qty = Math.max(1, Math.min(99, parseInt(q.value, 10) || 1)); lblSave_(); lblRenderList_(); }
+});
 document.getElementById('qrPrint').addEventListener('click', qrPrint);
 document.getElementById('qrMask').addEventListener('click', function(e){
   if(e.target === document.getElementById('qrMask')) document.getElementById('qrMask').classList.remove('show');

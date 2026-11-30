@@ -67,7 +67,7 @@ const sandbox = {
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2],'utf8')
-  + "\n;globalThis.__x = {checkPriceChanges_, normPrice_, SHEET_PRICE_LOG, SHEET_PRICE_SNAP, PRICE_LOG_COLS, PRICE_COLOR, HEADER_LABELS,"
+  + "\n;globalThis.__x = {getLabelInfo, checkPriceChanges_, normPrice_, SHEET_PRICE_LOG, SHEET_PRICE_SNAP, PRICE_LOG_COLS, PRICE_COLOR, HEADER_LABELS,"
   + " PRICE_WATCH_PROP_FULLAT};\n";
 vm.runInContext(src, sandbox, { filename:'Code.gs' });
 const X = sandbox.__x;
@@ -212,6 +212,23 @@ ck('隔天再改：新的一天新的一列', nextDay.length === 1 && nextDay[0]
 B = blocks();
 ck('最新的一天在最上面', B.length === 2 && B[0].title.indexOf('2026/11/25') === 0 && B[1].title.indexOf('2026/11/24') === 0, B.map(b => b.title.slice(0, 10)));
 ck('前一天的區塊原封不動（顏色也還在）', B[1].rows.length === before - 1 && B[1].rows.every(x => x._bg && x._bg.length === 9), B[1].rows.length);
+
+console.log('\n【商品條碼板】getLabelInfo 讀品名、規格、定價、特惠價');
+const rowsL = baseRows(); rowsL[2][1] = '防風頭巾'; rowsL[2][13] = 399;
+buildSource('1130更', rowsL);
+r = X.getLabelInfo({skus: ['0100002', '0100003', 'NOPE', '0100002']});
+ck('查得到的有品名、規格、定價、特惠價', r.ok && r.results['0100002'].baseName === '防風頭巾' && r.results['0100002'].spec === '規格0100002'
+   && r.results['0100002'].listPrice === '1002' && r.results['0100002'].specialPrice === '399', r.results['0100002']);
+ck('沒有特惠價的是空字串', r.results['0100003'].specialPrice === '', r.results['0100003']);
+ck('查不到的標 notFound', r.results.NOPE && r.results.NOPE.notFound === true, r.results.NOPE);
+ck('重複的貨號只回一次', Object.keys(r.results).length === 3, Object.keys(r.results));
+const realIdx = sandbox.srcSkuIndex_;
+sandbox.srcSkuIndex_ = () => ({'0100002': 3 + 7, '0100003': 3 + 3});   // 0100002 的列號過期（指到別的貨號）
+r = X.getLabelInfo({skus: ['0100002', '0100003']});
+ck('索引過期：重讀一次還是拿到正確那一列', r.results['0100002'].baseName === '防風頭巾' && r.results['0100003'].listPrice === '1003', r.results);
+sandbox.srcSkuIndex_ = realIdx;
+ck('沒給貨號：回錯誤', X.getLabelInfo({skus: []}).ok === false);
+ck('查詢不寫來源', SRC._writes === 0);
 
 console.log(fail ? '\n有 '+fail+' 項失敗' : '\n全部通過：第一次只建基準、改價才記、寫法不同不算、新貨號不算、沒載入完不亂記、來源不寫');
 process.exit(fail?1:0);

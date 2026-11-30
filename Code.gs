@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-11-24.220';
+const BACKEND_VERSION = '2026-11-30.221';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -148,7 +148,8 @@ function doGet(e){
 const NO_LOCK_ACTIONS = {
   lookupLocation: 1, lookupLocations: 1, getLocationVocab: 1, findSiblingSkus: 1,
   listLocationContents: 1, getShopeePriceInfo: 1, getTransferPending: 1, __versioncheck__: 1,
-  getCountSession: 1, listCountSessions: 1, searchLocations: 1, getBarcodePatch: 1
+  getCountSession: 1, listCountSessions: 1, searchLocations: 1, getBarcodePatch: 1,
+  getLabelInfo: 1
 };
 
 // ---------------- 寫入鎖 ----------------
@@ -275,6 +276,7 @@ function doPost(e){
       case 'findSiblingSkus': result = findSiblingSkus(body); break;
       case 'searchLocations': result = searchLocations(body); break;
       case 'getBarcodePatch': result = getBarcodePatch(); break;
+      case 'getLabelInfo': result = getLabelInfo(body); break;
       case 'bindBarcode': result = bindBarcode(body); break;
       case 'listLocationContents': result = listLocationContents(body); break;
       case 'getShopeePriceInfo': result = getShopeePriceInfo_(body); break;
@@ -11660,4 +11662,66 @@ function writePriceLogDay_(changes, version, now){
   rng.setFontWeights(fw);
   try{ sh.getRange(2, 1, 1, W).merge(); }catch(err){}
   return {added: added, updated: updated, reverted: reverted};
+}
+
+
+// ================= 商品條碼板 =================
+// 列印商品條碼板要的文字資料：主品名、規格、定價、特惠價。全部來自 ERP 庫存表「山物地圖(快取)」
+// （A 貨號、B 品名、C 規格、M 定價、N 特惠價），跟「查詢售價」旁邊的 ERP 價格、價格異動紀錄是同一份。
+// 圖片（商品主圖／規格圖）和條碼（條碼轉品號＋條碼補充）前端本來就有，不用再傳一次。
+// 只讀不寫。
+const LABEL_INFO_MAX = 500;
+function getLabelInfo(body){
+  const skus = [];
+  const seen = {};
+  ((body && body.skus) || []).forEach(function(x){
+    const k = String(x || '').trim();
+    if(k && !seen[k]){ seen[k] = 1; skus.push(k); }
+  });
+  if(!skus.length) return {ok:false, error:'請提供至少一個貨號'};
+  if(skus.length > LABEL_INFO_MAX) return {ok:false, error:'一次最多 ' + LABEL_INFO_MAX + ' 個貨號'};
+  const ss = openSheetMemo_(LOCMAP_SOURCE_ID);
+  const src = ss.getSheetByName(LOC_SYNC_TAB);
+  if(!src) return {ok:false, error:'找不到「' + LOC_SYNC_TAB + '」分頁'};
+  const header = src.getRange(LOC_SYNC_FIRST_ROW - 1, 1, 1, Math.max(src.getLastColumn(), PRICE_SRC_DEFAULT_COL.special)).getValues()[0];
+  const col = priceSrcColumns_(header);
+  const width = Math.max(col.sku, col.name, col.spec, col.list, col.special);
+
+  function readWith(idx, list){
+    const out = {}, stale = [];
+    const rows = [];
+    list.forEach(function(k){ if(idx[k]) rows.push(idx[k]); });
+    const byRow = rows.length ? readRowsClustered_(src, rows, 1, width) : {};
+    list.forEach(function(k){
+      const r = idx[k];
+      if(!r) return;
+      const v = byRow[r];
+      // 索引是快取的，來源列會隨庫存表重排。讀到的那一列不是這個貨號就不能用。
+      if(!v || String(v[col.sku - 1] || '').trim() !== k){ stale.push(k); return; }
+      out[k] = {sku: k, baseName: String(v[col.name - 1] || '').trim(), spec: String(v[col.spec - 1] || '').trim(),
+                listPrice: normPrice_(v[col.list - 1]) || '', specialPrice: normPrice_(v[col.special - 1]) || ''};
+    });
+    return {out: out, stale: stale};
+  }
+
+  let idx = srcSkuIndex_(src);
+  let pass = readWith(idx, skus);
+  if(pass.stale.length){
+    // 列號過期：整欄重讀一次貨號、重建索引，再查那幾個
+    const n = src.getLastRow() - LOC_SYNC_FIRST_ROW + 1;
+    const fresh = {};
+    if(n >= 1){
+      const col1 = src.getRange(LOC_SYNC_FIRST_ROW, col.sku, n, 1).getValues();
+      for(let i = 0; i < col1.length; i++){
+        const k = String(col1[i][0] || '').trim();
+        if(k && fresh[k] === undefined) fresh[k] = i + LOC_SYNC_FIRST_ROW;
+      }
+    }
+    try{ srcIndexCacheSet_(fresh); }catch(err){}
+    const again = readWith(fresh, pass.stale);
+    Object.keys(again.out).forEach(function(k){ pass.out[k] = again.out[k]; });
+  }
+  const results = {};
+  skus.forEach(function(k){ results[k] = pass.out[k] || {sku: k, notFound: true}; });
+  return {ok:true, results: results};
 }
