@@ -39,7 +39,7 @@ const PREVIEW = process.argv[2] || '';
   async function setup(){
     await pg.evaluate(() => {
       const INFO = {
-        A1: {baseName:'Outdoorbase 舒壓充氣枕', spec:'22949 珊瑚粉', listPrice:'1280', specialPrice:'990'},
+        A1: {baseName:'Outdoorbase 舒壓充氣枕', spec:'22949 珊瑚粉', listPrice:'1280', specialPrice:'990', location:'B11-2'},
         A2: {baseName:'Outdoorbase 舒壓充氣枕', spec:'22950 深灰', listPrice:'1280', specialPrice:''},
         A3: {baseName:'Outdoorbase 舒壓充氣枕', spec:'22951 卡其', listPrice:'1280', specialPrice:'1280'},
         B1: {baseName:'Kovea CUBIC 迷你暖爐', spec:'KGH2010', listPrice:'2980', specialPrice:'2680'},
@@ -141,6 +141,8 @@ const PREVIEW = process.argv[2] || '';
   r = await pg.evaluate(() => ({skus: lblItems.map(x => x.sku), q: lblItems[0].qty, stat: document.getElementById('lblStat').textContent}));
   ck('A1 印 3 張、H2 移除', r.q === 3 && r.skus.indexOf('H2') < 0, r);
   ck('統計：7 種、共 9 張', r.stat.indexOf('7 種、共 9 張') >= 0, r.stat);
+  r = await pg.evaluate(() => { const row = document.querySelector('#lblList .lbl-row'); return {sku: row.querySelector('.sku').textContent, spec: row.querySelector('.spec').textContent, loc: (row.querySelector('.loc')||{}).textContent}; });
+  ck('清單第一行：貨號＋規格，第二行有儲位', r.sku === 'A1' && r.spec === '22949 珊瑚粉' && r.loc === '📍 B11-2', r);
 
   console.log('\n【條碼選擇】國際碼優先、沒有就印貨號');
   r = await pg.evaluate(() => ({A1: lblBarcodeFor('A1'), B1: lblBarcodeFor('B1'), S1: lblBarcodeFor('S1'), H1: lblBarcodeFor('H1'), A2: lblBarcodeFor('A2')}));
@@ -162,6 +164,8 @@ const PREVIEW = process.argv[2] || '';
       firstEmpty: cells[0].children.length === 0,
       a1price: a1.querySelector('.lb-price').textContent, a1img: a1.querySelector('img').getAttribute('src'),
       a1code: a1.querySelector('.lb-code').textContent, a1bars: a1.querySelectorAll('.lb-bar svg rect').length,
+      a1loc: (a1.querySelector('.lb-loc') || {}).textContent, s1loc: (full.find(c => c.querySelector('.lb-sku').textContent === 'S1').querySelector('.lb-loc') || {}).textContent,
+      a2loc: !!full[3].querySelector('.lb-loc'),
       a2price: full[3].querySelector('.lb-price').textContent, a3price: full[4].querySelector('.lb-price').textContent,
       a2code: full[3].querySelector('.lb-code').textContent,
       h1noimg: !!full.find(c => c.querySelector('.lb-sku').textContent === 'H2'),
@@ -173,6 +177,8 @@ const PREVIEW = process.argv[2] || '';
   ck('A1 用規格圖（原圖，不是縮圖）', /ee0001$/.test(r.a1img), r.a1img);
   ck('A1 條碼有畫出來、數字印在下面', r.a1code === '4901234567894' && r.a1bars > 20, r);
   ck('A2 沒特惠：印定價 $1,280', r.a2price === '$1,280', r.a2price);
+  ck('印儲位：A1 用後端查到的 B11-2、S1 用指定儲位查到的 A04-3', r.a1loc === 'B11-2' && r.s1loc === 'A04-3', r);
+  ck('沒有儲位的不印空框', r.a2loc === false, r.a2loc);
   ck('A3 特惠價跟定價一樣：當成沒特惠', r.a3price === '$1,280', r.a3price);
   ck('A2 條碼印貨號', r.a2code === 'A2', r.a2code);
   ck('移除的 H2 沒印', !r.h1noimg);

@@ -52,7 +52,9 @@ const BACKEND = {
   getSpreadsheetTimeZone: () => 'Asia/Taipei',
 };
 let SRC;   // 「山物地圖(快取)」
-const SOURCE = { getSheetByName: n => (n === '山物地圖(快取)' ? SRC : null), getSheets: () => [SRC] };
+// 「 文山倉儲位」：A 品號、B 品名、C 儲位（條碼板要印儲位）
+const LOCSH = makeSheet(' 文山倉儲位', [['品號','品名','儲位'], ['0100002','防風頭巾','C01-2、K08-1'], ['0100003','x','A04-3']]);
+const SOURCE = { getSheetByName: n => (n === '山物地圖(快取)' ? SRC : (n === ' 文山倉儲位' ? LOCSH : null)), getSheets: () => [SRC, LOCSH] };
 const sandbox = {
   console, Logger:{ log(){} },
   Utilities:{ formatDate: (d, tz, fmt) => (fmt === 'yyyy/MM/dd' ? DAY.d : DAY.d + ' 10:00:00'), sleep(){} },
@@ -220,6 +222,8 @@ r = X.getLabelInfo({skus: ['0100002', '0100003', 'NOPE', '0100002']});
 ck('查得到的有品名、規格、定價、特惠價', r.ok && r.results['0100002'].baseName === '防風頭巾' && r.results['0100002'].spec === '規格0100002'
    && r.results['0100002'].listPrice === '1002' && r.results['0100002'].specialPrice === '399', r.results['0100002']);
 ck('沒有特惠價的是空字串', r.results['0100003'].specialPrice === '', r.results['0100003']);
+ck('帶出儲位（儲位主檔 C 欄原樣）', r.results['0100002'].location === 'C01-2、K08-1' && r.results['0100003'].location === 'A04-3', [r.results['0100002'].location, r.results['0100003'].location]);
+ck('查不到的儲位是空字串', r.results.NOPE.location === '', r.results.NOPE);
 ck('查不到的標 notFound', r.results.NOPE && r.results.NOPE.notFound === true, r.results.NOPE);
 ck('重複的貨號只回一次', Object.keys(r.results).length === 3, Object.keys(r.results));
 const realIdx = sandbox.srcSkuIndex_;
