@@ -57,6 +57,38 @@ if (-not $versionLine) {
 $Version = $versionLine.Matches[0].Groups[1].Value
 Write-Host "準備部署版本：$Version"
 
+# 版本數上限 200：每部署一次就多一個版本。滿了的話 clasp push 會成功、update-deployment 會失敗，
+# 結果是「排程已經跑新程式碼、網頁 /exec 還是舊版」的半套狀態（11/24、11/30 都踩到）。
+# 所以推之前先數，滿了就整個停下來，什麼都不動。數不出來（clasp 輸出格式變了）就照舊往下做。
+$ScriptId = ""
+try { $ScriptId = (Get-Content .clasp.json -Raw | ConvertFrom-Json).scriptId } catch {}
+$EditorUrl = "https://script.google.com/home/projects/$ScriptId/edit"
+function Show-VersionHelp {
+  Write-Host "  處理方式（約 5 分鐘）："
+  Write-Host "   1. 開 Apps Script 編輯器：$EditorUrl"
+  Write-Host "   2. 左邊欄找「專案記錄」（圖示是「時鐘＋逆時針箭頭」；不是長得像鬧鐘的「觸發條件」）"
+  Write-Host "   3. 點最舊的一個版本 → 上方按「刪除這個版本」（垃圾桶）。一次刪一個，刪 20～30 個"
+  Write-Host "      （網頁正在用的那個版本刪不掉，從最舊的刪就不會碰到）"
+  Write-Host "   4. 刪完再跑一次一鍵部署"
+}
+$versionsOut = (clasp versions 2>&1 | Out-String)
+$versionCount = -1
+$m = [regex]::Match($versionsOut, '(\d+)\s+[Vv]ersions?')
+if ($m.Success) { $versionCount = [int]$m.Groups[1].Value }
+else {
+  $lines = ($versionsOut -split "`n") | Where-Object { $_ -match '^\s*\d+\s+-' }
+  if ($lines) { $versionCount = @($lines).Count }
+}
+if ($versionCount -ge 0) { Write-Host "目前版本數：$versionCount / 200" }
+if ($versionCount -ge 200) {
+  Write-Host "Apps Script 版本數已經 200 個（上限），這次部署會失敗，所以先停下來，程式碼也還沒推。" -ForegroundColor Red
+  Show-VersionHelp
+  exit 1
+}
+if ($versionCount -ge 190) {
+  Write-Host "提醒：版本數快滿了（$versionCount / 200），有空先刪 20～30 個舊版本。" -ForegroundColor Yellow
+}
+
 clasp push -f
 if ($LASTEXITCODE -ne 0) { Write-Host "clasp push 失敗。" -ForegroundColor Red; exit 1 }
 
@@ -64,8 +96,7 @@ clasp update-deployment $DeploymentId -d $Description
 if ($LASTEXITCODE -ne 0) {
   Write-Host "clasp update-deployment 失敗。" -ForegroundColor Red
   Write-Host "  最常見原因：Apps Script 專案版本數已達 200 上限（這個專案踩過）。"
-  Write-Host "  處理方式：開 Apps Script 編輯器 → 左邊欄的「專案記錄」（時鐘圖示）→"
-  Write-Host "            從最舊的版本開始，滑鼠移到版本上按垃圾桶「刪除這個版本」，刪 20～30 個再重跑。"
+  Show-VersionHelp
   Write-Host "  （程式碼已經推上去了，但網頁 /exec 還是舊版；排程會先跑新程式碼。）"
   exit 1
 }
