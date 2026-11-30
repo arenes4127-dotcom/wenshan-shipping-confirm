@@ -1,4 +1,4 @@
-// 商品條碼板：四種加入方式、同一貨號不重複、張數、列印內容（條碼格式、價格、圖片）、清單存在本機
+// 商品條碼板：四種加入方式、同一貨號不重複、不用填張數、條碼預設印貨號、卡片與條碼表兩種樣式、清單存在本機
 //
 // 用法：node tests/label_ui.js [預覽圖輸出路徑]
 const { chromium } = require('playwright');
@@ -135,21 +135,24 @@ const PREVIEW = process.argv[2] || '';
   await waitInfo();
   ck('S1 加入（H1 已在清單不重複）', (await items()).join(',') === 'A1,A2,A3,B1,B2,H1,H2,S1', await items());
 
-  console.log('\n【張數、移除】');
-  await pg.fill('[data-lbl-qty="0"]', '3'); await pg.dispatchEvent('[data-lbl-qty="0"]', 'change');
+  console.log('\n【移除】不用填張數：一個規格一張');
+  ck('清單沒有張數欄', await pg.evaluate(() => !document.querySelector('#lblList input.qty')));
   await pg.click('[data-lbl-del="6"]');   // 移除 H2
-  r = await pg.evaluate(() => ({skus: lblItems.map(x => x.sku), q: lblItems[0].qty, stat: document.getElementById('lblStat').textContent}));
-  ck('A1 印 3 張、H2 移除', r.q === 3 && r.skus.indexOf('H2') < 0, r);
-  ck('統計：7 種、共 9 張', r.stat.indexOf('7 種、共 9 張') >= 0, r.stat);
+  r = await pg.evaluate(() => ({skus: lblItems.map(x => x.sku), stat: document.getElementById('lblStat').textContent}));
+  ck('H2 移除', r.skus.indexOf('H2') < 0, r);
+  ck('統計：7 個規格', r.stat.indexOf('7 個規格') >= 0, r.stat);
   r = await pg.evaluate(() => { const row = document.querySelector('#lblList .lbl-row'); return {sku: row.querySelector('.sku').textContent, spec: row.querySelector('.spec').textContent, loc: (row.querySelector('.loc')||{}).textContent}; });
   ck('清單第一行：貨號＋規格，第二行有儲位', r.sku === 'A1' && r.spec === '22949 珊瑚粉' && r.loc === '📍 B11-2', r);
 
-  console.log('\n【條碼選擇】國際碼優先、沒有就印貨號');
-  r = await pg.evaluate(() => ({A1: lblBarcodeFor('A1'), B1: lblBarcodeFor('B1'), S1: lblBarcodeFor('S1'), H1: lblBarcodeFor('H1'), A2: lblBarcodeFor('A2')}));
+  console.log('\n【條碼內容】預設印貨號；選「國際碼」時國際碼優先、沒有就印貨號');
+  ck('預設是印貨號', await pg.evaluate(() => document.getElementById('lblCode').value === 'sku' && lblBarcodeFor('A1', 'sku').code === 'A1'));
+  r = await pg.evaluate(() => ({A1: lblBarcodeFor('A1', 'gtin'), B1: lblBarcodeFor('B1', 'gtin'), S1: lblBarcodeFor('S1', 'gtin'), H1: lblBarcodeFor('H1', 'gtin'), A2: lblBarcodeFor('A2', 'gtin')}));
   ck('A1：13 碼 EAN-13（不選補 0 的 14 碼）', r.A1.code === '4901234567894' && r.A1.format === 'EAN13', r.A1);
   ck('B1：12 碼 UPC-A', r.B1.code === '012345678905' && r.B1.format === 'UPC', r.B1);
   ck('S1：8 碼 EAN-8', r.S1.code === '96385074' && r.S1.format === 'EAN8', r.S1);
   ck('A2：沒有國際碼 → 印貨號（Code 128）', r.A2.code === 'A2' && r.A2.format === 'CODE128' && r.A2.isSku, r.A2);
+  r = await pg.evaluate(() => { barcodeMap['4712345678904'] = ['B2', 'B9']; const x = lblBarcodeFor('B2', 'gtin'); delete barcodeMap['4712345678904']; return x; });
+  ck('國際碼同時對到別的貨號（同款共用）：不用它，改印貨號', r.code === 'B2' && r.isSku, r);
 
   console.log('\n【列印】');
   await pg.selectOption('#lblStart', '2');
@@ -165,17 +168,17 @@ const PREVIEW = process.argv[2] || '';
       a1price: a1.querySelector('.lb-price').textContent, a1img: a1.querySelector('img').getAttribute('src'),
       a1code: a1.querySelector('.lb-code').textContent, a1bars: a1.querySelectorAll('.lb-bar svg rect').length,
       a1loc: (a1.querySelector('.lb-loc') || {}).textContent, s1loc: (full.find(c => c.querySelector('.lb-sku').textContent === 'S1').querySelector('.lb-loc') || {}).textContent,
-      a2loc: !!full[3].querySelector('.lb-loc'),
-      a2price: full[3].querySelector('.lb-price').textContent, a3price: full[4].querySelector('.lb-price').textContent,
-      a2code: full[3].querySelector('.lb-code').textContent,
+      a2loc: !!full[1].querySelector('.lb-loc'),
+      a2price: full[1].querySelector('.lb-price').textContent, a3price: full[2].querySelector('.lb-price').textContent,
+      a2code: full[1].querySelector('.lb-code').textContent,
       h1noimg: !!full.find(c => c.querySelector('.lb-sku').textContent === 'H2'),
       printing: document.body.classList.contains('printing-lbl')};
   });
-  ck('大尺寸 10 格一張：9 張＋前面空 1 格 → 1 張紙', r.sheets === 1 && r.cells === 10 && r.full === 9, r);
+  ck('大卡 10 格一張：7 張＋前面空 1 格 → 1 張紙', r.sheets === 1 && r.cells === 10 && r.full === 7, r);
   ck('從第 2 格開始：第 1 格空著', r.firstEmpty);
   ck('A1 有特惠：印 $990、小字原價 $1,280', r.a1price === '$990原價 $1,280', r.a1price);
   ck('A1 用規格圖（原圖，不是縮圖）', /ee0001$/.test(r.a1img), r.a1img);
-  ck('A1 條碼有畫出來、數字印在下面', r.a1code === '4901234567894' && r.a1bars > 20, r);
+  ck('A1 條碼印貨號（預設）、有畫出來、數字印在下面', r.a1code === 'A1' && r.a1bars > 10, r);
   ck('A2 沒特惠：印定價 $1,280', r.a2price === '$1,280', r.a2price);
   ck('印儲位：A1 用後端查到的 B11-2、S1 用指定儲位查到的 A04-3', r.a1loc === 'B11-2' && r.s1loc === 'A04-3', r);
   ck('沒有儲位的不印空框', r.a2loc === false, r.a2loc);
@@ -188,16 +191,38 @@ const PREVIEW = process.argv[2] || '';
   await pg.selectOption('#lblSize', 'S');
   await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   ck('印完清掉列印區', await pg.evaluate(() => !document.body.classList.contains('printing-lbl') && document.getElementById('lblPrintArea').innerHTML === ''));
-  r = await pg.evaluate(() => { const h = lblBuildSheets(lblItems, 'S', 1, 'list', true); const d = document.createElement('div'); d.innerHTML = h;
-    return {sheets: d.querySelectorAll('.lb-sheet.S').length, cells: d.querySelectorAll('.lb-cell').length, price: d.querySelector('.lb-price').textContent, cut: d.querySelectorAll('.lb-cell.cut').length}; });
-  ck('小尺寸 21 格一張；只印定價', r.sheets === 1 && r.cells === 21 && r.price === '$1,280' && r.cut === 9, r);
+  r = await pg.evaluate(() => { const h = lblBuildSheets(lblItems, 'S', 1, 'list', true, 'gtin'); const d = document.createElement('div'); d.innerHTML = h;
+    return {sheets: d.querySelectorAll('.lb-sheet.S').length, cells: d.querySelectorAll('.lb-cell').length, price: d.querySelector('.lb-price').textContent,
+      cut: d.querySelectorAll('.lb-cell.cut').length, code: d.querySelector('.lb-code').textContent}; });
+  ck('小卡 21 格一張；只印定價；國際碼模式印 EAN', r.sheets === 1 && r.cells === 21 && r.price === '$1,280' && r.cut === 7 && r.code === '4901234567894', r);
   ck('「從第幾格」選單跟著尺寸變成 21 格', await pg.evaluate(() => document.getElementById('lblStart').options.length === 21));
+
+  console.log('\n【條碼表】同款排一起、一列一個規格');
+  await pg.selectOption('#lblSize', 'T');
+  ck('條碼表不顯示「從第幾格」「裁切線」', await pg.evaluate(() => document.getElementById('lblStartField').style.display === 'none' && document.getElementById('lblCutField').style.display === 'none'));
+  r = await pg.evaluate(() => { const d = document.createElement('div'); d.innerHTML = lblBuildSheets(lblItems, 'T', 1, 'both', false, 'sku');
+    return {groups: Array.from(d.querySelectorAll('.lt-g td')).map(t => t.textContent),
+      rows: Array.from(d.querySelectorAll('.lt-r')).map(tr => tr.querySelector('.lt-sku').textContent),
+      head: d.querySelector('thead th').textContent, bars: d.querySelectorAll('.lt-r svg').length,
+      a1: d.querySelector('.lt-r .lt-meta').textContent, a1spec: d.querySelector('.lt-r .lt-spec').textContent}; });
+  ck('分組：同款（同主品名）排在一起', r.groups.length === 4 && r.groups[0].indexOf('Outdoorbase 舒壓充氣枕') === 0 && r.groups[0].indexOf('3 個規格') > 0, r.groups);
+  ck('7 列、每列都有條碼', r.rows.length === 7 && r.bars === 7, r);
+  ck('每頁表頭寫日期、規格數、條碼內容', /共 7 個規格/.test(r.head) && /條碼＝貨號/.test(r.head), r.head);
+  ck('A1 那列：規格、價格、儲位', r.a1spec === '22949 珊瑚粉' && r.a1.indexOf('$990') === 0 && r.a1.indexOf('B11-2') > 0, r);
+  await pg.click('#lblPrintBtn');
+  await pg.waitForFunction(() => window.__printed === 2, null, {timeout: 12000});
+  r = await pg.evaluate(() => ({page: (document.getElementById('lblPageStyle') || {}).textContent, table: !!document.querySelector('#lblPrintArea table.lt')}));
+  ck('條碼表用一般 A4（留 10mm 邊）', r.table && /margin:10mm/.test(r.page), r);
+  await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 
   console.log('\n【重新整理】清單還在');
   await pg.reload();
   await setup();
-  r = await pg.evaluate(() => lblItems.map(x => x.sku + ':' + x.qty).join(','));
-  ck('7 種、A1 還是 3 張', r === 'A1:3,A2:1,A3:1,B1:1,B2:1,H1:1,S1:1', r);
+  r = await pg.evaluate(() => lblItems.map(x => x.sku).join(','));
+  ck('7 個規格都還在', r === 'A1,A2,A3,B1,B2,H1,S1', r);
+  await pg.click('#btnLabelGen').catch(() => {});
+  r = await pg.evaluate(() => { openLabelGen(); return {size: document.getElementById('lblSize').value, price: document.getElementById('lblPrice').value}; });
+  ck('上次選的樣式、價格選項記住了', r.size === 'T' && r.price === 'list', r);
 
   if(PREVIEW){
     // 預覽圖：把列印區當成螢幕畫出來（A4 一張的上半部）
