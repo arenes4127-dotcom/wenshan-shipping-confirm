@@ -488,6 +488,24 @@
   .lt-bar{ width:90mm; text-align:center; }
   .lt-bar svg{ height:11mm; display:block; margin:0 auto; }
   .lt-bar .lb-code{ font-size:8pt; margin-top:0.5mm; }
+  /* 條碼表（精簡）：兩欄，每格 小圖＋規格／價格＋條碼＋貨號／儲位，一頁約 38 個 */
+  .lt2{ width:190mm; color:#000; background:#fff; font-family:"Noto Sans TC","Microsoft JhengHei",Arial,sans-serif; }
+  .lt2-head{ font-size:8.5pt; color:#444; padding-bottom:1.5mm; border-bottom:0.4mm solid #000; }
+  .lt2-g{ font-size:9.5pt; font-weight:700; padding:2mm 0.5mm 0.6mm; border-bottom:0.3mm solid #000; break-after:avoid; page-break-after:avoid; }
+  .lt2-g span{ font-weight:400; font-size:8pt; margin-left:1.5mm; }
+  .lt2-grid{ display:grid; grid-template-columns:1fr 1fr; column-gap:6mm; }
+  .lt2-cell{ display:flex; gap:1.5mm; align-items:center; padding:0.6mm 0.5mm; height:13.4mm; box-sizing:border-box;
+    border-bottom:0.2mm solid #bbb; break-inside:avoid; page-break-inside:avoid; overflow:hidden; }
+  .lt2-cell img, .lt2-cell .lb-noimg{ width:10.5mm; height:10.5mm; object-fit:contain; flex:none; font-size:6pt; }
+  .lt2-main{ flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center; }
+  .lt2-line{ display:flex; justify-content:space-between; align-items:baseline; gap:1.5mm; font-size:8pt; line-height:1.1; white-space:nowrap; }
+  .lt2-line b{ overflow:hidden; text-overflow:ellipsis; }
+  .lt2-line .p{ flex:none; font-weight:700; }
+  .lt2-line .p .orig{ font-weight:400; text-decoration:line-through; color:#555; font-size:7pt; margin-left:0.8mm; }
+  .lt2-main svg{ height:5.6mm; display:block; margin:0.4mm 0 0.3mm; }
+  .lt2-sub{ display:flex; justify-content:space-between; align-items:center; gap:1.5mm; font-size:7pt; line-height:1.05; white-space:nowrap; }
+  .lt2-sub .k{ font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:800; overflow:hidden; text-overflow:ellipsis; }
+  .lt2-sub .l{ flex:none; border:0.2mm solid #000; border-radius:0.6mm; padding:0 0.8mm; font-weight:700; line-height:1.05; }
   @media print{
     body.printing-lbl > *:not(#lblPrintArea){ display:none !important; }
     body.printing-lbl{ background:#fff !important; margin:0 !important; padding:0 !important; }
@@ -798,6 +816,7 @@
             <option value="L">大卡：A4 10 張（105×59.4mm），貼貨架／箱子</option>
             <option value="S">小卡：A4 21 張（70×42.4mm），貼貨架／箱子</option>
             <option value="T">條碼表：A4 一頁約 13 列，同款排一起，放收銀台／盤點用</option>
+            <option value="T2">條碼表（精簡）：A4 兩欄、一頁約 38 個，小圖</option>
           </select></label>
         <label class="field" style="flex:1.4;min-width:150px;margin-bottom:0;"><span>條碼內容</span>
           <select id="lblCode">
@@ -5437,7 +5456,7 @@ function lblLoadOpts_(){
 // 條碼表沒有「格」的概念，「從第幾格開始」「裁切線」只給卡片用
 function lblSyncOpts_(){
   const size = document.getElementById('lblSize').value;
-  const card = size !== 'T';
+  const card = size.charAt(0) !== 'T';
   document.getElementById('lblStartField').style.display = card ? '' : 'none';
   document.getElementById('lblCutField').style.display = card ? 'flex' : 'none';
   if(!card) return;
@@ -5832,6 +5851,7 @@ function lblPriceHtml_(x, priceMode){
 function lblBuildSheets(items, size, startCell, priceMode, cut, codeMode){
   codeMode = codeMode || 'sku';
   if(size === 'T') return lblBuildTable_(items, priceMode, codeMode);
+  if(size === 'T2') return lblBuildTable2_(items, priceMode, codeMode);
   const per = size === 'S' ? 21 : 10;
   const cells = [];
   for(let i = 1; i < startCell; i++) cells.push(null);   // 標籤紙前面幾格已經用掉了
@@ -5846,6 +5866,34 @@ function lblBuildSheets(items, size, startCell, priceMode, cut, codeMode){
     html += '</div>';
   }
   return html;
+}
+// 條碼表（精簡）：同款一組，組內兩欄；每格的條碼直接放在規格下面，貨號印在條碼下面（不再另印一行數字）。
+// 條寬 0.3mm：最長的 21 碼貨號剛好放得下一欄；短的保持原寬、不撐滿。
+function lblBuildTable2_(items, priceMode, codeMode){
+  const groups = [], byKey = {};
+  items.forEach(function(x){
+    const key = String(x.baseName || '').trim() || '（沒有品名）';
+    if(!byKey[key]){ byKey[key] = {name: key, list: []}; groups.push(byKey[key]); }
+    byKey[key].list.push(x);
+  });
+  const d = new Date();
+  const today = d.getFullYear() + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + ('0' + d.getDate()).slice(-2);
+  let html = '<div class="lt2"><div class="lt2-head">商品條碼表（精簡）　' + today + '　共 ' + items.length + ' 個規格　' +
+    (codeMode === 'sku' ? '條碼＝貨號' : '條碼＝國際碼（沒有的印貨號）') + '</div>';
+  groups.forEach(function(g){
+    html += '<div class="lt2-g">' + escapeHtml(g.name) + '<span>' + g.list.length + ' 個規格</span></div><div class="lt2-grid">';
+    g.list.forEach(function(x){
+      const url = productImageUrl(x.sku, true);
+      const bc = lblBarcodeFor(x.sku, codeMode);
+      html += '<div class="lt2-cell">' + (url ? '<img src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
+        '<div class="lt2-main"><div class="lt2-line"><b>' + escapeHtml(x.spec || x.sku) + '</b><span class="p">' + lblPriceHtml_(x, priceMode) + '</span></div>' +
+        lblBarcodeSvg(bc.code, bc.format, 0.3) +
+        '<div class="lt2-sub"><span class="k">' + escapeHtml(bc.code) + '</span>' + (x.location ? '<span class="l">' + escapeHtml(x.location) + '</span>' : '') + '</div>' +
+        '</div></div>';
+    });
+    html += '</div>';
+  });
+  return html + '</div>';
 }
 // 條碼表：同一個主品名的規格排在一起（照第一次出現的順序），組內維持加入順序。
 // 表頭用 <thead>，換頁時瀏覽器會自動在每一頁上面重印。
@@ -5908,12 +5956,13 @@ async function lblPreview(){
   const b = lblBuildForScreen_();
   const body = document.getElementById('lblPreviewBody');
   // 卡片：每一張 .lb-sheet 本身就是一頁 A4；條碼表：放在一張 A4 寬的白紙上（實際印的分頁由印表機決定）
-  body.innerHTML = b.size === 'T' ? '<div class="lpv-page T">' + b.html + '</div>'
+  body.innerHTML = b.size.charAt(0) === 'T' ? '<div class="lpv-page T">' + b.html + '</div>'
     : b.html.replace(/<div class="lb-sheet /g, '<div class="lpv-page lb-sheet ');
   // 手機上縮到螢幕寬，桌機原尺寸
   const scale = Math.min(1, (window.innerWidth - 16) / (210 * 96 / 25.4));
   body.style.zoom = scale < 1 ? String(scale) : '';
-  const pages = b.size === 'T' ? '約 ' + Math.max(1, Math.ceil(lblItems.length / 12)) : body.querySelectorAll('.lpv-page').length;
+  const pages = b.size === 'T' ? '約 ' + Math.max(1, Math.ceil(lblItems.length / 12))
+    : b.size === 'T2' ? '約 ' + Math.max(1, Math.ceil(lblItems.length / 36)) : body.querySelectorAll('.lpv-page').length;
   document.getElementById('lblPreviewInfo').textContent = '預覽：' + lblItems.length + ' 個規格、' + pages + ' 頁 A4';
   document.getElementById('lblPreviewMask').classList.add('show');
 }
@@ -5945,7 +5994,7 @@ async function lblPrint(){
   const st = document.createElement('style');
   st.id = 'lblPageStyle';
   // 卡片是滿版標籤紙（邊界 0）；條碼表是一般 A4 紙，留 10mm 邊
-  st.textContent = '@page{ size:A4 portrait; margin:' + (size === 'T' ? '10mm' : '0') + '; }';
+  st.textContent = '@page{ size:A4 portrait; margin:' + (size.charAt(0) === 'T' ? '10mm' : '0') + '; }';
   document.head.appendChild(st);
   document.body.classList.add('printing-lbl');
   const cleanup = function(){

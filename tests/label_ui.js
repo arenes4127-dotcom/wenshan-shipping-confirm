@@ -240,6 +240,14 @@ const PREVIEW = process.argv[2] || '';
   await pg.waitForFunction(() => window.__printed === 2, null, {timeout: 12000});
   r = await pg.evaluate(() => ({page: (document.getElementById('lblPageStyle') || {}).textContent, table: !!document.querySelector('#lblPrintArea table.lt')}));
   ck('條碼表用一般 A4（留 10mm 邊）', r.table && /margin:10mm/.test(r.page), r);
+  r = await pg.evaluate(() => { const d = document.createElement('div'); d.innerHTML = lblBuildSheets(lblItems, 'T2', 1, 'both', false, 'sku');
+    return {groups: d.querySelectorAll('.lt2-g').length, cells: d.querySelectorAll('.lt2-cell').length, bars: d.querySelectorAll('.lt2-cell svg').length,
+      grids: d.querySelectorAll('.lt2-grid').length, first: d.querySelector('.lt2-cell .lt2-line b').textContent,
+      code: d.querySelector('.lt2-cell .lt2-sub .k').textContent, loc: (d.querySelector('.lt2-cell .lt2-sub .l') || {}).textContent,
+      head: d.querySelector('.lt2-head').textContent}; });
+  ck('條碼表（精簡）：同款一組、兩欄、每格一個條碼', r.groups === 4 && r.grids === 4 && r.cells === 7 && r.bars === 7, r);
+  ck('精簡格：規格、條碼下面印貨號、儲位', r.first === '22949 珊瑚粉' && r.code === 'A1' && r.loc === 'B11-2', r);
+  ck('精簡表頭寫規格數', /共 7 個規格/.test(r.head), r.head);
   await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 
   console.log('\n【勾了沒按加入就按列印】自動一起加入再印');
