@@ -492,23 +492,23 @@
   .lt-meta .orig{ text-decoration:line-through; color:#555; margin-left:1mm; }
   .lt-meta .loc{ border:0.25mm solid #000; border-radius:0.8mm; padding:0 1mm; margin-left:2mm; font-weight:700; }
   .lt-bar{ width:90mm; text-align:center; }
-  .lt-bar svg{ height:11mm; display:block; margin:0 auto; }
+  .lt-bar svg{ height:14mm; display:block; margin:0 auto; }
   .lt-bar .lb-code{ font-size:8pt; margin-top:0.5mm; }
-  /* 條碼表（精簡）：兩欄，每格 小圖＋規格／價格＋條碼＋貨號／儲位，一頁約 38 個 */
+  /* 條碼表（精簡）：兩欄，每格 小圖＋規格／價格＋條碼＋貨號／儲位，一頁約 30 個 */
   .lt2{ width:190mm; color:#000; background:#fff; font-family:"Noto Sans TC","Microsoft JhengHei",Arial,sans-serif; }
   .lt2-head{ font-size:8.5pt; color:#444; padding-bottom:1.5mm; border-bottom:0.4mm solid #000; }
   .lt2-g{ font-size:9.5pt; font-weight:700; padding:2mm 0.5mm 0.6mm; border-bottom:0.3mm solid #000; break-after:avoid; page-break-after:avoid; }
   .lt2-g span{ font-weight:400; font-size:8pt; margin-left:1.5mm; }
   .lt2-grid{ display:grid; grid-template-columns:1fr 1fr; column-gap:6mm; }
-  .lt2-cell{ display:flex; gap:1.5mm; align-items:center; padding:0.6mm 0.5mm; height:13.4mm; box-sizing:border-box;
+  .lt2-cell{ display:flex; gap:1.5mm; align-items:center; padding:0.6mm 0.5mm; height:16.6mm; box-sizing:border-box;
     border-bottom:0.2mm solid #bbb; break-inside:avoid; page-break-inside:avoid; overflow:hidden; }
-  .lt2-cell img, .lt2-cell .lb-noimg{ width:10.5mm; height:10.5mm; object-fit:contain; flex:none; font-size:6pt; }
+  .lt2-cell img, .lt2-cell .lb-noimg{ width:12mm; height:12mm; object-fit:contain; flex:none; font-size:6pt; }
   .lt2-main{ flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center; }
   .lt2-line{ display:flex; justify-content:space-between; align-items:baseline; gap:1.5mm; font-size:8pt; line-height:1.1; white-space:nowrap; }
   .lt2-line b{ overflow:hidden; text-overflow:ellipsis; }
   .lt2-line .p{ flex:none; font-weight:700; }
   .lt2-line .p .orig{ font-weight:400; text-decoration:line-through; color:#555; font-size:7pt; margin-left:0.8mm; }
-  .lt2-main svg{ height:5.6mm; display:block; margin:0.4mm 0 0.3mm; }
+  .lt2-main svg{ height:8.8mm; display:block; margin:0.4mm 0 0.3mm; }
   .lt2-sub{ display:flex; justify-content:space-between; align-items:center; gap:1.5mm; font-size:7pt; line-height:1.05; white-space:nowrap; }
   .lt2-sub .k{ font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:800; overflow:hidden; text-overflow:ellipsis; }
   .lt2-sub .l{ flex:none; border:0.2mm solid #000; border-radius:0.6mm; padding:0 0.8mm; font-weight:700; line-height:1.05; }
@@ -825,7 +825,7 @@
             <option value="L">大卡：A4 10 張（105×59.4mm），貼貨架／箱子</option>
             <option value="S">小卡：A4 21 張（70×42.4mm），貼貨架／箱子</option>
             <option value="T">條碼表：A4 一頁約 13 列，同款排一起，放收銀台／盤點用</option>
-            <option value="T2">條碼表（精簡）：A4 兩欄、一頁約 38 個，小圖</option>
+            <option value="T2">條碼表（精簡）：A4 兩欄、一頁約 30 個，小圖</option>
           </select></label>
         <label class="field" style="flex:1.4;min-width:150px;margin-bottom:0;"><span>條碼內容</span>
           <select id="lblCode">
@@ -5979,55 +5979,92 @@ function lblBuildSheets(items, size, startCell, priceMode, cut, codeMode){
   }
   return html;
 }
-// 條碼表（精簡）：同款一組，組內兩欄；每格的條碼直接放在規格下面，貨號印在條碼下面（不再另印一行數字）。
-// 條寬 0.3mm：最長的 21 碼貨號剛好放得下一欄；短的保持原寬、不撐滿。
-function lblBuildTable2_(items, priceMode, codeMode){
+// 分組用的款名：ERP 品名常把顏色、尺寸也寫進去（「美麗諾羊毛短筒運動襪 米白/L」「… 深咖」「… US 8.5」），
+// 直接拿品名分組會一個尺寸一組。這裡把品名最後面的規格／顏色／尺寸去掉，當作同款的組名；去掉的部分回傳成 tail，格子裡再印出來，資訊不會少。
+const LBL_SIZE_RE = /^(?:XXS|XS|S|M|L|XL|XXL|XXXL|\d?X{1,3}L|F|FREE|均碼|US|UK|EU|JP|\d+(?:\.\d+)?(?:cm|CM|ml|ML|L|g|G|mm|號|碼)?)$/i;
+function lblGroupKey_(name, spec){
+  let s = String(name || '').trim().replace(/\s+/g, ' ');
+  const sp = String(spec || '').trim().replace(/\s+/g, ' ');
+  const tail = [];
+  if(sp && s.length > sp.length && s.slice(-sp.length) === sp){ tail.push(sp); s = s.slice(0, -sp.length).trim(); }
+  const t = s ? s.split(' ') : [];
+  let n = 0;
+  while(t.length > 1 && n < 3){
+    const w = t[t.length - 1];
+    if(w.indexOf('/') >= 0 || /^[一-鿿]{1,3}$/.test(w) || LBL_SIZE_RE.test(w)){ tail.unshift(t.pop()); n++; } else break;
+  }
+  return {key: t.join(' ') || '（沒有品名）', tail: tail.join(' ')};
+}
+// 格子裡的規格文字：規格欄已經寫了去掉的那段就只印規格，不然補在前面
+function lblSpecLabel_(spec, tail){
+  const sp = String(spec || '').trim();
+  if(!tail) return sp;
+  if(!sp) return tail;
+  const flat = function(v){ return v.replace(/\s+/g, ''); };
+  return flat(sp).indexOf(flat(tail)) >= 0 ? sp : tail + ' ' + sp;
+}
+// 同款排在一起（照第一次出現的順序），組內維持加入順序
+function lblGroupItems_(items){
   const groups = [], byKey = {};
   items.forEach(function(x){
-    const key = String(x.baseName || '').trim() || '（沒有品名）';
-    if(!byKey[key]){ byKey[key] = {name: key, list: []}; groups.push(byKey[key]); }
-    byKey[key].list.push(x);
+    const g = lblGroupKey_(x.baseName, x.spec);
+    if(!byKey[g.key]){ byKey[g.key] = {name: g.key, list: []}; groups.push(byKey[g.key]); }
+    byKey[g.key].list.push({x: x, label: lblSpecLabel_(x.spec, g.tail)});
   });
+  return groups;
+}
+// 條碼表（精簡）：同款一組，組內兩欄；每格的條碼直接放在規格下面，貨號印在條碼下面（不再另印一行數字）。
+// 只有 1 個規格的商品不各佔一排：連續的併進同一個兩欄格，格子裡改印「品名 規格」。
+// 條寬 0.3mm：最長的 21 碼貨號剛好放得下一欄；短的保持原寬、不撐滿。
+function lblBuildTable2_(items, priceMode, codeMode){
+  const groups = lblGroupItems_(items);
   const d = new Date();
   const today = d.getFullYear() + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + ('0' + d.getDate()).slice(-2);
   let html = '<div class="lt2"><div class="lt2-head">商品條碼表（精簡）　' + today + '　共 ' + items.length + ' 個規格　' +
     (codeMode === 'sku' ? '條碼＝貨號' : '條碼＝國際碼（沒有的印貨號）') + '</div>';
+  const cell = function(e, withName){
+    const x = e.x;
+    const url = productImageUrl(x.sku, true);
+    const bc = lblBarcodeFor(x.sku, codeMode);
+    const label = withName ? (e.name + (e.label ? ' ' + e.label : '')) : (e.label || x.sku);
+    return '<div class="lt2-cell">' + (url ? '<img crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
+      '<div class="lt2-main"><div class="lt2-line"><b>' + escapeHtml(label) + '</b><span class="p">' + lblPriceHtml_(x, priceMode) + '</span></div>' +
+      lblBarcodeSvg(bc.code, bc.format, 0.3) +
+      '<div class="lt2-sub"><span class="k">' + escapeHtml(bc.code) + '</span>' + (x.location ? '<span class="l">' + escapeHtml(x.location) + '</span>' : '') + '</div>' +
+      '</div></div>';
+  };
+  let singles = [];
+  const flush = function(){
+    if(!singles.length) return;
+    html += '<div class="lt2-g lt2-gmix">其他商品<span>各 1 個規格，格子裡印品名</span></div>' +
+      '<div class="lt2-grid lt2-mix">' + singles.map(function(e){ return cell(e, true); }).join('') + '</div>';
+    singles = [];
+  };
   groups.forEach(function(g){
-    html += '<div class="lt2-g">' + escapeHtml(g.name) + '<span>' + g.list.length + ' 個規格</span></div><div class="lt2-grid">';
-    g.list.forEach(function(x){
-      const url = productImageUrl(x.sku, true);
-      const bc = lblBarcodeFor(x.sku, codeMode);
-      html += '<div class="lt2-cell">' + (url ? '<img crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
-        '<div class="lt2-main"><div class="lt2-line"><b>' + escapeHtml(x.spec || x.sku) + '</b><span class="p">' + lblPriceHtml_(x, priceMode) + '</span></div>' +
-        lblBarcodeSvg(bc.code, bc.format, 0.3) +
-        '<div class="lt2-sub"><span class="k">' + escapeHtml(bc.code) + '</span>' + (x.location ? '<span class="l">' + escapeHtml(x.location) + '</span>' : '') + '</div>' +
-        '</div></div>';
-    });
-    html += '</div>';
+    if(g.list.length === 1){ const e = g.list[0]; e.name = g.name === '（沒有品名）' ? '' : g.name; singles.push(e); return; }
+    flush();
+    html += '<div class="lt2-g">' + escapeHtml(g.name) + '<span>' + g.list.length + ' 個規格</span></div><div class="lt2-grid">' +
+      g.list.map(function(e){ return cell(e, false); }).join('') + '</div>';
   });
+  flush();
   return html + '</div>';
 }
-// 條碼表：同一個主品名的規格排在一起（照第一次出現的順序），組內維持加入順序。
-// 表頭用 <thead>，換頁時瀏覽器會自動在每一頁上面重印。
+// 條碼表：同款的規格排在一起。表頭用 <thead>，換頁時瀏覽器會自動在每一頁上面重印。
 function lblBuildTable_(items, priceMode, codeMode){
-  const groups = [], byKey = {};
-  items.forEach(function(x){
-    const key = String(x.baseName || '').trim() || '（沒有品名）';
-    if(!byKey[key]){ byKey[key] = {name: key, list: []}; groups.push(byKey[key]); }
-    byKey[key].list.push(x);
-  });
+  const groups = lblGroupItems_(items);
   const d = new Date();
   const today = d.getFullYear() + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + ('0' + d.getDate()).slice(-2);
   let html = '<table class="lt"><thead><tr><th colspan="3">商品條碼表　' + today + '　共 ' + items.length + ' 個規格　' +
     (codeMode === 'sku' ? '條碼＝貨號' : '條碼＝國際碼（沒有的印貨號）') + '</th></tr></thead><tbody>';
   groups.forEach(function(g){
     html += '<tr class="lt-g"><td colspan="3">' + escapeHtml(g.name) + '　<span style="font-weight:400;font-size:9pt;">' + g.list.length + ' 個規格</span></td></tr>';
-    g.list.forEach(function(x){
+    g.list.forEach(function(e){
+      const x = e.x;
       const url = productImageUrl(x.sku, false);
       const bc = lblBarcodeFor(x.sku, codeMode);
       const price = lblPriceHtml_(x, priceMode);
       html += '<tr class="lt-r"><td class="lt-img">' + (url ? '<img crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') + '</td>' +
-        '<td><div class="lt-spec">' + escapeHtml(x.spec || '（沒有規格）') + '</div>' +
+        '<td><div class="lt-spec">' + escapeHtml(e.label || '（沒有規格）') + '</div>' +
         '<div class="lt-sku">' + escapeHtml(x.sku) + '</div>' +
         '<div class="lt-meta">' + price + (x.location ? '<span class="loc">' + escapeHtml(x.location) + '</span>' : '') + '</div></td>' +
         '<td class="lt-bar">' + lblBarcodeSvg(bc.code, bc.format, 0.33) + '<div class="lb-code">' + escapeHtml(bc.code) + '</div></td></tr>';

@@ -249,11 +249,38 @@ const PREVIEW = process.argv[2] || '';
     return {groups: d.querySelectorAll('.lt2-g').length, cells: d.querySelectorAll('.lt2-cell').length, bars: d.querySelectorAll('.lt2-cell svg').length,
       grids: d.querySelectorAll('.lt2-grid').length, first: d.querySelector('.lt2-cell .lt2-line b').textContent,
       code: d.querySelector('.lt2-cell .lt2-sub .k').textContent, loc: (d.querySelector('.lt2-cell .lt2-sub .l') || {}).textContent,
-      head: d.querySelector('.lt2-head').textContent}; });
-  ck('條碼表（精簡）：同款一組、兩欄、每格一個條碼', r.groups === 4 && r.grids === 4 && r.cells === 7 && r.bars === 7, r);
+      head: d.querySelector('.lt2-head').textContent, mix: d.querySelectorAll('.lt2-mix').length,
+      mixFirst: (d.querySelector('.lt2-mix .lt2-line b') || {}).textContent}; });
+  ck('條碼表（精簡）：同款一組、兩欄、每格一個條碼；單一規格的併成一格', r.groups === 3 && r.grids === 3 && r.mix === 1 && r.cells === 7 && r.bars === 7, r);
+  ck('併在一起的單一規格格子印「品名 規格」', r.mixFirst === '防風頭巾 A03 黑', r.mixFirst);
   ck('精簡格：規格、條碼下面印貨號、儲位', r.first === '22949 珊瑚粉' && r.code === 'A1' && r.loc === 'B11-2', r);
   ck('精簡表頭寫規格數', /共 7 個規格/.test(r.head), r.head);
   await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+
+  console.log('\n【ERP 品名帶顏色／尺寸】去掉尾巴當同款分組');
+  r = await pg.evaluate(() => {
+    const k = function(n, sp){ const g = lblGroupKey_(n, sp); return g.key + '|' + g.tail; };
+    return {a: k('美麗諾羊毛短筒運動襪 米白/L', ''), b: k('加厚加絨保暖全羊毛中筒襪 深咖', ''), c: k('MERRELL MOAB 3 GTX US 8.5', ''),
+      d: k('Kovea CUBIC 迷你暖爐', 'KGH2010'), e: k('美麗諾羊毛短筒運動襪 米白/L', '米白/L'), f: k('防風頭巾', ''), g: k('尾西即食飯-竹筍飯', 'FR1008'),
+      h: k('襪子 米白 L', 'L'), lbl1: lblSpecLabel_('米白/L', '米白/L'), lbl2: lblSpecLabel_('', '深咖'), lbl3: lblSpecLabel_('L', '米白')}; });
+  ck('「米白/L」「深咖」「US 8.5」去掉，其他品名不動', r.a === '美麗諾羊毛短筒運動襪|米白/L' && r.b === '加厚加絨保暖全羊毛中筒襪|深咖' &&
+    r.c === 'MERRELL MOAB 3 GTX|US 8.5' && r.d === 'Kovea CUBIC 迷你暖爐|' && r.e === '美麗諾羊毛短筒運動襪|米白/L' && r.f === '防風頭巾|' &&
+    r.g === '尾西即食飯-竹筍飯|' && r.h === '襪子|米白 L', r);
+  ck('格子文字：規格已含尾巴就只印規格，沒規格就印尾巴，不同就補在前面', r.lbl1 === '米白/L' && r.lbl2 === '深咖' && r.lbl3 === '米白 L', r);
+  r = await pg.evaluate(() => {
+    const its = [['W1','美麗諾羊毛短筒運動襪 米白/L'],['W2','美麗諾羊毛短筒運動襪 米白/M'],['W3','美麗諾羊毛短筒運動襪 黑/L'],
+      ['W4','美麗諾羊毛長筒運動襪 綠色/L'],['W5','加厚加絨保暖全羊毛中筒襪 深咖'],['W6','加厚加絨保暖全羊毛中筒襪 卡其']]
+      .map(a => ({sku: a[0], baseName: a[1], spec: '', listPrice: '450'}));
+    const d = document.createElement('div'); d.innerHTML = lblBuildSheets(its, 'T2', 1, 'list', false, 'sku');
+    const t = document.createElement('div'); t.innerHTML = lblBuildSheets(its, 'T', 1, 'list', false, 'sku');
+    return {g: Array.from(d.querySelectorAll('.lt2-g:not(.lt2-gmix)')).map(e => e.firstChild.textContent), grids: Array.from(d.querySelectorAll('.lt2-grid')).map(e => e.children.length),
+      cells: Array.from(d.querySelectorAll('.lt2-line b')).map(e => e.textContent), tg: t.querySelectorAll('.lt-g').length, mixHead: d.querySelectorAll('.lt2-gmix').length,
+      tspec: Array.from(t.querySelectorAll('.lt-spec')).map(e => e.textContent)}; });
+  ck('同款的尺寸／顏色排同一組、兩欄填滿', JSON.stringify(r.g) === JSON.stringify(['美麗諾羊毛短筒運動襪', '加厚加絨保暖全羊毛中筒襪']) &&
+    JSON.stringify(r.grids) === JSON.stringify([3, 1, 2]), r);
+  ck('單一規格的另有「其他商品」小標，不會看起來像上一組的', r.mixHead === 1, r);
+  ck('格子印出顏色／尺寸；單獨一款的印品名', r.cells[0] === '米白/L' && r.cells[2] === '黑/L' && r.cells[3] === '美麗諾羊毛長筒運動襪 綠色/L' && r.cells[4] === '深咖', r.cells);
+  ck('條碼表（一欄）也照同款分組', r.tg === 3 && r.tspec[1] === '米白/M', r);
 
   console.log('\n【勾了沒按加入就按列印】自動一起加入再印');
   await pg.evaluate(() => { lblShowPick_('測試', [{sku: 'Z9', baseName: '測試品', checked: true}, {sku: 'Z8', baseName: '沒勾的', checked: false}]); window.__printed = 0; });
