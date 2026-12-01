@@ -431,6 +431,13 @@
   #lblMask{padding:8px;}
   #lblPick label.lbl-row{cursor:pointer;}
   #lblPrintArea{ display:none; }
+  #lblPreviewMask{ position:fixed; inset:0; z-index:1200; background:#555; display:none; flex-direction:column; }
+  #lblPreviewMask.show{ display:flex; }
+  #lblPreviewMask .lpv-bar{ display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px;
+    background:var(--panel); color:var(--text); border-bottom:1px solid var(--border); flex:none; }
+  #lblPreviewMask .lpv-body{ flex:1; overflow:auto; padding:12px 0; }
+  #lblPreviewMask .lpv-page{ width:210mm; margin:0 auto 12px; background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.4); }
+  #lblPreviewMask .lpv-page.T{ padding:10mm; box-sizing:border-box; min-height:297mm; }
   .lb-sheet{ width:210mm; height:296.6mm; overflow:hidden; display:grid; background:#fff;
     break-after:page; page-break-after:always; }
   .lb-sheet:last-child{ break-after:auto; page-break-after:auto; }
@@ -760,7 +767,13 @@
       <div class="lbl-pane" id="lblPaneLoc">
         <div class="scan-row">
           <input id="lblLocInput" class="scan-input" type="text" placeholder="掃儲位 QR 標籤，或打儲位（例 A04-3、B11）" autocomplete="off">
-          <button class="btn sm" id="lblLocGo" style="white-space:nowrap;">查這格</button>
+          <button type="button" class="btn-camera" onclick="openCameraScan(lblLoc)" title="用相機掃描儲位 QR 碼">📷</button>
+        </div>
+        <div class="row" style="gap:6px;align-items:flex-end;margin-top:6px;">
+          <label class="field" style="flex:1.2;margin-bottom:0;"><span>區</span><select id="lblLZone"></select></label>
+          <label class="field" style="flex:1;margin-bottom:0;" id="lblLSlotField"><span>格位</span><select id="lblLSlot"></select></label>
+          <label class="field" style="flex:1;margin-bottom:0;" id="lblLLevelField"><span>層</span><select id="lblLLevel"></select></label>
+          <button type="button" class="btn sm" id="lblLocGo" style="white-space:nowrap;">查詢</button>
         </div>
       </div>
       <div id="lblPickWrap" style="display:none;">
@@ -802,9 +815,22 @@
         <input type="checkbox" id="lblCutLine"> 印裁切虛線</label>
       <div class="row" style="margin-top:12px;">
         <button class="btn gray" id="lblClose">關閉</button>
+        <button class="btn gray" id="lblPreviewBtn">預覽</button>
         <button class="btn" id="lblPrintBtn">列印</button>
       </div>
     </div>
+  </div>
+
+  <!-- 條碼板預覽：把要印的紙一張張畫在畫面上，看過再印 -->
+  <div id="lblPreviewMask">
+    <div class="lpv-bar">
+      <b id="lblPreviewInfo"></b>
+      <span style="display:flex;gap:8px;">
+        <button class="btn gray sm" id="lblPreviewClose">返回修改</button>
+        <button class="btn sm" id="lblPreviewPrint">列印</button>
+      </span>
+    </div>
+    <div class="lpv-body" id="lblPreviewBody"></div>
   </div>
 
   <div class="confirm-mask" id="tbindMask">
@@ -5502,6 +5528,8 @@ async function openLabelGen(){
   if(!Object.keys(barcodeMap).length){ try{ await loadBarcodeMap(true); }catch(e){} }
   lblLoadOpts_();
   lblSyncOpts_();
+  lblFillLocZones_();
+  if(hasBackend()) loadLocVocab().then(lblFillLocZones_).catch(function(){});
   lblRenderList_();
   document.getElementById('lblMask').classList.add('show');
   lblSetTab_(lblTab);
@@ -5700,16 +5728,69 @@ async function lblSearch(raw){
     (hits.length < (res['符合幾筆'] || 0) ? '（只列前 ' + hits.length + ' 筆，請把條件打窄一點）' : '') + '，勾選要印的';
   lblShowPick_(hint, hits.map(function(h){ return {sku: h.sku, baseName: h.baseName, location: h.location || '', checked: false}; }));
 }
+// 儲位選單：跟「查詢貨架商品」同一套（區 → 格位 → 層，格位、層可以選「全部」）
+const LBL_LOC_IDS = {zone: 'lblLZone', slot: 'lblLSlot', level: 'lblLLevel'};
+function lblFillLocZones_(){
+  const sel = document.getElementById('lblLZone');
+  const keep = sel.value;
+  const lists = locZoneList();
+  let html = '';
+  if(lists.shelf.length){
+    html += '<optgroup label="貨架區（照走動順序）">' + lists.shelf.map(function(z){
+      return '<option value="' + escapeHtml(z.code) + '">' + escapeHtml(z.code) + '區</option>';
+    }).join('') + '</optgroup>';
+  }
+  if(lists.text.length){
+    html += '<optgroup label="其他區域">' + lists.text.map(function(t){
+      return '<option value="__t__' + escapeHtml(t.code) + '">' + escapeHtml(t.code) + '</option>';
+    }).join('') + '</optgroup>';
+  }
+  sel.innerHTML = html || '<option value="">（儲位清單載入中…）</option>';
+  if(keep && Array.prototype.some.call(sel.options, function(o){ return o.value === keep; })) sel.value = keep;
+  lblFillLocSlots_();
+}
+function lblFillLocSlots_(){
+  const zone = document.getElementById('lblLZone').value;
+  const isText = zone.indexOf('__t__') === 0;
+  document.getElementById('lblLSlotField').style.display = isText ? 'none' : '';
+  document.getElementById('lblLLevelField').style.display = isText ? 'none' : '';
+  if(isText) return;
+  const z = locZoneInfo(zone);
+  const used = (z && z.usedSlots) || [];
+  document.getElementById('lblLSlot').innerHTML = '<option value="">全部格位</option>' +
+    ((z && z.slots) || []).map(function(n){
+      return '<option value="' + n + '">' + locPadSlot(z, n) + (used.indexOf(n) < 0 ? '　（無商品）' : '') + '</option>';
+    }).join('');
+  document.getElementById('lblLLevel').innerHTML = '<option value="">全部層</option>' +
+    ((z && z.levels) || []).map(function(n){ return '<option value="' + n + '">第 ' + n + ' 層</option>'; }).join('');
+}
+// 用選單目前的選擇查
+function lblLocFromPicker(){
+  const zoneRaw = document.getElementById('lblLZone').value;
+  if(!zoneRaw){ errorBeep(); flash('err', '請先選區', '', 1400); return; }
+  const isText = zoneRaw.indexOf('__t__') === 0;
+  if(isText){ lblRunLocQuery_({zone: zoneRaw.slice(5), textZone: true}, zoneRaw.slice(5)); return; }
+  const slot = document.getElementById('lblLSlot').value, level = document.getElementById('lblLLevel').value;
+  const z = locZoneInfo(zoneRaw);
+  const label = zoneRaw + (slot ? locPadSlot(z, parseInt(slot, 10)) : '區全部') + (slot && level ? '-' + level : (level ? ' 第' + level + '層' : ''));
+  lblRunLocQuery_({zone: zoneRaw, slot: slot, level: level}, label);
+}
 async function lblLoc(raw){
   const parsed = readLocScan_(raw);
   if(!parsed){ errorBeep(); flash('err', '認不得這個儲位', String(raw||'').slice(0, 30), 2000); return; }
   const loc = parsed.loc;
-  if(!hasBackend()){ errorBeep(); flash('err', '需要連線', '', 1400); return; }
+  // 掃到／打的儲位帶進選單，選單看得到就照選單查（跟查詢貨架同一個行為）
+  if(document.getElementById('lblLZone').options.length > 1 &&
+     presetLocPicker_(LBL_LOC_IDS, lblFillLocSlots_, loc, false)){ lblLocFromPicker(); return; }
   const m = /^([A-Za-z]{1,2})(\d{1,3})(?:-(\d+))?/.exec(loc);
   let body;
   if(m && locZoneInfo(m[1].toUpperCase())) body = {zone: m[1].toUpperCase(), slot: String(parseInt(m[2], 10)), level: m[3] || ''};
   else if(m && locZoneInfo(m[1])) body = {zone: m[1], slot: String(parseInt(m[2], 10)), level: m[3] || ''};
   else body = {zone: loc, textZone: true};
+  lblRunLocQuery_(body, loc);
+}
+async function lblRunLocQuery_(body, loc){
+  if(!hasBackend()){ errorBeep(); flash('err', '需要連線', '', 1400); return; }
   lblShowPick_('查詢中…', []);
   document.getElementById('lblPick').innerHTML = '<p class="hint" style="padding:12px;margin:0;">查詢 ' + escapeHtml(loc) + ' …</p>';
   let res;
@@ -5794,13 +5875,57 @@ function lblBuildTable_(items, priceMode, codeMode){
   });
   return html + '</tbody></table>';
 }
-async function lblPrint(){
-  if(!lblItems.length){ errorBeep(); flash('err', '清單是空的', '先加入要印的商品', 1800); return; }
+// 上面候選清單裡「勾了但還沒按加入」的，按預覽／列印時一併加進來。
+// 現場實際發生過：勾好一整格就直接按列印，結果清單是空的、什麼都沒印。
+function lblAddPendingPicks_(){
+  if(document.getElementById('lblPickWrap').style.display === 'none') return 0;
+  const chosen = [];
+  document.querySelectorAll('#lblPick input[data-lbl-pick]').forEach(function(cb){
+    if(cb.checked && !cb.disabled) chosen.push(lblPickCands[Number(cb.getAttribute('data-lbl-pick'))]);
+  });
+  if(!chosen.length) return 0;
+  const n = lblAddSkus_(chosen);
+  lblHidePick_();
+  return n;
+}
+async function lblPrepare_(){
+  const added = lblAddPendingPicks_();
+  if(added) flash('ok', '已把勾選的 ' + added + ' 個一起加入', '', 1200);
+  if(!lblItems.length){ errorBeep(); flash('err', '清單是空的', '先加入要印的商品（勾好後按「加入勾選的」）', 2200); return false; }
   if(lblItems.some(function(x){ return x.loading; })) await lblFillInfo_();
   try{ await loadBarcodeLib(); }
-  catch(err){ errorBeep(); flash('err', '無法產生條碼', err.message || '', 2600); return; }
+  catch(err){ errorBeep(); flash('err', '無法產生條碼', err.message || '', 2600); return false; }
+  return true;
+}
+function lblBuildForScreen_(){
   const size = document.getElementById('lblSize').value;
   const start = parseInt(document.getElementById('lblStart').value, 10) || 1;
+  return {size: size, html: lblBuildSheets(lblItems, size, start, document.getElementById('lblPrice').value,
+    document.getElementById('lblCutLine').checked, lblCodeMode_())};
+}
+async function lblPreview(){
+  if(!(await lblPrepare_())) return;
+  const b = lblBuildForScreen_();
+  const body = document.getElementById('lblPreviewBody');
+  // 卡片：每一張 .lb-sheet 本身就是一頁 A4；條碼表：放在一張 A4 寬的白紙上（實際印的分頁由印表機決定）
+  body.innerHTML = b.size === 'T' ? '<div class="lpv-page T">' + b.html + '</div>'
+    : b.html.replace(/<div class="lb-sheet /g, '<div class="lpv-page lb-sheet ');
+  // 手機上縮到螢幕寬，桌機原尺寸
+  const scale = Math.min(1, (window.innerWidth - 16) / (210 * 96 / 25.4));
+  body.style.zoom = scale < 1 ? String(scale) : '';
+  const pages = b.size === 'T' ? '約 ' + Math.max(1, Math.ceil(lblItems.length / 12)) : body.querySelectorAll('.lpv-page').length;
+  document.getElementById('lblPreviewInfo').textContent = '預覽：' + lblItems.length + ' 個規格、' + pages + ' 頁 A4';
+  document.getElementById('lblPreviewMask').classList.add('show');
+}
+function lblClosePreview(){
+  document.getElementById('lblPreviewMask').classList.remove('show');
+  document.getElementById('lblPreviewBody').innerHTML = '';
+}
+async function lblPrint(){
+  lblClosePreview();
+  if(!(await lblPrepare_())) return;
+  const built = lblBuildForScreen_();
+  const size = built.size;
   let area = document.getElementById('lblPrintArea');
   if(!area){
     // 跟儲位 QR 一樣：一定要直接掛在 body 底下，不然列印時會跟著被藏起來
@@ -5809,8 +5934,7 @@ async function lblPrint(){
     area.setAttribute('aria-hidden', 'true');
     document.body.appendChild(area);
   }
-  area.innerHTML = lblBuildSheets(lblItems, size, start, document.getElementById('lblPrice').value,
-    document.getElementById('lblCutLine').checked, lblCodeMode_());
+  area.innerHTML = built.html;
   // 圖片要載完才印，不然印出來是空框。最多等 8 秒，載不到的就算了（框裡留白）。
   const imgs = Array.prototype.slice.call(area.querySelectorAll('img'));
   flash('', '準備列印…', '載入 ' + imgs.length + ' 張圖片', 1200);
@@ -8360,7 +8484,14 @@ wireScanInput(document.getElementById('lblSearchInput'), lblSearch);
 wireScanInput(document.getElementById('lblLocInput'), lblLoc);
 document.getElementById('lblSibGo').addEventListener('click', function(){ const el = document.getElementById('lblSibInput'); const v = el.value; el.value = ''; lblSib(v); });
 document.getElementById('lblSearchGo').addEventListener('click', function(){ const el = document.getElementById('lblSearchInput'); lblSearch(el.value); });
-document.getElementById('lblLocGo').addEventListener('click', function(){ const el = document.getElementById('lblLocInput'); const v = el.value; el.value = ''; lblLoc(v); });
+document.getElementById('lblLocGo').addEventListener('click', function(){
+  const el = document.getElementById('lblLocInput'); const v = el.value.trim(); el.value = '';
+  if(v) lblLoc(v); else lblLocFromPicker();
+});
+document.getElementById('lblLZone').addEventListener('change', lblFillLocSlots_);
+document.getElementById('lblPreviewBtn').addEventListener('click', lblPreview);
+document.getElementById('lblPreviewClose').addEventListener('click', lblClosePreview);
+document.getElementById('lblPreviewPrint').addEventListener('click', lblPrint);
 document.getElementById('lblPickAll').addEventListener('click', function(){ document.querySelectorAll('#lblPick input[data-lbl-pick]:not(:disabled)').forEach(function(cb){ cb.checked = true; }); });
 document.getElementById('lblPickNone').addEventListener('click', function(){ document.querySelectorAll('#lblPick input[data-lbl-pick]').forEach(function(cb){ cb.checked = false; }); });
 document.getElementById('lblPickAdd').addEventListener('click', lblPickAdd_);

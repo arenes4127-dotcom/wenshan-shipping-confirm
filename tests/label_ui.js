@@ -135,6 +135,33 @@ const PREVIEW = process.argv[2] || '';
   await waitInfo();
   ck('S1 加入（H1 已在清單不重複）', (await items()).join(',') === 'A1,A2,A3,B1,B2,H1,H2,S1', await items());
 
+  console.log('\n【指定儲位：選單】跟查詢貨架一樣選區／格位／層，可以選全部');
+  await pg.evaluate(() => {
+    window.locZoneList = () => ({shelf: [{code: 'A'}, {code: 'B'}], text: [{code: '掛衣架'}]});
+    window.locZoneInfo = (z) => (z === 'A' || z === 'B' ? {code: z, slots: [1, 2, 3, 4], usedSlots: [4], levels: [1, 2, 3]} : null);
+    lblFillLocZones_();
+  });
+  r = await pg.evaluate(() => ({zones: Array.from(document.getElementById('lblLZone').options).map(o => o.value),
+    slot0: document.getElementById('lblLSlot').options[0].textContent, level0: document.getElementById('lblLLevel').options[0].textContent}));
+  ck('區選單有貨架區與其他區；格位、層第一個是「全部」', r.zones.join(',') === 'A,B,__t__掛衣架' && r.slot0 === '全部格位' && r.level0 === '全部層', r);
+  await pg.selectOption('#lblLZone', 'B');
+  await pg.click('#lblLocGo');
+  await pg.waitForTimeout(100);
+  r = await pg.evaluate(() => window.__calls.filter(c => c.action === 'listLocationContents').pop().p);
+  ck('選 B 區、全部格位、全部層 → 查整區', r.zone === 'B' && r.slot === '' && r.level === '', r);
+  await pg.fill('#lblLocInput', 'A04-3'); await pg.press('#lblLocInput', 'Enter');
+  await pg.waitForTimeout(100);
+  r = await pg.evaluate(() => ({q: window.__calls.filter(c => c.action === 'listLocationContents').pop().p,
+    z: document.getElementById('lblLZone').value, sl: document.getElementById('lblLSlot').value, lv: document.getElementById('lblLLevel').value}));
+  ck('掃／打 A04-3：選單跟著帶到 A 區 4 格 3 層再查', r.z === 'A' && r.sl === '4' && r.lv === '3' && r.q.zone === 'A' && r.q.slot === '4' && r.q.level === '3', r);
+  await pg.selectOption('#lblLZone', '__t__掛衣架');
+  ck('選其他區域：格位、層藏起來', await pg.evaluate(() => document.getElementById('lblLSlotField').style.display === 'none'));
+  await pg.click('#lblLocGo');
+  await pg.waitForTimeout(100);
+  r = await pg.evaluate(() => window.__calls.filter(c => c.action === 'listLocationContents').pop().p);
+  ck('其他區域用文字區查', r.zone === '掛衣架' && r.textZone === true, r);
+  await pg.evaluate(() => lblHidePick_());
+
   console.log('\n【移除】不用填張數：一個規格一張');
   ck('清單沒有張數欄', await pg.evaluate(() => !document.querySelector('#lblList input.qty')));
   await pg.click('[data-lbl-del="6"]');   // 移除 H2
@@ -214,6 +241,43 @@ const PREVIEW = process.argv[2] || '';
   r = await pg.evaluate(() => ({page: (document.getElementById('lblPageStyle') || {}).textContent, table: !!document.querySelector('#lblPrintArea table.lt')}));
   ck('條碼表用一般 A4（留 10mm 邊）', r.table && /margin:10mm/.test(r.page), r);
   await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+
+  console.log('\n【勾了沒按加入就按列印】自動一起加入再印');
+  await pg.evaluate(() => { lblShowPick_('測試', [{sku: 'Z9', baseName: '測試品', checked: true}, {sku: 'Z8', baseName: '沒勾的', checked: false}]); window.__printed = 0; });
+  await pg.click('#lblPrintBtn');
+  await pg.waitForFunction(() => window.__printed === 1, null, {timeout: 12000});
+  r = await pg.evaluate(() => ({skus: lblItems.map(x => x.sku), pickHidden: document.getElementById('lblPickWrap').style.display === 'none'}));
+  ck('勾的 Z9 加進來並印了、沒勾的 Z8 沒加', r.skus.indexOf('Z9') >= 0 && r.skus.indexOf('Z8') < 0 && r.pickHidden, r);
+  await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await pg.evaluate(() => { lblItems = lblItems.filter(x => x.sku !== 'Z9'); lblSave_(); lblRenderList_(); });
+  await pg.evaluate(() => { lblItems = []; lblSave_(); lblRenderList_(); window.__printed = 0; });
+  await pg.click('#lblPrintBtn');
+  await pg.waitForTimeout(200);
+  r = await pg.evaluate(() => ({printed: window.__printed, msg: document.getElementById('flashBig').textContent}));
+  ck('真的什麼都沒有：不印、說清單是空的', r.printed === 0 && r.msg === '清單是空的', r);
+  await pg.evaluate(() => { lblItems = JSON.parse(localStorage.getItem('__lblBackup') || '[]'); });
+
+  console.log('\n【預覽】先在畫面上看，再印');
+  await pg.evaluate(() => { lblItems = ['A1','A2','A3','B1','B2','H1','S1'].map(k => ({sku: k, baseName: '品' + k, spec: '規' + k, listPrice: '100', specialPrice: ''})); lblSave_(); lblRenderList_(); window.__printed = 0; });
+  await pg.selectOption('#lblSize', 'L');
+  await pg.click('#lblPreviewBtn');
+  await pg.waitForSelector('#lblPreviewMask.show');
+  r = await pg.evaluate(() => ({pages: document.querySelectorAll('#lblPreviewBody .lpv-page').length, cells: document.querySelectorAll('#lblPreviewBody .lb-cell').length,
+    info: document.getElementById('lblPreviewInfo').textContent, bars: document.querySelectorAll('#lblPreviewBody .lb-bar svg').length}));
+  ck('大卡預覽：1 頁、10 格、7 個條碼', r.pages === 1 && r.cells === 10 && r.bars === 7, r);
+  ck('上方寫幾個規格、幾頁', /7 個規格、1 頁/.test(r.info), r.info);
+  await pg.selectOption('#lblSize', 'T').catch(() => {});
+  await pg.click('#lblPreviewClose');
+  ck('返回修改：預覽關掉', await pg.evaluate(() => !document.getElementById('lblPreviewMask').classList.contains('show')));
+  await pg.selectOption('#lblSize', 'T');
+  await pg.click('#lblPreviewBtn');
+  r = await pg.evaluate(() => ({table: !!document.querySelector('#lblPreviewBody .lpv-page.T table.lt'), rows: document.querySelectorAll('#lblPreviewBody .lt-r').length}));
+  ck('條碼表預覽：一張白紙上的表格、7 列', r.table && r.rows === 7, r);
+  await pg.click('#lblPreviewPrint');
+  await pg.waitForFunction(() => window.__printed === 1, null, {timeout: 12000});
+  ck('預覽裡按列印：關掉預覽、送去印', await pg.evaluate(() => !document.getElementById('lblPreviewMask').classList.contains('show') && document.querySelectorAll('#lblPrintArea .lt-r').length === 7));
+  await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await pg.evaluate(() => { lblItems = ['A1','A2','A3','B1','B2','H1','S1'].map(k => ({sku: k})); lblSave_(); });
 
   console.log('\n【重新整理】清單還在');
   await pg.reload();
