@@ -228,6 +228,13 @@ const PREVIEW = process.argv[2] || '';
       cut: d.querySelectorAll('.lb-cell.cut').length, code: d.querySelector('.lb-code').textContent}; });
   ck('小卡 21 格一張；只印定價；國際碼模式印 EAN', r.sheets === 1 && r.cells === 21 && r.price === '$1,280' && r.cut === 7 && r.code === '4901234567894', r);
   ck('「從第幾格」選單跟著尺寸變成 21 格', await pg.evaluate(() => document.getElementById('lblStart').options.length === 21));
+  await pg.selectOption('#lblSize', 'X');
+  ck('迷你卡：「從第幾格」變成 30 格', await pg.evaluate(() => document.getElementById('lblStart').options.length === 30));
+  r = await pg.evaluate(() => { const items = []; for(let i = 0; i < 31; i++) items.push({sku: 'M' + i, baseName: '迷你測試', spec: '規' + i, listPrice: '100'});
+    const d = document.createElement('div'); d.innerHTML = lblBuildSheets(items, 'X', 1, 'list', true, 'sku');
+    return {sheets: d.querySelectorAll('.lb-sheet.X').length, cells: d.querySelectorAll('.lb-cell').length, bars: d.querySelectorAll('.lb-cell svg').length}; });
+  ck('迷你卡 30 格一張：31 個 → 2 張', r.sheets === 2 && r.cells === 60 && r.bars === 31, r);
+  await pg.selectOption('#lblSize', 'S');
 
   console.log('\n【條碼表】同款排一起、一列一個規格');
   await pg.selectOption('#lblSize', 'T');

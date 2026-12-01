@@ -452,8 +452,11 @@
   .lb-cell{ box-sizing:border-box; overflow:hidden; color:#000; background:#fff;
     display:grid; font-family:"Noto Sans TC","Microsoft JhengHei",Arial,sans-serif; }
   .lb-cell.cut{ outline:0.2mm dashed #999; outline-offset:-0.1mm; }
-  .L .lb-cell{ padding:4mm 5mm; grid-template-columns:36mm 1fr; grid-template-rows:1fr 15mm; column-gap:4mm; row-gap:2mm; }
-  .S .lb-cell{ padding:2.5mm 3mm; grid-template-columns:20mm 1fr; grid-template-rows:1fr 10.5mm; column-gap:2.5mm; row-gap:1.2mm; }
+  .L .lb-cell{ padding:4mm 5mm; grid-template-columns:36mm 1fr; grid-template-rows:minmax(0,1fr) 18mm; column-gap:4mm; row-gap:2mm; }
+  .lb-sheet.X{ grid-template-columns:70mm 70mm 70mm; grid-template-rows:repeat(10, 29.66mm); }
+  /* 迷你卡：品名、規格各一行，條碼 9mm 高（比舊小卡的 8mm 還高） */
+  .X .lb-cell{ padding:1.6mm 2.5mm; grid-template-columns:13mm 1fr; grid-template-rows:minmax(0,1fr) 11.2mm; column-gap:2mm; row-gap:0.8mm; }
+  .S .lb-cell{ padding:2.5mm 3mm; grid-template-columns:20mm 1fr; grid-template-rows:minmax(0,1fr) 15mm; column-gap:2.5mm; row-gap:1.2mm; }
   .lb-img{ width:100%; height:100%; object-fit:contain; display:block; }
   .lb-noimg{ border:0.2mm solid #bbb; display:flex; align-items:center; justify-content:center; color:#888; font-size:8pt; }
   .lb-txt{ min-width:0; display:flex; flex-direction:column; overflow:hidden; }
@@ -475,6 +478,9 @@
   .S .lb-name{ font-size:7pt; } .S .lb-price{ font-size:13pt; }
   .S .lb-price .orig{ font-size:6.5pt; } .S .lb-sku{ font-size:8pt; } .S .lb-loc{ font-size:6.5pt; } .S .lb-code{ font-size:6pt; margin-top:0.3mm; }
   .S .lb-spec{ font-size:7.5pt; }
+  .X .lb-name{ font-size:6.5pt; -webkit-line-clamp:1; white-space:nowrap; text-overflow:ellipsis; display:block; } .X .lb-price{ font-size:10pt; }
+  .X .lb-spec{ font-size:7pt; margin-top:0.3mm; -webkit-line-clamp:1; white-space:nowrap; text-overflow:ellipsis; display:block; }
+  .X .lb-price .orig{ font-size:6pt; } .X .lb-foot{ margin-top:0.3mm; } .X .lb-sku{ font-size:7.5pt; } .X .lb-loc{ font-size:6pt; padding:0 0.8mm; } .X .lb-code{ font-size:5.5pt; margin-top:0.2mm; }
   /* 條碼表：收銀台、盤點翻著掃。一列一個規格，同款排在一起，每頁重印表頭 */
   .lt{ width:190mm; border-collapse:collapse; color:#000; background:#fff;
     font-family:"Noto Sans TC","Microsoft JhengHei",Arial,sans-serif; }
@@ -824,6 +830,7 @@
           <select id="lblSize">
             <option value="L">大卡：A4 10 張（105×59.4mm），貼貨架／箱子</option>
             <option value="S">小卡：A4 21 張（70×42.4mm），貼貨架／箱子</option>
+            <option value="X">迷你卡：A4 30 張（70×29.7mm），一般 A4 印好自己裁</option>
             <option value="T">條碼表：A4 一頁約 13 列，同款排一起，放收銀台／盤點用</option>
             <option value="T2">條碼表（精簡）：A4 兩欄、一頁約 30 個，小圖</option>
           </select></label>
@@ -5474,7 +5481,7 @@ function lblSyncOpts_(){
   document.getElementById('lblCutField').style.display = card ? 'flex' : 'none';
   if(!card) return;
   const st = document.getElementById('lblStart');
-  const n = size === 'S' ? 21 : 10;
+  const n = LBL_PER_SHEET[size] || 10;
   if(st.options.length !== n){
     const keep = st.value;
     let h = ''; for(let i = 1; i <= n; i++) h += '<option value="' + i + '">' + i + '</option>';
@@ -5935,9 +5942,11 @@ async function lblRunLocQuery_(body, loc){
 }
 
 // ---- 列印 ----
-const LBL_MODULE_MM = {L: 0.38, S: 0.28};
+const LBL_MODULE_MM = {L: 0.38, S: 0.28, X: 0.28};
+const LBL_PER_SHEET = {L: 10, S: 21, X: 30};
 // 貨號字級跟著長度縮：實際貨號 6～21 碼，最長的放 12pt 會擠到儲位、斷成兩行
 function lblSkuPt_(size, len){
+  if(size === 'X') return len <= 13 ? 7.5 : len <= 16 ? 6.5 : 5.5;
   if(size === 'S') return len <= 13 ? 8 : len <= 16 ? 7 : 6;
   return len <= 15 ? 12 : len <= 18 ? 10.5 : 9;
 }
@@ -5964,7 +5973,7 @@ function lblBuildSheets(items, size, startCell, priceMode, cut, codeMode){
   codeMode = codeMode || 'sku';
   if(size === 'T') return lblBuildTable_(items, priceMode, codeMode);
   if(size === 'T2') return lblBuildTable2_(items, priceMode, codeMode);
-  const per = size === 'S' ? 21 : 10;
+  const per = LBL_PER_SHEET[size] || 10;
   const cells = [];
   for(let i = 1; i < startCell; i++) cells.push(null);   // 標籤紙前面幾格已經用掉了
   items.forEach(function(x){ cells.push(x); });          // 一個規格一張
