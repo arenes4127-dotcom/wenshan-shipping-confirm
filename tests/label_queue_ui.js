@@ -123,6 +123,44 @@ function serverCall(action, p){
   r = await solo.evaluate(() => ({items: lblItems.map(x => x.sku).join(','), note: document.getElementById('lblSyncNote').textContent, shared: lblShared}));
   ck('清單還在、說明只存在這台', r.items === 'F6,G7' && /只存在這台/.test(r.note) && r.shared === false, r);
 
+  console.log('\n【從後端試算表列印】選單／連結開 ?print=labels → 自動帶入共用清單、直接開預覽');
+  SRV.old = false;
+  SRV.list = [{sku: 'H8', by: '郭', at: 'now'}, {sku: 'J9', by: '蔡', at: 'now'}];
+  {
+    const ctx = await b.newContext();
+    await ctx.route(_PROD, r => r.abort());
+    // 這一頁一打開就會呼叫後端，來不及在頁面裡換掉 rawApiPost，所以在網路層攔假後端（example.invalid，碰不到正式環境）
+    await ctx.route(/example\.invalid/, async r => {
+      const req = r.request();
+      let body = {ok: true, orders: {}, staff: [{id: 'S01', name: '郭'}], version: '2026-12-01.224'};
+      if(req.method() === 'POST'){ const p = JSON.parse(req.postData() || '{}'); try{ body = serverCall(p.action, p); }catch(e){ body = {ok: false, error: e.message}; } }
+      await r.fulfill({status: 200, contentType: 'application/json', headers: {'Access-Control-Allow-Origin': '*'}, body: JSON.stringify(body)});
+    });
+    const pg = await ctx.newPage();
+    pg.on('pageerror', e => errs.push(String(e)));
+    pg.on('dialog', d => d.dismiss());
+    await pg.addInitScript(() => { localStorage.setItem('ssz_settings', JSON.stringify({backendUrl: 'https://example.invalid/exec'})); window.print = () => {}; });
+    await pg.goto('http://127.0.0.1:' + _srv.address().port + '/index.html?print=labels');
+    await pg.waitForSelector('#lblPreviewMask.show', {timeout: 15000});
+    r = await pg.evaluate(() => ({skus: Array.from(document.querySelectorAll('#lblPreviewBody .lb-sku, #lblPreviewBody .lt-sku, #lblPreviewBody .lt2-sub .k')).map(e => e.textContent).join(','),
+      url: location.search, modal: document.getElementById('lblMask').classList.contains('show')}));
+    ck('自動打開條碼板、帶入 H8、J9 並開預覽', r.skus === 'H8,J9' && r.modal, r);
+    ck('網址參數用完拿掉（重新整理不會又跳出來）', r.url === '', r.url);
+    await ctx.close();
+  }
+  {
+    const ctx = await b.newContext();
+    await ctx.route(_PROD, r => r.abort());
+    const pg = await ctx.newPage();
+    pg.on('pageerror', e => errs.push(String(e)));
+    await pg.addInitScript(() => localStorage.setItem('ssz_settings', JSON.stringify({backendUrl: ''})));
+    await pg.goto('http://127.0.0.1:' + _srv.address().port + '/index.html?print=labels');
+    await pg.waitForTimeout(900);
+    r = await pg.evaluate(() => ({msg: document.body.innerText.indexOf('還沒設定後端網址') >= 0, modal: document.getElementById('lblMask').classList.contains('show')}));
+    ck('這台沒設後端網址：提示要先設定、不開空的條碼板', r.msg && !r.modal, r);
+    await ctx.close();
+  }
+
   ck('沒有頁面錯誤', errs.length === 0, errs);
   console.log(fail ? '\n有 ' + fail + ' 項失敗' : '\n介面全部通過');
   await b.close(); _srv.close();

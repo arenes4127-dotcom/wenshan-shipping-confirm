@@ -264,6 +264,28 @@ const PREVIEW = process.argv[2] || '';
   ck('精簡表頭寫規格數', /共 7 個規格/.test(r.head), r.head);
   await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 
+  console.log('\n【QR 碼／不印價格】印表機解析度不夠時多印 QR');
+  await pg.evaluate(() => loadQrLib());
+  r = await pg.evaluate(() => {
+    const out = {};
+    ['L', 'S', 'X', 'T', 'T2'].forEach(size => ['bar', 'both', 'qr'].forEach(sym => {
+      const d = document.createElement('div'); d.innerHTML = lblBuildSheets(lblItems, size, 1, 'none', false, 'sku', sym);
+      out[size + '_' + sym] = {qr: d.querySelectorAll('svg.lb-qr').length, bar: d.querySelectorAll('svg[data-code]').length, dollar: d.textContent.indexOf('$') >= 0,
+        qrText: (d.querySelector('svg.lb-qr') || {getAttribute: () => ''}).getAttribute('data-qr')};
+    }));
+    return out;
+  });
+  ck('五種樣式：條碼／條碼＋QR／只印 QR 的數量都對', Object.keys(r).every(k => {
+    const sym = k.split('_')[1], x = r[k];
+    return sym === 'bar' ? (x.qr === 0 && x.bar === 7) : sym === 'both' ? (x.qr === 7 && x.bar === 7) : (x.qr === 7 && x.bar === 0);
+  }), r);
+  ck('QR 內容跟條碼一樣（貨號）', r.L_both.qrText === 'A1' && r.T2_qr.qrText === 'A1', r.L_both);
+  ck('不印價格：五種樣式都沒有 $', Object.keys(r).every(k => !r[k].dollar), r);
+  const prevPrice = await pg.evaluate(() => document.getElementById('lblPrice').value);
+  await pg.selectOption('#lblSym', 'both'); await pg.selectOption('#lblPrice', 'none');
+  ck('選項記住：碼的種類、不印價格', await pg.evaluate(() => { const o = JSON.parse(localStorage.getItem('ssz_label_opts')); return o.sym === 'both' && o.price === 'none'; }));
+  await pg.selectOption('#lblSym', 'bar'); await pg.selectOption('#lblPrice', prevPrice);
+
   console.log('\n【ERP 品名帶顏色／尺寸】去掉尾巴當同款分組');
   r = await pg.evaluate(() => {
     const k = function(n, sp){ const g = lblGroupKey_(n, sp); return g.key + '|' + g.tail; };

@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-01.223';
+const BACKEND_VERSION = '2026-12-01.224';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -7617,7 +7617,35 @@ function onOpen(){
     .createMenu('出貨系統')
     .addItem('帶出訂單品項（讀 B2 的訂單號）', 'menuLoadAmendOrder')
     .addItem('套用訂單修改', 'menuApplyAmend')
+    .addSeparator()
+    .addItem('🖨️ 列印條碼板（開啟列印頁）', 'menuOpenLabelPrint')
     .addToUi();
+  try{ labelQueueEnsureLink_(); }catch(e){}
+}
+// 條碼板：試算表本身畫不出條碼，所以「從後端列印」＝在這裡一鍵打開前端的列印頁，
+// 網址帶 ?print=labels，前端會自動讀「條碼板待印」這張清單並直接開預覽（版面跟 APP 裡印的一模一樣）。
+const LABEL_PRINT_URL = APP_WEB_URL + '?print=labels';
+function menuOpenLabelPrint(){
+  const url = LABEL_PRINT_URL;
+  const html = HtmlService.createHtmlOutput(
+    '<div style="font-family:sans-serif;font-size:14px;line-height:1.6;">' +
+    '<p>正在開啟條碼板列印頁…（會自動帶入「條碼板待印」的清單並開預覽）</p>' +
+    '<p>沒有自動開啟的話（瀏覽器擋了彈出視窗），請按：</p>' +
+    '<p><a href="' + url + '" target="_blank" style="font-size:18px;font-weight:700;">🖨️ 開啟條碼板列印頁</a></p></div>' +
+    '<script>var w = window.open(' + JSON.stringify(url) + ', "_blank"); if(w){ setTimeout(function(){ google.script.host.close(); }, 800); }</script>'
+  ).setWidth(420).setHeight(200);
+  SpreadsheetApp.getUi().showModalDialog(html, '列印條碼板');
+}
+// 「條碼板待印」分頁右上角放一個連結（E1），在試算表裡直接點就能開列印頁。
+// 清單只寫 A～C 欄，E 欄不會被清掉；內容一樣就不寫。
+function labelQueueEnsureLink_(){
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_LABEL_QUEUE);
+  if(!sh) return;
+  const f = '=HYPERLINK("' + LABEL_PRINT_URL + '","🖨️ 按這裡開啟列印頁（自動帶入這張清單）")';
+  const cell = sh.getRange('E1');
+  if(String(cell.getFormula()) === f) return;
+  cell.setFormula(f).setFontWeight('bold').setFontColor('#1155cc');
+  sh.setColumnWidth(5, 330);
 }
 function menuLoadAmendOrder(){
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_AMEND);
@@ -11799,6 +11827,7 @@ function labelQueueOps(body){
   });
   if(added || removed){
     const sh = getSheet(SHEET_LABEL_QUEUE, LABEL_QUEUE_HEADER);
+    try{ labelQueueEnsureLink_(); }catch(e){}
     const last = sh.getLastRow();
     if(last > 1) sh.getRange(2, 1, last - 1, LABEL_QUEUE_HEADER.length).clearContent();
     if(list.length){

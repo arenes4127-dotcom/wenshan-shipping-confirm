@@ -469,9 +469,30 @@
   .lb-sku{ font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:800; line-height:1.1; word-break:break-all; }
   .lb-loc{ flex:none; font-weight:700; line-height:1.1; border:0.25mm solid #000; border-radius:0.8mm; padding:0.2mm 1mm; white-space:nowrap;
     max-width:55%; overflow:hidden; text-overflow:ellipsis; }
-  .lb-bar{ grid-column:1 / span 2; min-width:0; display:flex; flex-direction:column; align-items:center; }
+  .lb-bar{ grid-column:1 / -1; min-width:0; display:flex; flex-direction:column; align-items:center; }
   .lb-bar svg{ flex:1; min-height:0; display:block; }
   .lb-code{ font-family:ui-monospace,Menlo,Consolas,monospace; line-height:1; letter-spacing:.08em; }
+  /* QR：條碼＋QR 時 QR 放右上、圖縮小一點；只印 QR 時拿掉下面的條碼列，QR 放大 */
+  .lb-qrbox{ min-width:0; min-height:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .lb-qrbox svg{ width:100%; height:auto; display:block; flex:none; }
+  .lb-qrbox .lb-code{ margin-top:0.5mm; max-width:100%; overflow:hidden; white-space:nowrap; letter-spacing:0; }
+  .L .lb-cell.sym-both{ grid-template-columns:28mm 1fr 24mm; }
+  .S .lb-cell.sym-both{ grid-template-columns:14mm 1fr 16mm; }
+  .X .lb-cell.sym-both{ grid-template-columns:11mm 1fr 13.5mm; }
+  .L .lb-cell.sym-qr{ grid-template-columns:30mm 1fr 28mm; grid-template-rows:minmax(0,1fr); }
+  .S .lb-cell.sym-qr{ grid-template-columns:16mm 1fr 19mm; grid-template-rows:minmax(0,1fr); }
+  .X .lb-cell.sym-qr{ grid-template-columns:13mm 1fr 21mm; grid-template-rows:minmax(0,1fr); }
+  .L .lb-cell.sym-both .lb-price, .L .lb-cell.sym-qr .lb-price{ font-size:17pt; }
+  /* 有 QR 時文字欄變窄：儲位改放 QR 下面，貨號那行才不會折；迷你卡（條碼＋QR）QR 下面放不下，儲位留在原處 */
+  .lb-cell.sym-both .lb-foot .lb-loc, .lb-cell.sym-qr .lb-foot .lb-loc{ display:none; }
+  .lb-qloc{ margin-top:0.8mm; max-width:100%; }
+  .X .lb-cell.sym-both .lb-foot .lb-loc{ display:block; }
+  .X .lb-cell.sym-both .lb-qloc{ display:none; }
+  .L .lb-cell.sym-both .lb-spec, .S .lb-cell.sym-both .lb-spec, .L .lb-cell.sym-qr .lb-spec{ display:block; white-space:nowrap; text-overflow:ellipsis; }
+  .lb-cell.sym-both .lb-name, .lb-cell.sym-both .lb-spec, .lb-cell.sym-qr .lb-name, .lb-cell.sym-qr .lb-spec{ flex-shrink:0; }
+  .S .lb-cell.sym-both .lb-price, .S .lb-cell.sym-qr .lb-price{ font-size:12pt; }
+  .lb-cell.sym-both .lb-price, .lb-cell.sym-qr .lb-price{ white-space:normal; }
+  .lb-cell.sym-both .lb-price .orig, .lb-cell.sym-qr .lb-price .orig{ display:inline-block; white-space:nowrap; margin-left:1mm; }
   .L .lb-name{ font-size:10.5pt; } .L .lb-price{ font-size:20pt; }
   .L .lb-price .orig{ font-size:9pt; } .L .lb-sku{ font-size:12pt; } .L .lb-loc{ font-size:9pt; } .L .lb-code{ font-size:8pt; margin-top:0.6mm; }
   .L .lb-spec{ font-size:10.5pt; }
@@ -499,6 +520,11 @@
   .lt-meta .loc{ border:0.25mm solid #000; border-radius:0.8mm; padding:0 1mm; margin-left:2mm; font-weight:700; }
   .lt-bar{ width:90mm; text-align:center; }
   .lt-bar svg{ height:14mm; display:block; margin:0 auto; }
+  .lt-codes{ display:flex; align-items:center; justify-content:center; gap:3mm; }
+  .lt-bc{ min-width:0; }
+  .lt-bar svg.lb-qr{ width:17mm; height:17mm; flex:none; margin:0; }
+  .lt.sym-both .lt-bar{ width:108mm; }
+  .lt.sym-qr .lt-bar{ width:40mm; }
   .lt-bar .lb-code{ font-size:8pt; margin-top:0.5mm; }
   /* 條碼表（精簡）：兩欄，每格 小圖＋規格／價格＋條碼＋貨號／儲位，一頁約 30 個 */
   .lt2{ width:190mm; color:#000; background:#fff; font-family:"Noto Sans TC","Microsoft JhengHei",Arial,sans-serif; }
@@ -515,6 +541,8 @@
   .lt2-line .p{ flex:none; font-weight:700; }
   .lt2-line .p .orig{ font-weight:400; text-decoration:line-through; color:#555; font-size:7pt; margin-left:0.8mm; }
   .lt2-main svg{ height:8.8mm; display:block; margin:0.4mm 0 0.3mm; }
+  .lt2-cell > svg.lb-qr{ width:14.5mm; height:14.5mm; flex:none; display:block; }
+  .lt2.sym-qr .lt2-sub{ margin-top:1.2mm; }
   .lt2-sub{ display:flex; justify-content:space-between; align-items:center; gap:1.5mm; font-size:7pt; line-height:1.05; white-space:nowrap; }
   .lt2-sub .k{ font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:800; overflow:hidden; text-overflow:ellipsis; }
   .lt2-sub .l{ flex:none; border:0.2mm solid #000; border-radius:0.6mm; padding:0 0.8mm; font-weight:700; line-height:1.05; }
@@ -843,6 +871,13 @@
           <select id="lblPrice">
             <option value="both">有特惠印特惠價（旁邊小字原價）</option>
             <option value="list">只印定價</option>
+            <option value="none">不印價格</option>
+          </select></label>
+        <label class="field" style="flex:1.4;min-width:150px;margin-bottom:0;"><span>碼的種類</span>
+          <select id="lblSym">
+            <option value="bar">條碼</option>
+            <option value="both">條碼＋QR 碼（印表機解析度不夠時也掃得到）</option>
+            <option value="qr">只印 QR 碼</option>
           </select></label>
         <label class="field" id="lblStartField" style="flex:0.8;min-width:90px;margin-bottom:0;"><span>從第幾格開始</span><select id="lblStart"></select></label>
       </div>
@@ -5459,15 +5494,16 @@ function loadBarcodeLib(){
 }
 function lblSave_(){ saveJSON(LS.labelList, lblItems); }
 function lblCodeMode_(){ const el = document.getElementById('lblCode'); return el ? el.value : 'sku'; }
+function lblSymMode_(){ const el = document.getElementById('lblSym'); return el ? el.value : 'bar'; }
 // 選項記在本機：同一台通常一直印同一種紙、同一種用途
 function lblSaveOpts_(){
   saveJSON('ssz_label_opts', {size: document.getElementById('lblSize').value, code: document.getElementById('lblCode').value,
-    price: document.getElementById('lblPrice').value, cut: document.getElementById('lblCutLine').checked});
+    price: document.getElementById('lblPrice').value, sym: document.getElementById('lblSym').value, cut: document.getElementById('lblCutLine').checked});
 }
 function lblLoadOpts_(){
   const o = loadJSON('ssz_label_opts', null);
   if(!o) return;
-  ['size:lblSize', 'code:lblCode', 'price:lblPrice'].forEach(function(p){
+  ['size:lblSize', 'code:lblCode', 'price:lblPrice', 'sym:lblSym'].forEach(function(p){
     const k = p.split(':'), el = document.getElementById(k[1]);
     if(o[k[0]] && Array.prototype.some.call(el.options, function(op){ return op.value === o[k[0]]; })) el.value = o[k[0]];
   });
@@ -5548,6 +5584,26 @@ function lblBarcodeSvg(code, format, moduleMm){
   svg.setAttribute('data-code', code); svg.setAttribute('data-format', opts.format);
   return svg.outerHTML;
 }
+// 條碼板用的 QR：內容跟條碼一樣（貨號或國際碼）。四周照規格留 4 格白邊（留 2 格時，旁邊緊貼文字／儲位框的會讀不到）。
+// 一格約 0.45mm 以上，彩色噴墨／雷射 300dpi 也印得清楚（條碼最細的線只有 0.28mm，印糊就讀不到）。
+function lblQrSvg(code){
+  if(!window.qrcode) return '';
+  const qr = window.qrcode(0, 'M');
+  qr.addData(String(code)); qr.make();
+  const n = qr.getModuleCount(), quiet = 4, size = n + quiet * 2;
+  let d = '';
+  for(let r = 0; r < n; r++){
+    let c = 0;
+    while(c < n){
+      if(!qr.isDark(r, c)){ c++; continue; }
+      let e = c; while(e < n && qr.isDark(r, e)) e++;
+      d += 'M' + (c + quiet) + ' ' + (r + quiet) + 'h' + (e - c) + 'v1h-' + (e - c) + 'z';
+      c = e;
+    }
+  }
+  return '<svg class="lb-qr" data-qr="' + escapeHtml(String(code)) + '" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + size + ' ' + size +
+    '" shape-rendering="crispEdges"><rect width="' + size + '" height="' + size + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+}
 function lblMoney_(v){
   const n = Number(String(v||'').replace(/,/g, ''));
   if(!String(v||'').trim() || !isFinite(n)) return '';
@@ -5599,7 +5655,13 @@ function lblQueueOp_(op, skus){
 function lblSetSyncNote_(t){ const el = document.getElementById('lblSyncNote'); if(el) el.textContent = t || ''; }
 async function lblSyncQueue_(){
   if(!hasBackend() || lblShared === false) return;
-  if(lblSyncing){ lblSyncAgain = true; return; }
+  // 正在同步：等它（和它排的下一輪）做完再回來。原本是直接返回，
+  // 結果「剛打開條碼板就按預覽」時預覽拿到的是還沒同步好的空清單。
+  if(lblSyncing){
+    lblSyncAgain = true;
+    for(let i = 0; lblSyncing && i < 400; i++) await new Promise(function(r){ setTimeout(r, 50); });
+    return;
+  }
   lblSyncing = true;
   const sent = lblPendingOps_();
   const staffObj = staff.find(function(x){ return x.id === currentStaffId; });
@@ -5612,7 +5674,7 @@ async function lblSyncQueue_(){
     const msg = String(err && err.message || '');
     if(/還沒更新|unknown action/i.test(msg)){
       lblShared = false; saveJSON('ssz_label_ops', []);
-      lblSetSyncNote_('（只存在這台：後端部署 .223 後才會跟其他裝置共用）');
+      lblSetSyncNote_('（只存在這台：後端部署 .223 以上才會跟其他裝置共用）');
     }else{
       lblSetSyncNote_('（暫時連不上，' + (sent.length ? sent.length + ' 個動作等連上再送' : '顯示的是這台的清單') + '）');
     }
@@ -5623,7 +5685,7 @@ async function lblSyncQueue_(){
   // 回應裡沒有清單＝這個後端不認得共用清單（不能當成「清單是空的」把這台的清掉）
   if(!Array.isArray(res.items)){
     lblShared = false; saveJSON('ssz_label_ops', []);
-    lblSetSyncNote_('（只存在這台：後端部署 .223 後才會跟其他裝置共用）');
+    lblSetSyncNote_('（只存在這台：後端部署 .223 以上才會跟其他裝置共用）');
     return;
   }
   lblShared = true;
@@ -5631,7 +5693,7 @@ async function lblSyncQueue_(){
   const now = lblPendingOps_();
   saveJSON('ssz_label_ops', now.slice(sent.length));
   lblApplyServer_(res.items || []);
-  if(lblSyncAgain || lblPendingOps_().length){ lblSyncAgain = false; lblSyncQueue_(); }
+  if(lblSyncAgain || lblPendingOps_().length){ lblSyncAgain = false; await lblSyncQueue_(); }
 }
 // 以後端清單為準，再把還沒送出的動作疊上去；已經查到的品名價格沿用
 function lblApplyServer_(items){
@@ -5945,34 +6007,40 @@ async function lblRunLocQuery_(body, loc){
 const LBL_MODULE_MM = {L: 0.38, S: 0.28, X: 0.28};
 const LBL_PER_SHEET = {L: 10, S: 21, X: 30};
 // 貨號字級跟著長度縮：實際貨號 6～21 碼，最長的放 12pt 會擠到儲位、斷成兩行
-function lblSkuPt_(size, len){
+function lblSkuPt_(size, len, sym){
+  if(sym && sym !== 'bar' && size === 'L') return len <= 15 ? 11 : len <= 18 ? 9 : 7.5;   // 有 QR，文字欄只剩 30mm 左右
   if(size === 'X') return len <= 13 ? 7.5 : len <= 16 ? 6.5 : 5.5;
   if(size === 'S') return len <= 13 ? 8 : len <= 16 ? 7 : 6;
   return len <= 15 ? 12 : len <= 18 ? 10.5 : 9;
 }
-function lblCellHtml_(x, priceMode, cut, size, codeMode){
+// sym：bar 只印條碼；both 條碼＋右上角 QR；qr 只印 QR（放右邊，比較大）
+function lblCellHtml_(x, priceMode, cut, size, codeMode, sym){
+  sym = sym || 'bar';
   const url = productImageUrl(x.sku, false);
   const bc = lblBarcodeFor(x.sku, codeMode);
   const price = lblPriceHtml_(x, priceMode);
-  return '<div class="lb-cell' + (cut ? ' cut' : '') + '">' +
+  return '<div class="lb-cell' + (cut ? ' cut' : '') + (sym !== 'bar' ? ' sym-' + sym : '') + (price ? '' : ' noprice') + '">' +
     (url ? '<img class="lb-img" crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
     '<div class="lb-txt"><div class="lb-name">' + escapeHtml(x.baseName || '') + '</div>' +
     '<div class="lb-spec">' + escapeHtml(x.spec || '') + '</div>' +
     '<div class="lb-price">' + price + '</div>' +
-    '<div class="lb-foot"><span class="lb-sku" style="font-size:' + lblSkuPt_(size, String(x.sku).length) + 'pt;">' + escapeHtml(x.sku) + '</span>' +
+    '<div class="lb-foot"><span class="lb-sku" style="font-size:' + lblSkuPt_(size, String(x.sku).length, sym) + 'pt;">' + escapeHtml(x.sku) + '</span>' +
       (x.location ? '<span class="lb-loc">' + escapeHtml(x.location) + '</span>' : '') + '</div></div>' +
-    '<div class="lb-bar">' + lblBarcodeSvg(bc.code, bc.format, LBL_MODULE_MM[size] || 0.33) + '<div class="lb-code">' + escapeHtml(bc.code) + '</div></div>' +
+    (sym !== 'bar' ? '<div class="lb-qrbox">' + lblQrSvg(bc.code) + (sym === 'qr' && bc.code !== String(x.sku) ? '<div class="lb-code">' + escapeHtml(bc.code) + '</div>' : '') +
+      (x.location ? '<span class="lb-loc lb-qloc">' + escapeHtml(x.location) + '</span>' : '') + '</div>' : '') +
+    (sym !== 'qr' ? '<div class="lb-bar">' + lblBarcodeSvg(bc.code, bc.format, LBL_MODULE_MM[size] || 0.33) + '<div class="lb-code">' + escapeHtml(bc.code) + '</div></div>' : '') +
     '</div>';
 }
 function lblPriceHtml_(x, priceMode){
+  if(priceMode === 'none') return '';
   const sp = lblMoney_(x.specialPrice), lp = lblMoney_(x.listPrice);
   if(priceMode === 'both' && sp && x.specialPrice !== x.listPrice) return sp + (lp ? '<span class="orig">原價 ' + lp + '</span>' : '');
   return lp || '';
 }
-function lblBuildSheets(items, size, startCell, priceMode, cut, codeMode){
-  codeMode = codeMode || 'sku';
-  if(size === 'T') return lblBuildTable_(items, priceMode, codeMode);
-  if(size === 'T2') return lblBuildTable2_(items, priceMode, codeMode);
+function lblBuildSheets(items, size, startCell, priceMode, cut, codeMode, sym){
+  codeMode = codeMode || 'sku'; sym = sym || 'bar';
+  if(size === 'T') return lblBuildTable_(items, priceMode, codeMode, sym);
+  if(size === 'T2') return lblBuildTable2_(items, priceMode, codeMode, sym);
   const per = LBL_PER_SHEET[size] || 10;
   const cells = [];
   for(let i = 1; i < startCell; i++) cells.push(null);   // 標籤紙前面幾格已經用掉了
@@ -5982,7 +6050,7 @@ function lblBuildSheets(items, size, startCell, priceMode, cut, codeMode){
     html += '<div class="lb-sheet ' + size + '">';
     for(let i = p; i < p + per; i++){
       const x = cells[i];
-      html += x ? lblCellHtml_(x, priceMode, cut, size, codeMode) : '<div class="lb-cell"></div>';
+      html += x ? lblCellHtml_(x, priceMode, cut, size, codeMode, sym) : '<div class="lb-cell"></div>';
     }
     html += '</div>';
   }
@@ -6025,11 +6093,12 @@ function lblGroupItems_(items){
 // 條碼表（精簡）：同款一組，組內兩欄；每格的條碼直接放在規格下面，貨號印在條碼下面（不再另印一行數字）。
 // 只有 1 個規格的商品不各佔一排：連續的併進同一個兩欄格，格子裡改印「品名 規格」。
 // 條寬 0.3mm：最長的 21 碼貨號剛好放得下一欄；短的保持原寬、不撐滿。
-function lblBuildTable2_(items, priceMode, codeMode){
+function lblBuildTable2_(items, priceMode, codeMode, sym){
+  sym = sym || 'bar';
   const groups = lblGroupItems_(items);
   const d = new Date();
   const today = d.getFullYear() + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + ('0' + d.getDate()).slice(-2);
-  let html = '<div class="lt2"><div class="lt2-head">商品條碼表（精簡）　' + today + '　共 ' + items.length + ' 個規格　' +
+  let html = '<div class="lt2' + (sym !== 'bar' ? ' sym-' + sym : '') + '"><div class="lt2-head">商品條碼表（精簡）　' + today + '　共 ' + items.length + ' 個規格　' +
     (codeMode === 'sku' ? '條碼＝貨號' : '條碼＝國際碼（沒有的印貨號）') + '</div>';
   const cell = function(e, withName){
     const x = e.x;
@@ -6038,9 +6107,9 @@ function lblBuildTable2_(items, priceMode, codeMode){
     const label = withName ? (e.name + (e.label ? ' ' + e.label : '')) : (e.label || x.sku);
     return '<div class="lt2-cell">' + (url ? '<img crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
       '<div class="lt2-main"><div class="lt2-line"><b>' + escapeHtml(label) + '</b><span class="p">' + lblPriceHtml_(x, priceMode) + '</span></div>' +
-      lblBarcodeSvg(bc.code, bc.format, 0.3) +
+      (sym !== 'qr' ? lblBarcodeSvg(bc.code, bc.format, 0.3) : '') +
       '<div class="lt2-sub"><span class="k">' + escapeHtml(bc.code) + '</span>' + (x.location ? '<span class="l">' + escapeHtml(x.location) + '</span>' : '') + '</div>' +
-      '</div></div>';
+      '</div>' + (sym !== 'bar' ? lblQrSvg(bc.code) : '') + '</div>';
   };
   let singles = [];
   const flush = function(){
@@ -6059,11 +6128,12 @@ function lblBuildTable2_(items, priceMode, codeMode){
   return html + '</div>';
 }
 // 條碼表：同款的規格排在一起。表頭用 <thead>，換頁時瀏覽器會自動在每一頁上面重印。
-function lblBuildTable_(items, priceMode, codeMode){
+function lblBuildTable_(items, priceMode, codeMode, sym){
+  sym = sym || 'bar';
   const groups = lblGroupItems_(items);
   const d = new Date();
   const today = d.getFullYear() + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + ('0' + d.getDate()).slice(-2);
-  let html = '<table class="lt"><thead><tr><th colspan="3">商品條碼表　' + today + '　共 ' + items.length + ' 個規格　' +
+  let html = '<table class="lt' + (sym !== 'bar' ? ' sym-' + sym : '') + '"><thead><tr><th colspan="3">商品條碼表　' + today + '　共 ' + items.length + ' 個規格　' +
     (codeMode === 'sku' ? '條碼＝貨號' : '條碼＝國際碼（沒有的印貨號）') + '</th></tr></thead><tbody>';
   groups.forEach(function(g){
     html += '<tr class="lt-g"><td colspan="3">' + escapeHtml(g.name) + '　<span style="font-weight:400;font-size:9pt;">' + g.list.length + ' 個規格</span></td></tr>';
@@ -6076,7 +6146,8 @@ function lblBuildTable_(items, priceMode, codeMode){
         '<td><div class="lt-spec">' + escapeHtml(e.label || '（沒有規格）') + '</div>' +
         '<div class="lt-sku">' + escapeHtml(x.sku) + '</div>' +
         '<div class="lt-meta">' + price + (x.location ? '<span class="loc">' + escapeHtml(x.location) + '</span>' : '') + '</div></td>' +
-        '<td class="lt-bar">' + lblBarcodeSvg(bc.code, bc.format, 0.33) + '<div class="lb-code">' + escapeHtml(bc.code) + '</div></td></tr>';
+        '<td class="lt-bar"><div class="lt-codes">' + (sym !== 'qr' ? '<div class="lt-bc">' + lblBarcodeSvg(bc.code, bc.format, 0.33) + '<div class="lb-code">' + escapeHtml(bc.code) + '</div></div>' : '') +
+        (sym !== 'bar' ? lblQrSvg(bc.code) : '') + (sym === 'qr' && bc.code !== String(x.sku) ? '<div class="lb-code">' + escapeHtml(bc.code) + '</div>' : '') + '</div></td></tr>';
     });
   });
   return html + '</tbody></table>';
@@ -6101,7 +6172,7 @@ async function lblPrepare_(){
   if(added) flash('ok', '已把勾選的 ' + added + ' 個一起加入', '', 1200);
   if(!lblItems.length){ errorBeep(); flash('err', '清單是空的', '先加入要印的商品（勾好後按「加入勾選的」）', 2200); return false; }
   if(lblItems.some(function(x){ return x.loading; })) await lblFillInfo_();
-  try{ await loadBarcodeLib(); }
+  try{ await loadBarcodeLib(); if(lblSymMode_() !== 'bar') await loadQrLib(); }
   catch(err){ errorBeep(); flash('err', '無法產生條碼', err.message || '', 2600); return false; }
   return true;
 }
@@ -6109,7 +6180,7 @@ function lblBuildForScreen_(){
   const size = document.getElementById('lblSize').value;
   const start = parseInt(document.getElementById('lblStart').value, 10) || 1;
   return {size: size, html: lblBuildSheets(lblItems, size, start, document.getElementById('lblPrice').value,
-    document.getElementById('lblCutLine').checked, lblCodeMode_())};
+    document.getElementById('lblCutLine').checked, lblCodeMode_(), lblSymMode_())};
 }
 async function lblPreview(){
   if(!(await lblPrepare_())) return;
@@ -6226,6 +6297,20 @@ function lblTablePageSlices_(stage, size){
 // 所以轉 PDF 前，把每個 SVG 條碼換成同樣大小的高解析度點陣圖：先量出它在版面上實際的寬高，
 // 用 JsBarcode 直接畫在 canvas 上（每條最細 4 px，約 300 dpi），再用 <img> 放回原位、尺寸鎖死。
 function lblRasterizeBarcodes_(root){
+  root.querySelectorAll('svg[data-qr]').forEach(function(svg){
+    const r = svg.getBoundingClientRect();
+    if(!r.width || !r.height || !window.qrcode) return;
+    const qr = window.qrcode(0, 'M'); qr.addData(svg.getAttribute('data-qr')); qr.make();
+    const n = qr.getModuleCount(), quiet = 4, px = 12, c = document.createElement('canvas');
+    c.width = c.height = (n + quiet * 2) * px;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000';
+    for(let y = 0; y < n; y++) for(let x = 0; x < n; x++) if(qr.isDark(y, x)) g.fillRect((x + quiet) * px, (y + quiet) * px, px, px);
+    const img = document.createElement('img');
+    img.setAttribute('data-code', svg.getAttribute('data-qr')); img.setAttribute('data-kind', 'qr');
+    img.src = c.toDataURL('image/png');
+    img.style.cssText = 'display:block;flex:none;width:' + r.width + 'px;height:' + r.height + 'px;margin:' + (getComputedStyle(svg).margin || '0') + ';image-rendering:pixelated;';
+    svg.parentNode.replaceChild(img, svg);
+  });
   root.querySelectorAll('svg[data-code]').forEach(function(svg){
     const r = svg.getBoundingClientRect();
     if(!r.width || !r.height) return;
@@ -6279,7 +6364,7 @@ async function lblExportPdf(){
         const sr = sheets[i].getBoundingClientRect();
         sheets[i].querySelectorAll('img[data-code]').forEach(function(im){
           const r = im.getBoundingClientRect();
-          boxes.push({page: i + 1, code: im.getAttribute('data-code'), x: (r.left - sr.left) / MM_PX, y: (r.top - sr.top) / MM_PX, w: r.width / MM_PX, h: r.height / MM_PX});
+          boxes.push({page: i + 1, code: im.getAttribute('data-code'), kind: im.getAttribute('data-kind') || 'bar', x: (r.left - sr.left) / MM_PX, y: (r.top - sr.top) / MM_PX, w: r.width / MM_PX, h: r.height / MM_PX});
         });
         const c = await window.html2canvas(sheets[i], opts);
         if(i) pdf.addPage();
@@ -6292,7 +6377,7 @@ async function lblExportPdf(){
       stage.querySelectorAll('img[data-code]').forEach(function(im){
         const r = im.getBoundingClientRect(), t = r.top - st0.top;
         const pi = slices.findIndex(function(sl){ return t >= sl[0] && t < sl[1]; });
-        if(pi >= 0) boxes.push({page: pi + 1, code: im.getAttribute('data-code'), x: 10 + (r.left - st0.left) / MM_PX,
+        if(pi >= 0) boxes.push({page: pi + 1, code: im.getAttribute('data-code'), kind: im.getAttribute('data-kind') || 'bar', x: 10 + (r.left - st0.left) / MM_PX,
           y: 10 + (t - slices[pi][0]) / MM_PX, w: r.width / MM_PX, h: r.height / MM_PX});
       });
       // 每一頁：把框的高度設成這一頁的高度、內容往上移到這一頁的開頭，只露出這一段再畫
@@ -8885,7 +8970,7 @@ document.getElementById('lblList').addEventListener('click', function(e){
   lblSave_(); lblRenderList_();
   lblQueueOp_('remove', gone.map(function(x){ return x.sku; }));
 });
-['lblSize', 'lblCode', 'lblPrice', 'lblCutLine'].forEach(function(id){
+['lblSize', 'lblCode', 'lblPrice', 'lblSym', 'lblCutLine'].forEach(function(id){
   document.getElementById(id).addEventListener('change', function(){ lblSaveOpts_(); lblSyncOpts_(); lblRenderList_(); });
 });
 document.getElementById('qrPrint').addEventListener('click', qrPrint);
@@ -9038,6 +9123,24 @@ setInterval(()=>{
     renderDataViews();   // 跟其他呼叫點統一；原本這裡 renderHome() 重複寫了兩次
   }).finally(()=>{ pollInFlight = false; });
 }, 20000);
+
+// 從後端試算表列印條碼板：選單「🖨️ 列印條碼板」或「條碼板待印」分頁上的連結，會開 ?print=labels。
+// 這裡直接打開條碼板、讀共用清單、開預覽，電腦上按「列印」或「轉PDF」就好。
+// 網址參數用完就拿掉：之後按重新整理不會又跳出來。
+(function(){
+  let q;
+  try{ q = new URLSearchParams(location.search); }catch(e){ return; }
+  if(q.get('print') !== 'labels') return;
+  try{ history.replaceState(null, '', location.pathname + location.hash); }catch(e){}
+  setTimeout(async function(){
+    if(!hasBackend()){
+      errorBeep(); flash('err', '這台電腦還沒設定後端網址', '先到「設定」貼上後端網址，才讀得到「條碼板待印」的清單', 5000);
+      return;
+    }
+    await openLabelGen();
+    await lblPreview();
+  }, 400);
+})();
 </script>
 </body>
 </html>
