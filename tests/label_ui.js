@@ -29,7 +29,12 @@ const PREVIEW = process.argv[2] || '';
   });
   const pg = await ctx.newPage();
   pg.on('pageerror', e => errs.push(String(e)));
-  pg.on('dialog', d => d.accept());
+  // 「印好了要從待印清單移除嗎？」預設按取消（留著），要測移除時把 ans.remove 設成 true
+  const dialogs = [];
+  const ans = {remove: false};
+  pg.on('dialog', d => { dialogs.push(d.message());
+    if(/待印清單移除/.test(d.message())) ans.remove ? d.accept() : d.dismiss();
+    else d.accept(); });
   await pg.addInitScript(() => {
     localStorage.setItem('ssz_settings', JSON.stringify({backendUrl:'https://example.invalid/exec', store:'odm_shilin'}));
     if(!sessionStorage.getItem('__lblInit')){ localStorage.removeItem('ssz_label_list'); sessionStorage.setItem('__lblInit', '1'); }

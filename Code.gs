@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-11-30.222';
+const BACKEND_VERSION = '2026-12-01.223';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -114,6 +114,7 @@ const HEADER_LABELS = {
   differenceDetails:'差異明細', startTime:'確認訂單開始時間',
   baseName:'品名', spec:'規格', sku:'品號', qty:'數量', scanned:'已掃數量',
   // 價格異動紀錄。貨號用另一個 key：sku 在別的分頁已經翻成「品號」，這張表使用者要的是「貨號」。
+  labelSku:'貨號', addedBy:'加入人', addedAt:'加入時間',
   priceSku:'貨號', srcVersion:'來源版本', listPrice:'定價', specialPrice:'特惠價', priceDate:'日期', lastSeenAt:'最後更新時間',
   oldListPrice:'原始定價', oldSpecialPrice:'原始特惠價', newListPrice:'現行定價', newSpecialPrice:'現行特惠價',
   hadNoBarcodeConfirm:'曾無條碼手動核對', manualClose:'人工結案',
@@ -149,7 +150,7 @@ const NO_LOCK_ACTIONS = {
   lookupLocation: 1, lookupLocations: 1, getLocationVocab: 1, findSiblingSkus: 1,
   listLocationContents: 1, getShopeePriceInfo: 1, getTransferPending: 1, __versioncheck__: 1,
   getCountSession: 1, listCountSessions: 1, searchLocations: 1, getBarcodePatch: 1,
-  getLabelInfo: 1
+  getLabelInfo: 1, getLabelQueue: 1
 };
 
 // ---------------- 寫入鎖 ----------------
@@ -277,6 +278,8 @@ function doPost(e){
       case 'searchLocations': result = searchLocations(body); break;
       case 'getBarcodePatch': result = getBarcodePatch(); break;
       case 'getLabelInfo': result = getLabelInfo(body); break;
+      case 'getLabelQueue': result = getLabelQueue(); break;
+      case 'labelQueueOps': result = labelQueueOps(body); break;
       case 'bindBarcode': result = bindBarcode(body); break;
       case 'listLocationContents': result = listLocationContents(body); break;
       case 'getShopeePriceInfo': result = getShopeePriceInfo_(body); break;
@@ -11743,4 +11746,66 @@ function getLabelInfo(body){
     results[k].location = locs[k] || '';
   });
   return {ok:true, results: results};
+}
+
+
+// ================= 條碼板共用待印清單 =================
+// 現場用手機／盤點機掃商品加入，辦公室用電腦列印——清單不能只存在掃的那一台。
+// 存在後端一張小表，所有裝置看同一份；電腦印完再移除。
+// 只有加入／移除兩種動作，而且都是「集合」操作（加已經有的不重複、移除沒有的不報錯），
+// 所以斷線時前端先排隊，連上再一起送，順序重送也不會壞。
+const SHEET_LABEL_QUEUE = '條碼板待印';
+const LABEL_QUEUE_HEADER = ['labelSku', 'addedBy', 'addedAt'];
+const LABEL_QUEUE_MAX = 2000;
+function labelQueueRead_(){
+  const seen = {}, out = [];
+  readRows(SHEET_LABEL_QUEUE, LABEL_QUEUE_HEADER).forEach(function(r){
+    const sku = String(r.labelSku || '').trim();
+    if(!sku || seen[sku]) return;
+    seen[sku] = 1;
+    out.push({sku: sku, by: String(r.addedBy || ''), at: String(r.addedAt || '')});
+  });
+  return out;
+}
+function getLabelQueue(){
+  return {ok:true, items: labelQueueRead_()};
+}
+// body.ops：[{op:'add'|'remove', skus:[...]}, ...] 依序套用；body.by：加入人姓名
+function labelQueueOps(body){
+  const ops = (body && body.ops) || [];
+  const by = String((body && body.by) || '').trim();
+  const list = labelQueueRead_();
+  const idx = {};
+  list.forEach(function(x, i){ idx[x.sku] = i; });
+  const now = nowStamp_();
+  let added = 0, removed = 0;
+  ops.forEach(function(o){
+    const skus = ((o && o.skus) || []).map(function(k){ return String(k || '').trim(); }).filter(Boolean);
+    if(o.op === 'add'){
+      skus.forEach(function(k){
+        if(idx[k] !== undefined || list.length >= LABEL_QUEUE_MAX) return;
+        idx[k] = list.length; list.push({sku: k, by: by, at: now}); added++;
+      });
+    }else if(o.op === 'remove'){
+      const rm = {};
+      skus.forEach(function(k){ if(idx[k] !== undefined){ rm[k] = 1; removed++; } });
+      if(Object.keys(rm).length){
+        const keep = list.filter(function(x){ return !rm[x.sku]; });
+        list.length = 0; Array.prototype.push.apply(list, keep);
+        Object.keys(idx).forEach(function(k){ delete idx[k]; });
+        list.forEach(function(x, i){ idx[x.sku] = i; });
+      }
+    }
+  });
+  if(added || removed){
+    const sh = getSheet(SHEET_LABEL_QUEUE, LABEL_QUEUE_HEADER);
+    const last = sh.getLastRow();
+    if(last > 1) sh.getRange(2, 1, last - 1, LABEL_QUEUE_HEADER.length).clearContent();
+    if(list.length){
+      sh.getRange(2, 1, list.length, LABEL_QUEUE_HEADER.length).setNumberFormat('@');
+      sh.getRange(2, 1, list.length, LABEL_QUEUE_HEADER.length)
+        .setValues(list.map(function(x){ return [x.sku, x.by, x.at]; }));
+    }
+  }
+  return {ok:true, items: list, added: added, removed: removed};
 }

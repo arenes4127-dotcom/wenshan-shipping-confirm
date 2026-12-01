@@ -69,7 +69,7 @@ const sandbox = {
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2],'utf8')
-  + "\n;globalThis.__x = {getLabelInfo, checkPriceChanges_, normPrice_, SHEET_PRICE_LOG, SHEET_PRICE_SNAP, PRICE_LOG_COLS, PRICE_COLOR, HEADER_LABELS,"
+  + "\n;globalThis.__x = {getLabelInfo, getLabelQueue, labelQueueOps, SHEET_LABEL_QUEUE, checkPriceChanges_, normPrice_, SHEET_PRICE_LOG, SHEET_PRICE_SNAP, PRICE_LOG_COLS, PRICE_COLOR, HEADER_LABELS,"
   + " PRICE_WATCH_PROP_FULLAT};\n";
 vm.runInContext(src, sandbox, { filename:'Code.gs' });
 const X = sandbox.__x;
@@ -233,6 +233,20 @@ ck('索引過期：重讀一次還是拿到正確那一列', r.results['0100002'
 sandbox.srcSkuIndex_ = realIdx;
 ck('沒給貨號：回錯誤', X.getLabelInfo({skus: []}).ok === false);
 ck('查詢不寫來源', SRC._writes === 0);
+
+console.log('\n【條碼板共用待印清單】');
+ck('一開始是空的', X.getLabelQueue().items.length === 0);
+r = X.labelQueueOps({by: '郭', ops: [{op: 'add', skus: ['0100002', '0100003']}]});
+ck('加兩個', r.ok && r.items.map(x => x.sku).join(',') === '0100002,0100003' && r.items[0].by === '郭', r.items);
+r = X.labelQueueOps({by: '蔡', ops: [{op: 'add', skus: ['0100003', '0100004']}]});
+ck('重複的不重複加、加入人保留原本的', r.items.map(x => x.sku).join(',') === '0100002,0100003,0100004' && r.items[1].by === '郭' && r.items[2].by === '蔡' && r.added === 1, r);
+r = X.labelQueueOps({by: '蔡', ops: [{op: 'remove', skus: ['0100002', 'NOPE']}, {op: 'add', skus: ['0100005']}]});
+ck('一次送多個動作照順序套用；移除沒有的不報錯', r.items.map(x => x.sku).join(',') === '0100003,0100004,0100005' && r.removed === 1, r);
+ck('別台裝置讀到同一份（存在後端表）', X.getLabelQueue().items.map(x => x.sku).join(',') === '0100003,0100004,0100005');
+ck('貨號開頭的 0 保留', SHEETS[X.SHEET_LABEL_QUEUE]._rows[1][0] === '0100003', SHEETS[X.SHEET_LABEL_QUEUE]._rows[1]);
+r = X.labelQueueOps({ops: [{op: 'remove', skus: ['0100003', '0100004', '0100005']}]});
+ck('全部移除後是空的，表上沒有殘留', r.items.length === 0 && X.getLabelQueue().items.length === 0, r);
+ck('沒有變動就不寫表', (() => { const before = SHEETS[X.SHEET_LABEL_QUEUE]._writes; X.labelQueueOps({ops: []}); return SHEETS[X.SHEET_LABEL_QUEUE]._writes === before; })());
 
 console.log(fail ? '\n有 '+fail+' 項失敗' : '\n全部通過：第一次只建基準、改價才記、寫法不同不算、新貨號不算、沒載入完不亂記、來源不寫');
 process.exit(fail?1:0);

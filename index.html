@@ -419,6 +419,7 @@
   .lbl-row .l2 .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
   .lbl-row .loc{flex:none;background:#1f3a5f;color:#9cc7ff;border-radius:4px;padding:0 5px;font-weight:700;font-size:12px;white-space:nowrap;}
   .lbl-row .pr{flex:none;color:var(--text);white-space:nowrap;}
+  .lbl-row .by{flex:none;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 4px;font-size:11px;white-space:nowrap;}
   .lbl-row .wtag{flex:none;color:#d98324;border:1px solid #d98324;border-radius:4px;padding:0 4px;font-size:11px;white-space:nowrap;}
   .lbl-row input.qty{width:40px;height:28px;text-align:center;padding:2px;font-size:14px;}
   .lbl-row button.sm{padding:3px 8px;}
@@ -806,8 +807,11 @@
         <div id="lblPick"></div>
       </div>
       <div class="row" style="justify-content:space-between;align-items:center;margin:6px 0;">
-        <b id="lblStat">要印的商品：0 種</b>
-        <button type="button" class="btn gray sm" id="lblClear">清空</button>
+        <span><b id="lblStat">要印的商品：0 種</b> <span class="hint" id="lblSyncNote" style="margin:0;font-size:11px;"></span></span>
+        <span style="display:flex;gap:6px;">
+          <button type="button" class="btn gray sm" id="lblSyncBtn" title="跟其他裝置同步">↻ 同步</button>
+          <button type="button" class="btn gray sm" id="lblClear">清空</button>
+        </span>
       </div>
       <div class="lbl-list" id="lblList"></div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px;align-items:flex-end;">
@@ -5554,15 +5558,109 @@ async function openLabelGen(){
   lblSetTab_(lblTab);
   lblFillInfo_();   // 上次留下來還沒補到資料的，順便補
   loadBarcodeLib().catch(function(){});   // 先載好，按列印時不用等
+  lblSyncQueue_();
+  lblStartPoll_();
 }
-function closeLabelGen(){ document.getElementById('lblMask').classList.remove('show'); }
+function closeLabelGen(){ document.getElementById('lblMask').classList.remove('show'); lblStopPoll_(); }
+
+// ---- 共用待印清單 ----
+// 手機／盤點機掃進來、電腦印：清單存在後端，所有裝置看同一份。
+// 本機的動作（加入／移除）先排進 LS.labelOps，再送後端；斷線時留著，下次同步補送。
+// 後端還沒部署這個功能時（舊版回「unknown action」），退回只存在這台裝置。
+let lblShared = null;          // null 還不知道；true 後端有共用清單；false 後端還沒部署
+let lblSyncing = false, lblSyncAgain = false, _lblPoll = null, _lblFlushTimer = null;
+function lblPendingOps_(){ return loadJSON('ssz_label_ops', []); }
+function lblQueueOp_(op, skus){
+  if(!skus.length || lblShared === false) return;
+  const ops = lblPendingOps_();
+  ops.push({op: op, skus: skus});
+  saveJSON('ssz_label_ops', ops);
+  clearTimeout(_lblFlushTimer);
+  _lblFlushTimer = setTimeout(lblSyncQueue_, 300);
+}
+function lblSetSyncNote_(t){ const el = document.getElementById('lblSyncNote'); if(el) el.textContent = t || ''; }
+async function lblSyncQueue_(){
+  if(!hasBackend() || lblShared === false) return;
+  if(lblSyncing){ lblSyncAgain = true; return; }
+  lblSyncing = true;
+  const sent = lblPendingOps_();
+  const staffObj = staff.find(function(x){ return x.id === currentStaffId; });
+  let res;
+  try{
+    res = sent.length ? await apiPost('labelQueueOps', {ops: sent, by: staffObj ? staffObj.name : ''})
+                      : await apiPost('getLabelQueue', {});
+  }catch(err){
+    lblSyncing = false;
+    const msg = String(err && err.message || '');
+    if(/還沒更新|unknown action/i.test(msg)){
+      lblShared = false; saveJSON('ssz_label_ops', []);
+      lblSetSyncNote_('（只存在這台：後端部署 .223 後才會跟其他裝置共用）');
+    }else{
+      lblSetSyncNote_('（暫時連不上，' + (sent.length ? sent.length + ' 個動作等連上再送' : '顯示的是這台的清單') + '）');
+    }
+    return;
+  }
+  lblSyncing = false;
+  if(!res || !res.ok){ lblSetSyncNote_('（同步失敗：' + ((res && res.error) || '') + '）'); return; }
+  // 回應裡沒有清單＝這個後端不認得共用清單（不能當成「清單是空的」把這台的清掉）
+  if(!Array.isArray(res.items)){
+    lblShared = false; saveJSON('ssz_label_ops', []);
+    lblSetSyncNote_('（只存在這台：後端部署 .223 後才會跟其他裝置共用）');
+    return;
+  }
+  lblShared = true;
+  // 送出期間又有新動作的話，只清掉已經送出的那幾個
+  const now = lblPendingOps_();
+  saveJSON('ssz_label_ops', now.slice(sent.length));
+  lblApplyServer_(res.items || []);
+  if(lblSyncAgain || lblPendingOps_().length){ lblSyncAgain = false; lblSyncQueue_(); }
+}
+// 以後端清單為準，再把還沒送出的動作疊上去；已經查到的品名價格沿用
+function lblApplyServer_(items){
+  const byOld = {};
+  lblItems.forEach(function(x){ byOld[x.sku] = x; });
+  let list = items.map(function(it){
+    const o = byOld[it.sku];
+    return o ? Object.assign(o, {by: it.by, at: it.at})
+             : {sku: it.sku, by: it.by, at: it.at, baseName: '', spec: '', location: '', listPrice: '', specialPrice: '', loading: true};
+  });
+  lblPendingOps_().forEach(function(op){
+    if(op.op === 'add') op.skus.forEach(function(k){ if(!list.some(function(x){ return x.sku === k; })) list.push(byOld[k] || {sku: k, loading: true}); });
+    else if(op.op === 'remove') list = list.filter(function(x){ return op.skus.indexOf(x.sku) < 0; });
+  });
+  const before = lblItems.map(function(x){ return x.sku; }).join(',');
+  lblItems = list;
+  lblSave_();
+  const others = list.filter(function(x){ return x.by && x.by !== ((staff.find(function(s){ return s.id === currentStaffId; }) || {}).name); }).length;
+  lblSetSyncNote_('（共用清單，所有裝置同步' + (others ? '；其中 ' + others + ' 個是別人加的' : '') + '）');
+  if(before !== list.map(function(x){ return x.sku; }).join(',')) lblRenderList_();
+  if(list.some(function(x){ return x.loading; })) lblFillInfo_();
+}
+// 視窗開著時每 10 秒抓一次：手機掃進來，電腦這邊不用一直按同步
+function lblStartPoll_(){
+  lblStopPoll_();
+  _lblPoll = setInterval(function(){
+    if(!document.getElementById('lblMask').classList.contains('show')){ lblStopPoll_(); return; }
+    if(document.visibilityState === 'visible') lblSyncQueue_();
+  }, 10000);
+}
+function lblStopPoll_(){ if(_lblPoll){ clearInterval(_lblPoll); _lblPoll = null; } }
+// 印完（或存成 PDF）後問要不要從共用清單移除，免得下次又印一次
+function lblAskRemovePrinted_(what){
+  if(!lblItems.length) return;
+  if(!confirm(what + '好了嗎？要把這 ' + lblItems.length + ' 個從待印清單移除嗎？\n（取消＝留著，之後還可以再印）')) return;
+  const skus = lblItems.map(function(x){ return x.sku; });
+  lblItems = []; lblSave_(); lblRenderList_();
+  lblQueueOp_('remove', skus);
+}
 
 // 清單一列的文字：第一行貨號＋規格，第二行儲位、價格、品名
 // warns：小標籤（無國際碼＝條碼會印貨號、無圖、ERP查無＝沒有規格與價格）
-function lblRowText_(sku, spec, loc, price, name, warns){
+function lblRowText_(sku, spec, loc, price, name, warns, by){
   return '<div class="l1"><span class="sku">' + escapeHtml(sku) + '</span><span class="spec">' + escapeHtml(spec || '') + '</span></div>' +
     '<div class="l2">' + (loc ? '<span class="loc">📍 ' + escapeHtml(loc) + '</span>' : '') +
     (warns || []).map(function(w){ return '<span class="wtag">' + escapeHtml(w) + '</span>'; }).join('') +
+    (by ? '<span class="by">' + escapeHtml(by) + '</span>' : '') +
     (price ? '<span class="pr">' + escapeHtml(price) + '</span>' : '') +
     '<span class="nm">' + escapeHtml(name || '') + '</span></div>';
 }
@@ -5585,7 +5683,7 @@ function lblRenderList_(){
     if(!url) warns.push('無圖');
     return '<div class="lbl-row">' +
       (url ? '<img src="' + escapeHtml(url) + '" loading="lazy" alt="">' : '<div class="noimg">無圖</div>') +
-      '<div class="t">' + lblRowText_(x.sku, x.spec, x.location, price, x.baseName, warns) + '</div>' +
+      '<div class="t">' + lblRowText_(x.sku, x.spec, x.location, price, x.baseName, warns, x.by) + '</div>' +
       '<button type="button" class="btn gray sm" data-lbl-del="' + i + '" title="移除">✕</button></div>';
   }).join('');
 }
@@ -5595,16 +5693,19 @@ function lblAddSkus_(entries){
   const have = {};
   lblItems.forEach(function(x){ have[x.sku] = 1; });
   let n = 0;
+  const added = [];
   entries.forEach(function(e){
     const sku = String(e.sku || '').trim();
     if(!sku || have[sku]) return;
     have[sku] = 1; n++;
+    const me = staff.find(function(x){ return x.id === currentStaffId; });
     lblItems.push({sku: sku, qty: 1, baseName: e.baseName || '', spec: e.spec || '', location: e.location || '',
-      listPrice: '', specialPrice: '', loading: true});
+      listPrice: '', specialPrice: '', loading: true, by: me ? me.name : ''});
+    added.push(sku);
   });
   lblSave_();
   lblRenderList_();
-  if(n) lblFillInfo_();
+  if(n){ lblFillInfo_(); lblQueueOp_('add', added); }
   return n;
 }
 // 補上品名、規格、價格（後端 ERP 庫存表）。一次查一批。
@@ -5938,6 +6039,8 @@ function lblAddPendingPicks_(){
 }
 async function lblPrepare_(){
   const added = lblAddPendingPicks_();
+  // 先抓一次共用清單：手機剛掃進來的，電腦這邊印的時候要包含在內
+  if(lblShared !== false) await lblSyncQueue_();
   if(added) flash('ok', '已把勾選的 ' + added + ' 個一起加入', '', 1200);
   if(!lblItems.length){ errorBeep(); flash('err', '清單是空的', '先加入要印的商品（勾好後按「加入勾選的」）', 2200); return false; }
   if(lblItems.some(function(x){ return x.loading; })) await lblFillInfo_();
@@ -6002,6 +6105,7 @@ async function lblPrint(){
     const e = document.getElementById('lblPageStyle'); if(e) e.parentNode.removeChild(e);
     area.innerHTML = '';
     window.removeEventListener('afterprint', cleanup);
+    setTimeout(function(){ lblAskRemovePrinted_('印'); }, 50);
   };
   window.addEventListener('afterprint', cleanup);
   window.print();
@@ -8546,13 +8650,18 @@ document.getElementById('lblPickNone').addEventListener('click', function(){ doc
 document.getElementById('lblPickAdd').addEventListener('click', lblPickAdd_);
 document.getElementById('lblClear').addEventListener('click', function(){
   if(!lblItems.length) return;
-  if(!confirm('清掉全部 ' + lblItems.length + ' 個商品？')) return;
+  if(!confirm('清掉全部 ' + lblItems.length + ' 個商品？' + (lblShared ? '\n（共用清單：其他裝置也會一起清掉）' : ''))) return;
+  const skus = lblItems.map(function(x){ return x.sku; });
   lblItems = []; lblSave_(); lblRenderList_();
+  lblQueueOp_('remove', skus);
 });
+document.getElementById('lblSyncBtn').addEventListener('click', function(){ lblSyncQueue_(); });
 document.getElementById('lblList').addEventListener('click', function(e){
   const b = e.target.closest('[data-lbl-del]');
   if(!b) return;
-  lblItems.splice(Number(b.getAttribute('data-lbl-del')), 1); lblSave_(); lblRenderList_();
+  const gone = lblItems.splice(Number(b.getAttribute('data-lbl-del')), 1);
+  lblSave_(); lblRenderList_();
+  lblQueueOp_('remove', gone.map(function(x){ return x.sku; }));
 });
 ['lblSize', 'lblCode', 'lblPrice', 'lblCutLine'].forEach(function(id){
   document.getElementById(id).addEventListener('change', function(){ lblSaveOpts_(); lblSyncOpts_(); lblRenderList_(); });
