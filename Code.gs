@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-01.224';
+const BACKEND_VERSION = '2026-12-01.225';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -7621,6 +7621,7 @@ function onOpen(){
     .addItem('🖨️ 列印條碼板（開啟列印頁）', 'menuOpenLabelPrint')
     .addToUi();
   try{ labelQueueEnsureLink_(); }catch(e){}
+  try{ priceWatchEnsureVisible_(); }catch(e){}
 }
 // 條碼板：試算表本身畫不出條碼，所以「從後端列印」＝在這裡一鍵打開前端的列印頁，
 // 網址帶 ?print=labels，前端會自動讀「條碼板待印」這張清單並直接開預覽（版面跟 APP 裡印的一模一樣）。
@@ -11489,6 +11490,42 @@ function priceSrcColumns_(headerRow){
   return col;
 }
 
+// 「價格異動紀錄」分頁：原本等到第一次有變動才建立，現場看不到就以為功能沒在跑。
+// 改成一開始就建立，第一列寫「最後檢查」的結果，沒有變動也看得出系統每天有在比。
+function ensurePriceLogSheet_(){
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_PRICE_LOG);
+  if(!sh){
+    sh = ss.insertSheet(SHEET_PRICE_LOG);
+    sh.getRange(1, 1).setValue(PRICE_LOG_TOP_NOTE + '　｜　還沒檢查過（來源每天更新一次，更新後一小時內會比對）');
+    try{ sh.getRange(1, 1).setNote(SYSTEM_SHEET_WARNING); }catch(err){}
+    try{ sh.setFrozenRows(1); }catch(err){}
+  }
+  return sh;
+}
+function priceLogSetStatus_(text){
+  try{
+    const sh = ensurePriceLogSheet_();
+    sh.getRange(1, 1).setValue(PRICE_LOG_TOP_NOTE + '　｜　' + text);
+  }catch(err){ /* 狀態列寫不進去不影響比對 */ }
+}
+// 「價格快照」是比對用的基準（每個貨號上一次的定價／特惠價）。以前藏起來，現場找不到反而困惑，
+// 改成看得到，但編輯時會跳警告（只是提醒，不擋）。
+function priceSnapShow_(sh){
+  try{
+    if(sh.isSheetHidden()) sh.showSheet();
+    if(!sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length){
+      sh.protect().setDescription('系統比對價格用的基準，請勿修改').setWarningOnly(true);
+    }
+  }catch(err){ /* 顯示／保護失敗不影響功能 */ }
+}
+// 開試算表時：兩張表都看得到（部署後第一次開就會出現，不用等來源更新）
+function priceWatchEnsureVisible_(){
+  ensurePriceLogSheet_();
+  const snap = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_PRICE_SNAP);
+  if(snap) priceSnapShow_(snap);
+}
+
 // opts.force：不管 A2 有沒有變都整張比（手動執行用）
 function checkPriceChanges_(opts){
   opts = opts || {};
@@ -11509,6 +11546,7 @@ function checkPriceChanges_(opts){
   const n = src.getLastRow() - LOC_SYNC_FIRST_ROW + 1;
   if(n < LOC_SYNC_MIN_SOURCE_ROWS){
     // IMPORTRANGE 還在載入時整張是空的。這時候比下去等於宣告「所有商品價格都被清掉了」。
+    priceLogSetStatus_('最後檢查：' + nowStamp_() + '　來源 ' + version + ' 還在載入（只有 ' + Math.max(n, 0) + ' 列），這次沒比，下一小時再試');
     return {ok:false, error:'來源只有 ' + Math.max(n, 0) + ' 列，看起來還在載入，這次不比', 來源版本: version};
   }
   const width = Math.max(col.sku, col.name, col.spec, col.list, col.special);
@@ -11551,6 +11589,7 @@ function checkPriceChanges_(opts){
     // 一大片「有價格→全空白」幾乎一定是來源讀到一半（IMPORTRANGE 重算中），不是真的有人把價格清掉。
     // 寧可這輪不記，下一輪再比，也不要寫進幾千筆假的異動。
     if(blanked > 50 && blanked > compared * 0.2){
+      priceLogSetStatus_('最後檢查：' + nowStamp_() + '　來源 ' + version + ' 有 ' + blanked + ' 個價格同時變空白，判斷還沒載入完，這次沒記，下一小時再試');
       return {ok:false, error:'有 ' + blanked + ' 個貨號的價格同時變空白，判斷來源還沒載入完，這次不記', 來源版本: version};
     }
   }
@@ -11573,8 +11612,12 @@ function checkPriceChanges_(opts){
       snapSh.getRange(2, 1, rows.length, 3).setNumberFormat('@');
       snapSh.getRange(2, 1, rows.length, 3).setValues(rows);
     }
-    try{ if(!snapSh.isSheetHidden()) snapSh.hideSheet(); }catch(err){ /* 藏不起來不影響功能 */ }
   }
+  priceSnapShow_(snapSh);
+  priceLogSetStatus_('最後檢查：' + now + '　來源 ' + version + '　' +
+    (firstRun ? '第一次執行，已建立 ' + order.length + ' 個貨號的價格基準，下次來源更新起開始記錄'
+              : '比對 ' + compared + ' 個貨號，' + (changes.length ? '價格異動 ' + changes.length + ' 筆（見下方）' : '價格都沒有變動') +
+                (added ? '；新上架 ' + added + ' 個（沒有原價可比，只記進快照）' : '')));
   props.setProperty(PRICE_WATCH_PROP_HEADER, version);
   props.setProperty(PRICE_WATCH_PROP_FULLAT, String(Date.now()));
 
@@ -11597,13 +11640,7 @@ function checkPriceChangesNow(){
 // changes：[[貨號, 現在{list,special,name,spec}, 上次快照{list,special}], ...]
 function writePriceLogDay_(changes, version, now){
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sh = ss.getSheetByName(SHEET_PRICE_LOG);
-  if(!sh){
-    sh = ss.insertSheet(SHEET_PRICE_LOG);
-    sh.getRange(1, 1).setValue(PRICE_LOG_TOP_NOTE);
-    try{ sh.getRange(1, 1).setNote(SYSTEM_SHEET_WARNING); }catch(err){}
-    try{ sh.setFrozenRows(1); }catch(err){}
-  }
+  const sh = ensurePriceLogSheet_();
   const W = PRICE_LOG_COLS.length;
   const today = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy/MM/dd');
 

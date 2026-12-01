@@ -38,7 +38,10 @@ function makeSheet(name, rows){
     deleteRows(r, n){ this._writes++; this._rows.splice(r - 1, n); },
     insertRowsBefore(r, n){ const add = []; for(let i = 0; i < n; i++) add.push([]); this._rows.splice(r - 1, 0, ...add); },
     setFrozenRows(n){ this._frozen = n; },
-    isSheetHidden(){ return this._hidden; }, hideSheet(){ this._hidden = true; },
+    isSheetHidden(){ return this._hidden; }, hideSheet(){ this._hidden = true; }, showSheet(){ this._hidden = false; },
+    getProtections(){ return this._prot || []; },
+    protect(){ const p = {warn: false, desc: '', setDescription(d){ this.desc = d; return this; }, setWarningOnly(w){ this.warn = w; return this; }};
+      this._prot = [p]; return p; },
   };
   return sh;
 }
@@ -64,7 +67,7 @@ const sandbox = {
   LockService:{ getScriptLock: () => ({ tryLock: () => true, releaseLock(){} }) },
   ScriptApp:{}, UrlFetchApp:{}, ContentService:{}, HtmlService:{}, MimeType:{}, DriveApp:{},
   Session:{ getEffectiveUser: () => ({ getEmail: () => 't@e.com' }) },
-  SpreadsheetApp:{ getActiveSpreadsheet: () => BACKEND, openById: () => SOURCE, flush(){} },
+  SpreadsheetApp:{ getActiveSpreadsheet: () => BACKEND, openById: () => SOURCE, flush(){}, ProtectionType:{SHEET:'SHEET'} },
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
@@ -114,7 +117,10 @@ buildSource('1124更', baseRows());
 let r = X.checkPriceChanges_({});
 ck('回報建立基準 1200 筆', r.ok && r.建立基準 === 1200, r);
 ck('沒有任何異動紀錄', logRows().length === 0, logRows().length);
-ck('快照分頁有 1200 列且藏起來', SHEETS[X.SHEET_PRICE_SNAP]._rows.length === 1201 && SHEETS[X.SHEET_PRICE_SNAP]._hidden);
+ck('快照分頁有 1200 列、看得到、編輯會跳警告（不擋）', SHEETS[X.SHEET_PRICE_SNAP]._rows.length === 1201 && !SHEETS[X.SHEET_PRICE_SNAP]._hidden &&
+  SHEETS[X.SHEET_PRICE_SNAP]._prot && SHEETS[X.SHEET_PRICE_SNAP]._prot[0].warn === true);
+ck('異動紀錄分頁一開始就建立，第一列寫已建立基準', SHEETS[X.SHEET_PRICE_LOG] && /最後檢查：.*1124更.*已建立 1200 個貨號的價格基準/.test(String(SHEETS[X.SHEET_PRICE_LOG]._rows[0][0])),
+  SHEETS[X.SHEET_PRICE_LOG] && SHEETS[X.SHEET_PRICE_LOG]._rows[0]);
 ck('快照的貨號保留開頭的 0', SHEETS[X.SHEET_PRICE_SNAP]._rows[1][0] === '0100000', SHEETS[X.SHEET_PRICE_SNAP]._rows[1]);
 ck('來源一格都沒寫', SRC._writes === 0);
 
@@ -132,6 +138,7 @@ rows2.push(srcRow('NEW001', 300, 250));   // 新貨號
 buildSource('1125更', rows2);
 r = X.checkPriceChanges_({});
 ck('偵測到 3 筆異動、1 個新貨號', r.ok && r.價格異動 === 3 && r.新貨號 === 1, r);
+ck('第一列狀態：來源 1125更、異動 3 筆、新上架 1 個', /最後檢查：.*1125更.*價格異動 3 筆.*新上架 1 個/.test(String(SHEETS[X.SHEET_PRICE_LOG]._rows[0][0])), SHEETS[X.SHEET_PRICE_LOG]._rows[0][0]);
 const L = logRows();
 const H = ['priceDate','priceSku','baseName','spec','kind','oldListPrice','oldSpecialPrice','newListPrice','newSpecialPrice'];
 const row = sku => L.find(x => x[H.indexOf('priceSku')] === sku);
