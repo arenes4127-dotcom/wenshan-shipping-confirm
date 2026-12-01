@@ -77,12 +77,22 @@ const PREVIEW = process.argv[2] || '';
       window.locZoneInfo = (z) => (z === 'A' ? {code:'A'} : null);
       window.__printed = 0;
       window.print = () => { window.__printed++; };
+      staff = [{id:'S06', name:'郭'}, {id:'S07', name:'蔡'}];
     });
   }
   await setup();
   await pg.evaluate(() => gotoView('loc'));
+
+  console.log('\n【加入人】條碼板也要確認是誰在操作（實際發生：自己帶入的全記成上一個人）');
+  await pg.evaluate(() => { setCurrentStaff('S07'); localStorage.removeItem('ssz_op_confirm'); try{ opConfirmedAt = 0; }catch(e){} });
   await pg.click('#btnLabelGen');
+  await pg.waitForTimeout(200);
+  let g = await pg.evaluate(() => ({op: document.getElementById('opMask').classList.contains('show'), lbl: document.getElementById('lblMask').classList.contains('show')}));
+  ck('當天第一次打開條碼板：先跳出「你是誰」確認框', g.op && !g.lbl, g);
+  await pg.click('#opGrid [data-op-id="S06"]');
   await pg.waitForSelector('#lblMask.show');
+  g = await pg.evaluate(() => ({who: document.getElementById('lblWho').textContent, cur: currentStaffId}));
+  ck('選了郭 → 條碼板打開，標題旁顯示「加入人：郭」', g.who === '郭' && g.cur === 'S06', g);
   const items = () => pg.evaluate(() => lblItems.map(x => x.sku));
   const waitInfo = () => pg.waitForFunction(() => lblItems.every(x => !x.loading), null, {timeout: 3000});
 
@@ -255,7 +265,7 @@ const PREVIEW = process.argv[2] || '';
   r = await pg.evaluate(() => { const d = document.createElement('div'); d.innerHTML = lblBuildSheets(lblItems, 'T2', 1, 'both', false, 'sku');
     return {groups: d.querySelectorAll('.lt2-g').length, cells: d.querySelectorAll('.lt2-cell').length, bars: d.querySelectorAll('.lt2-cell svg').length,
       grids: d.querySelectorAll('.lt2-grid').length, first: d.querySelector('.lt2-cell .lt2-line b').textContent,
-      code: d.querySelector('.lt2-cell .lt2-sub .k').textContent, loc: (d.querySelector('.lt2-cell .lt2-sub .l') || {}).textContent,
+      code: d.querySelector('.lt2-cell .lt2-sub .k').textContent, loc: (d.querySelector('.lt2-cell .lt2-imgcol .lb-loc') || {}).textContent,
       head: d.querySelector('.lt2-head').textContent, mix: d.querySelectorAll('.lt2-mix').length,
       mixFirst: (d.querySelector('.lt2-mix .lt2-line b') || {}).textContent}; });
   ck('條碼表（精簡）：同款一組、兩欄、每格一個條碼；單一規格的併成一格', r.groups === 3 && r.grids === 3 && r.mix === 1 && r.cells === 7 && r.bars === 7, r);
@@ -285,6 +295,48 @@ const PREVIEW = process.argv[2] || '';
   await pg.selectOption('#lblSym', 'both'); await pg.selectOption('#lblPrice', 'none');
   ck('選項記住：碼的種類、不印價格', await pg.evaluate(() => { const o = JSON.parse(localStorage.getItem('ssz_label_opts')); return o.sym === 'both' && o.price === 'none'; }));
   await pg.selectOption('#lblSym', 'bar'); await pg.selectOption('#lblPrice', prevPrice);
+
+  console.log('\n【多儲位】一格一行、全部印出來');
+  r = await pg.evaluate(() => {
+    const its = [{sku: 'A1', baseName: '頭巾', spec: '落日', listPrice: '180', location: 'C06-2上、C06-3下、D01-1'}];
+    const out = {};
+    ['L', 'S', 'X', 'H', 'T', 'T2'].forEach(size => ['bar', 'both'].forEach(sym => {
+      const d = document.createElement('div'); d.innerHTML = lblBuildSheets(its, size, 1, 'list', false, 'sku', sym);
+      out[size + '_' + sym] = Array.from(d.querySelectorAll('.lb-loc, .lt-locs .loc')).map(e => e.textContent).join('|');
+    }));
+    return out;
+  });
+  ck('六種樣式（含熱感）都拆成三格、一個都不少', Object.keys(r).every(k => r[k] === 'C06-2上|C06-3下|D01-1'), r);
+
+  console.log('\n【品名價格要是新的】之前查不到的、太久沒查的，印之前重查');
+  r = await pg.evaluate(async () => {
+    const keep = lblItems; const calls0 = window.__calls.length;
+    lblItems = [{sku: 'A2', baseName: '', spec: '', notFound: true, infoDone: true, infoAt: Date.now() - 5 * 60 * 1000},
+                {sku: 'A3', baseName: '舊品名', spec: '', listPrice: '999', infoDone: true, infoAt: Date.now() - 11 * 60 * 1000},
+                {sku: 'B1', baseName: 'Kovea CUBIC 迷你暖爐', spec: 'KGH2010', listPrice: '2980', infoDone: true, infoAt: Date.now()}];
+    await lblFillInfo_();
+    const asked = window.__calls.slice(calls0).filter(c => c.action === 'getLabelInfo').map(c => c.p.skus.join(','));
+    const res = {asked, a2: lblItems[0].baseName, a2nf: lblItems[0].notFound, a3: lblItems[1].listPrice};
+    lblItems = keep; lblSave_();
+    return res;
+  });
+  ck('上次查不到的 A2、超過 10 分鐘的 A3 重查；剛查過的 B1 不重查', r.asked.join(';') === 'A2,A3', r);
+  ck('A2 這次查到品名、A3 價格更新成現在的', r.a2 === 'Outdoorbase 舒壓充氣枕' && r.a2nf === false && r.a3 === '1280', r);
+
+  console.log('\n【熱感標籤機 10×10cm】一張一個商品');
+  await pg.selectOption('#lblSize', 'H');
+  g = await pg.evaluate(() => ({start: document.getElementById('lblStartField').style.display, cut: document.getElementById('lblCutField').style.display}));
+  ck('熱感：不顯示「從第幾格」「裁切線」', g.start === 'none' && g.cut === 'none', g);
+  r = await pg.evaluate(() => { const d = document.createElement('div'); d.innerHTML = lblBuildSheets(lblItems, 'H', 5, 'both', false, 'sku', 'both');
+    return {sheets: d.querySelectorAll('.lb-sheet.H').length, cells: d.querySelectorAll('.lb-cell.th').length, qr: d.querySelectorAll('svg.lb-qr').length,
+      bars: d.querySelectorAll('svg[data-code]').length, name: d.querySelector('.th-name').textContent, price: d.querySelector('.lb-price').textContent}; });
+  ck('7 個 → 7 張 10×10（「從第幾格」不影響）、每張條碼＋QR', r.sheets === 7 && r.cells === 7 && r.qr === 7 && r.bars === 7, r);
+  ck('熱感：品名、價格', r.name === 'Outdoorbase 舒壓充氣枕' && r.price.indexOf('$990') === 0, r);
+  await pg.click('#lblPrintBtn');
+  await pg.waitForFunction(() => /100mm 100mm/.test((document.getElementById('lblPageStyle') || {}).textContent || ''), null, {timeout: 12000});
+  ck('熱感列印：頁面大小 100mm×100mm、邊界 0', true);
+  await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await pg.selectOption('#lblSize', 'T2');
 
   console.log('\n【ERP 品名帶顏色／尺寸】去掉尾巴當同款分組');
   r = await pg.evaluate(() => {
