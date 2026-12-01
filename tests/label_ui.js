@@ -292,6 +292,24 @@ const PREVIEW = process.argv[2] || '';
   await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await pg.evaluate(() => { lblItems = ['A1','A2','A3','B1','B2','H1','S1'].map(k => ({sku: k})); lblSave_(); });
 
+  console.log('\n【轉出 PDF】手機／盤點機沒有印表機：存成 PDF 傳到電腦印');
+  await pg.selectOption('#lblSize', 'L');
+  const [dl] = await Promise.all([pg.waitForEvent('download', {timeout: 60000}), pg.click('#lblPdfBtn')]);
+  const pdfPath = require('os').tmpdir() + '/label_ui_test.pdf';
+  await dl.saveAs(pdfPath);
+  const head = fs.readFileSync(pdfPath).slice(0, 5).toString();
+  r = await pg.evaluate(() => ({boxes: (window.__lastPdfBoxes || []).length, pages: window.__lastPdf && window.__lastPdf.getNumberOfPages(),
+    stageEmpty: (document.getElementById('lblPdfStage') || {}).innerHTML === '', mask: document.getElementById('lblPdfMask').classList.contains('show')}));
+  ck('下載的是 PDF、檔名是 barcode_labels_日期_時間.pdf', head === '%PDF-' && /^barcode_labels_\d{8}_\d{4}\.pdf$/.test(dl.suggestedFilename()), {head, name: dl.suggestedFilename()});
+  ck('大卡 7 個 → 1 頁、7 個條碼', r.pages === 1 && r.boxes === 7, r);
+  ck('轉完清掉暫存版面、關掉進度框', r.stageEmpty && !r.mask, r);
+  await pg.waitForTimeout(600);
+  ck('轉完問要不要從待印清單移除', dialogs.some(m => /PDF 存好了嗎/.test(m)), dialogs.slice(-2));
+  await pg.selectOption('#lblSize', 'T2');
+  const [dl2] = await Promise.all([pg.waitForEvent('download', {timeout: 60000}), pg.click('#lblPdfBtn')]);
+  r = await pg.evaluate(() => ({boxes: (window.__lastPdfBoxes || []).length, pages: window.__lastPdf.getNumberOfPages()}));
+  ck('條碼表（精簡）也轉得出來：1 頁、7 個條碼', r.pages === 1 && r.boxes === 7 && /\.pdf$/.test(dl2.suggestedFilename()), r);
+
   console.log('\n【重新整理】清單還在');
   await pg.reload();
   await setup();
@@ -299,7 +317,7 @@ const PREVIEW = process.argv[2] || '';
   ck('7 個規格都還在', r === 'A1,A2,A3,B1,B2,H1,S1', r);
   await pg.click('#btnLabelGen').catch(() => {});
   r = await pg.evaluate(() => { openLabelGen(); return {size: document.getElementById('lblSize').value, price: document.getElementById('lblPrice').value}; });
-  ck('上次選的樣式、價格選項記住了', r.size === 'T' && r.price === 'list', r);
+  ck('上次選的樣式、價格選項記住了', r.size === 'T2' && r.price === 'list', r);
 
   if(PREVIEW){
     // 預覽圖：把列印區當成螢幕畫出來（A4 一張的上半部）

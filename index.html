@@ -433,6 +433,11 @@
   #lblPick label.lbl-row{cursor:pointer;}
   #lblPrintArea{ display:none; }
   #lblPreviewMask{ position:fixed; inset:0; z-index:1200; background:#555; display:none; flex-direction:column; }
+  /* 轉 PDF 時把要畫的紙放在畫面外：看不到，但有排版、量得到大小 */
+  #lblPdfStage{ position:absolute; left:-3000mm; top:0; background:#fff; }
+  #lblPdfMask{ position:fixed; inset:0; z-index:1300; background:rgba(0,0,0,.6); display:none; align-items:center; justify-content:center; }
+  #lblPdfMask.show{ display:flex; }
+  #lblPdfMask div{ background:var(--panel); color:var(--text); padding:18px 22px; border-radius:var(--radius); font-size:16px; }
   #lblPreviewMask.show{ display:flex; }
   #lblPreviewMask .lpv-bar{ display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px;
     background:var(--panel); color:var(--text); border-bottom:1px solid var(--border); flex:none; }
@@ -839,6 +844,7 @@
       <div class="row" style="margin-top:12px;">
         <button class="btn gray" id="lblClose">關閉</button>
         <button class="btn gray" id="lblPreviewBtn">預覽</button>
+        <button class="btn gray" id="lblPdfBtn" title="轉出 PDF：存起來，或用 LINE／Email 傳到電腦列印" style="white-space:nowrap;">轉PDF</button>
         <button class="btn" id="lblPrintBtn">列印</button>
       </div>
     </div>
@@ -850,11 +856,14 @@
       <b id="lblPreviewInfo"></b>
       <span style="display:flex;gap:8px;">
         <button class="btn gray sm" id="lblPreviewClose">返回修改</button>
+        <button class="btn gray sm" id="lblPreviewPdf">轉出 PDF</button>
         <button class="btn sm" id="lblPreviewPrint">列印</button>
       </span>
     </div>
     <div class="lpv-body" id="lblPreviewBody"></div>
   </div>
+
+  <div id="lblPdfMask"><div id="lblPdfMsg">產生 PDF…</div></div>
 
   <div class="confirm-mask" id="tbindMask">
     <div class="confirm-box">
@@ -5528,6 +5537,8 @@ function lblBarcodeSvg(code, format, moduleMm){
   svg.removeAttribute('style');
   const modules = parseFloat(w) / 2;
   svg.setAttribute('style', 'width:' + (modules * (moduleMm || 0.33)).toFixed(2) + 'mm;max-width:100%;');
+  // 轉 PDF 時要用這三個值重畫成點陣圖（見 lblRasterizeBarcodes_）
+  svg.setAttribute('data-code', code); svg.setAttribute('data-format', opts.format);
   return svg.outerHTML;
 }
 function lblMoney_(v){
@@ -5935,7 +5946,7 @@ function lblCellHtml_(x, priceMode, cut, size, codeMode){
   const bc = lblBarcodeFor(x.sku, codeMode);
   const price = lblPriceHtml_(x, priceMode);
   return '<div class="lb-cell' + (cut ? ' cut' : '') + '">' +
-    (url ? '<img class="lb-img" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
+    (url ? '<img class="lb-img" crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
     '<div class="lb-txt"><div class="lb-name">' + escapeHtml(x.baseName || '') + '</div>' +
     '<div class="lb-spec">' + escapeHtml(x.spec || '') + '</div>' +
     '<div class="lb-price">' + price + '</div>' +
@@ -5986,7 +5997,7 @@ function lblBuildTable2_(items, priceMode, codeMode){
     g.list.forEach(function(x){
       const url = productImageUrl(x.sku, true);
       const bc = lblBarcodeFor(x.sku, codeMode);
-      html += '<div class="lt2-cell">' + (url ? '<img src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
+      html += '<div class="lt2-cell">' + (url ? '<img crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
         '<div class="lt2-main"><div class="lt2-line"><b>' + escapeHtml(x.spec || x.sku) + '</b><span class="p">' + lblPriceHtml_(x, priceMode) + '</span></div>' +
         lblBarcodeSvg(bc.code, bc.format, 0.3) +
         '<div class="lt2-sub"><span class="k">' + escapeHtml(bc.code) + '</span>' + (x.location ? '<span class="l">' + escapeHtml(x.location) + '</span>' : '') + '</div>' +
@@ -6015,7 +6026,7 @@ function lblBuildTable_(items, priceMode, codeMode){
       const url = productImageUrl(x.sku, false);
       const bc = lblBarcodeFor(x.sku, codeMode);
       const price = lblPriceHtml_(x, priceMode);
-      html += '<tr class="lt-r"><td class="lt-img">' + (url ? '<img src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') + '</td>' +
+      html += '<tr class="lt-r"><td class="lt-img">' + (url ? '<img crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') + '</td>' +
         '<td><div class="lt-spec">' + escapeHtml(x.spec || '（沒有規格）') + '</div>' +
         '<div class="lt-sku">' + escapeHtml(x.sku) + '</div>' +
         '<div class="lt-meta">' + price + (x.location ? '<span class="loc">' + escapeHtml(x.location) + '</span>' : '') + '</div></td>' +
@@ -6109,6 +6120,169 @@ async function lblPrint(){
   };
   window.addEventListener('afterprint', cleanup);
   window.print();
+}
+
+// ---- 轉出 PDF ----
+// 手機／盤點機上沒有印表機：轉成 PDF 再用 LINE、Email 傳到電腦印，或直接存起來。
+// 做法：把跟列印一模一樣的版面畫在畫面外，每一頁用 html2canvas 畫成圖（約 288 dpi），
+// 再用 jsPDF 一頁一張組成 A4 PDF。卡片每一張 .lb-sheet 剛好就是一頁；
+// 條碼表沒有固定的頁，照列（精簡版照每一排）切頁，不會把一列切成兩半。
+const LBL_PDF_SCALE = 3;
+const MM_PX = 96 / 25.4;
+function loadScriptOnce_(src, test){
+  if(test()) return Promise.resolve();
+  loadScriptOnce_._p = loadScriptOnce_._p || {};
+  if(loadScriptOnce_._p[src]) return loadScriptOnce_._p[src];
+  return (loadScriptOnce_._p[src] = new Promise(function(resolve, reject){
+    const sc = document.createElement('script');
+    sc.src = src;
+    sc.onload = function(){ resolve(); };
+    sc.onerror = function(){ delete loadScriptOnce_._p[src]; reject(new Error(src + ' 載入失敗，請確認網路後再試')); };
+    document.head.appendChild(sc);
+  }));
+}
+function lblPdfMsg_(t){
+  const m = document.getElementById('lblPdfMask');
+  if(t === null){ m.classList.remove('show'); return; }
+  document.getElementById('lblPdfMsg').textContent = t;
+  m.classList.add('show');
+}
+// 條碼表的切頁：回傳每一頁的 [上緣, 下緣]（px，相對於版面頂端）
+function lblTablePageSlices_(stage, size){
+  const top0 = stage.getBoundingClientRect().top;
+  const pageH = 277 * MM_PX;   // A4 297mm 扣上下各 10mm 邊
+  const sel = size === 'T2' ? '.lt2-head, .lt2-g, .lt2-cell' : 'thead tr, .lt-g, .lt-r';
+  // 精簡版兩欄：同一排的兩格上緣一樣，當成一塊
+  const blocks = [];
+  stage.querySelectorAll(sel).forEach(function(el){
+    const r = el.getBoundingClientRect();
+    const t = Math.round(r.top - top0), b = Math.round(r.bottom - top0);
+    const isHead = el.classList.contains('lt-g') || el.classList.contains('lt2-g');
+    const last = blocks[blocks.length - 1];
+    if(last && Math.abs(last.t - t) < 2){ last.b = Math.max(last.b, b); return; }
+    blocks.push({t: t, b: b, head: isHead});
+  });
+  const slices = [];
+  let start = 0;
+  for(let i = 0; i < blocks.length; i++){
+    if(blocks[i].b - start > pageH && blocks[i].t > start){
+      // 組標題不要孤零零留在頁尾：連標題一起移到下一頁
+      let cut = blocks[i].t;
+      if(i > 0 && blocks[i - 1].head && blocks[i - 1].t > start) cut = blocks[i - 1].t;
+      slices.push([start, cut]);
+      start = cut;
+    }
+  }
+  slices.push([start, Math.ceil(stage.getBoundingClientRect().height)]);
+  return slices;
+}
+// html2canvas 畫 SVG 條碼時，置中的那種（條碼表）寬度會算錯、整條被壓窄，掃不出來（卡片剛好沒事）。
+// 所以轉 PDF 前，把每個 SVG 條碼換成同樣大小的高解析度點陣圖：先量出它在版面上實際的寬高，
+// 用 JsBarcode 直接畫在 canvas 上（每條最細 4 px，約 300 dpi），再用 <img> 放回原位、尺寸鎖死。
+function lblRasterizeBarcodes_(root){
+  root.querySelectorAll('svg[data-code]').forEach(function(svg){
+    const r = svg.getBoundingClientRect();
+    if(!r.width || !r.height) return;
+    const c = document.createElement('canvas');
+    try{
+      window.JsBarcode(c, svg.getAttribute('data-code'), {format: svg.getAttribute('data-format') || 'CODE128',
+        displayValue: false, margin: 40, width: 4, height: Math.max(40, Math.round(r.height / MM_PX * 12)),
+        background: '#ffffff', lineColor: '#000000'});
+    }catch(err){ return; }
+    const img = document.createElement('img');
+    img.setAttribute('data-code', svg.getAttribute('data-code'));
+    img.src = c.toDataURL('image/png');
+    img.style.cssText = 'display:block;width:' + r.width + 'px;height:' + r.height + 'px;margin:' +
+      (getComputedStyle(svg).margin || '0') + ';image-rendering:pixelated;';
+    svg.parentNode.replaceChild(img, svg);
+  });
+}
+async function lblExportPdf(){
+  lblClosePreview();
+  if(!(await lblPrepare_())) return;
+  lblPdfMsg_('準備轉出 PDF…');
+  try{
+    await Promise.all([
+      loadScriptOnce_('html2canvas.js', function(){ return !!window.html2canvas; }),
+      loadScriptOnce_('jspdf.js', function(){ return !!(window.jspdf && window.jspdf.jsPDF); })
+    ]);
+  }catch(err){ lblPdfMsg_(null); errorBeep(); flash('err', '無法轉出 PDF', err.message || '', 3000); return; }
+  const built = lblBuildForScreen_();
+  const size = built.size, isTable = size.charAt(0) === 'T';
+  let stage = document.getElementById('lblPdfStage');
+  if(!stage){ stage = document.createElement('div'); stage.id = 'lblPdfStage'; document.body.appendChild(stage); }
+  stage.style.width = isTable ? '190mm' : '210mm';
+  stage.style.height = ''; stage.style.overflow = '';
+  stage.innerHTML = '<div class="pdf-inner">' + built.html + '</div>';
+  const imgs = Array.prototype.slice.call(stage.querySelectorAll('img'));
+  lblPdfMsg_('載入 ' + imgs.length + ' 張圖片…');
+  await Promise.race([
+    Promise.all(imgs.map(function(im){ return im.complete ? null : new Promise(function(r){ im.onload = im.onerror = r; }); })),
+    new Promise(function(r){ setTimeout(r, 10000); })
+  ]);
+  lblRasterizeBarcodes_(stage);
+  // 每個條碼在第幾頁、哪個位置（mm）：給自動測試逐一裁下來解碼驗證用
+  const boxes = [];
+  const pdf = new window.jspdf.jsPDF({orientation: 'portrait', unit: 'mm', format: 'a4', compress: true});
+  const opts = {scale: LBL_PDF_SCALE, useCORS: true, backgroundColor: '#ffffff', logging: false};
+  try{
+    if(!isTable){
+      const sheets = Array.prototype.slice.call(stage.querySelectorAll('.lb-sheet'));
+      for(let i = 0; i < sheets.length; i++){
+        lblPdfMsg_('產生 PDF：第 ' + (i + 1) + ' / ' + sheets.length + ' 頁');
+        const sr = sheets[i].getBoundingClientRect();
+        sheets[i].querySelectorAll('img[data-code]').forEach(function(im){
+          const r = im.getBoundingClientRect();
+          boxes.push({page: i + 1, code: im.getAttribute('data-code'), x: (r.left - sr.left) / MM_PX, y: (r.top - sr.top) / MM_PX, w: r.width / MM_PX, h: r.height / MM_PX});
+        });
+        const c = await window.html2canvas(sheets[i], opts);
+        if(i) pdf.addPage();
+        pdf.addImage(c.toDataURL('image/png'), 'PNG', 0, 0, 210, 296.6, undefined, 'FAST');
+      }
+    }else{
+      const slices = lblTablePageSlices_(stage, size);
+      const inner = stage.firstElementChild;
+      const st0 = stage.getBoundingClientRect();
+      stage.querySelectorAll('img[data-code]').forEach(function(im){
+        const r = im.getBoundingClientRect(), t = r.top - st0.top;
+        const pi = slices.findIndex(function(sl){ return t >= sl[0] && t < sl[1]; });
+        if(pi >= 0) boxes.push({page: pi + 1, code: im.getAttribute('data-code'), x: 10 + (r.left - st0.left) / MM_PX,
+          y: 10 + (t - slices[pi][0]) / MM_PX, w: r.width / MM_PX, h: r.height / MM_PX});
+      });
+      // 每一頁：把框的高度設成這一頁的高度、內容往上移到這一頁的開頭，只露出這一段再畫
+      stage.style.overflow = 'hidden';
+      for(let i = 0; i < slices.length; i++){
+        lblPdfMsg_('產生 PDF：第 ' + (i + 1) + ' / ' + slices.length + ' 頁');
+        const h = slices[i][1] - slices[i][0];
+        stage.style.height = h + 'px';
+        inner.style.marginTop = (-slices[i][0]) + 'px';
+        const c = await window.html2canvas(stage, opts);
+        if(i) pdf.addPage();
+        pdf.addImage(c.toDataURL('image/png'), 'PNG', 10, 10, 190, h / MM_PX, undefined, 'FAST');
+      }
+    }
+  }catch(err){
+    stage.innerHTML = ''; lblPdfMsg_(null);
+    errorBeep(); flash('err', '轉出 PDF 失敗', err.message || String(err), 3500);
+    return;
+  }
+  stage.innerHTML = ''; stage.style.height = ''; stage.style.overflow = '';
+  const d = new Date(), z = function(n){ return ('0' + n).slice(-2); };
+  // 檔名用英數：中文檔名在部分瀏覽器（實測無頭 Chromium）下載時會被換成「download」，傳到電腦也比較不會亂碼
+  const name = 'barcode_labels_' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '_' + z(d.getHours()) + z(d.getMinutes()) + '.pdf';
+  window.__lastPdf = pdf; window.__lastPdfBoxes = boxes;   // 測試用
+  // 自己做下載連結，不用 pdf.save()：它在部分瀏覽器會把中文檔名弄丟，存成「download」
+  const blob = pdf.output('blob');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+  lblPdfMsg_(null);
+  okBeep();
+  flash('ok', 'PDF 已轉出', name + '　可以用 LINE／Email 傳到電腦列印', 2500);
+  setTimeout(function(){ lblAskRemovePrinted_('PDF 存'); }, 300);
 }
 
 // 揀貨卡片上的「改儲位」：人就站在貨架前，這時候改最準。
@@ -8645,6 +8819,8 @@ document.getElementById('lblLZone').addEventListener('change', lblFillLocSlots_)
 document.getElementById('lblPreviewBtn').addEventListener('click', lblPreview);
 document.getElementById('lblPreviewClose').addEventListener('click', lblClosePreview);
 document.getElementById('lblPreviewPrint').addEventListener('click', lblPrint);
+document.getElementById('lblPdfBtn').addEventListener('click', lblExportPdf);
+document.getElementById('lblPreviewPdf').addEventListener('click', lblExportPdf);
 document.getElementById('lblPickAll').addEventListener('click', function(){ document.querySelectorAll('#lblPick input[data-lbl-pick]:not(:disabled)').forEach(function(cb){ cb.checked = true; }); });
 document.getElementById('lblPickNone').addEventListener('click', function(){ document.querySelectorAll('#lblPick input[data-lbl-pick]').forEach(function(cb){ cb.checked = false; }); });
 document.getElementById('lblPickAdd').addEventListener('click', lblPickAdd_);
