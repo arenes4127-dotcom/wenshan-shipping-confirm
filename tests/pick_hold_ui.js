@@ -207,6 +207,21 @@ const _srv = http.createServer((q, r) => {
   r = await pg.evaluate(() => ({done: document.querySelectorAll('#pickList .card.pk-done').length, txt: document.getElementById('pickList').innerText}));
   ck('揀貨中也可以把已揀區收起來，留「查看已揀 2 項」', r.done === 0 && /查看已揀 2 項/.test(r.txt), r);
 
+  console.log('\n【首頁揀貨進度】完成揀貨／未完成／緩揀中');
+  r = await pg.evaluate(async () => {
+    await gotoView('home');
+    const pend = Object.values(orders).filter(o => o.status === 'pending' && !isManuallyClosed(o));
+    const want = {done: pend.filter(o => o.pickDoneAt).length, hold: pend.filter(o => o.pickHold && !o.pickDoneAt).length};
+    want.todo = pend.length - want.done - want.hold;
+    const t = id => Number(document.getElementById(id).textContent);
+    return {want, got: {done: t('statPickDone'), hold: t('statPickHold'), todo: t('statPickTodo')}};
+  });
+  ck('首頁三格數字跟訂單一致', JSON.stringify(r.want) === JSON.stringify({done: r.got.done, hold: r.got.hold, todo: r.got.todo}) && r.want.done > 0, r);
+  await pg.click('#statPickDone');
+  await pg.waitForTimeout(200);
+  r = await pg.evaluate(() => ({view: document.querySelector('.view.active').id, tab: pickStatusTab, list: document.getElementById('pickStatusList').style.display}));
+  ck('點「完成揀貨」：到揀貨頁、打開已揀完清單', r.view === 'view-pick' && r.tab === 'done' && r.list === '', r);
+
   console.log('\n【緩揀送不出去】退回原狀');
   await pg.evaluate(() => { window.rawApiPost = async (action) => { if(action === 'setPickHold') throw new Error('Failed to fetch'); return {ok: true}; }; });
   await scanOrder('2612016QQQ5678');

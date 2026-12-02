@@ -338,6 +338,60 @@ const PREVIEW = process.argv[2] || '';
   await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await pg.selectOption('#lblSize', 'T2');
 
+  console.log('\n【整理箱／分類袋標示】規格拆款號、大字、款號 QR');
+  r = await pg.evaluate(() => [lblSpecParse_('26-2A3601A-05 落日'), lblSpecParse_('21-2T2026-A 黑色'), lblSpecParse_('Q2008-D 灰'), lblSpecParse_('KGH2010')]);
+  ck('規格拆解：26-2A3601A-05 落日 → 26／2A3601A／05／落日；21-2T2026-A → 21／2T2026／A；Q2008-D → Q2008／D；沒有「-」整段當款號',
+    r[0].prefix === '26' && r[0].model === '2A3601A' && r[0].variant === '05' && r[0].color === '落日' && r[1].prefix === '21' && r[1].model === '2T2026' && r[1].variant === 'A' &&
+    r[2].model === 'Q2008' && r[2].variant === 'D' && r[3].model === 'KGH2010' && r[3].variant === '', r);
+  r = await pg.evaluate(async () => {
+    await loadQrLib();
+    const its = [{sku: 'Q1', baseName: '針織帽 黑色', spec: '26-Q2008-D 黑色', location: 'K02-1'}, {sku: 'Q2', baseName: '針織帽 灰色', spec: '26-Q2008-E 灰色', location: 'K02-1、K02-2'},
+      {sku: 'S1', baseName: '襪子 米白', spec: '21-61001-D 藏青', location: ''}];
+    const n = sz => { const d = document.createElement('div'); d.innerHTML = lblBuildSheets(its, sz, 1, 'list', false, 'sku', 'bar'); return d; };
+    const bx = n('BX'), bg = n('BG'), hb = n('HB'), hb1 = n('HB1');
+    return {bx: bx.querySelectorAll('.lb-sheet.BX').length, bxModel: bx.querySelector('.bx-model').textContent, bxVar: bx.querySelector('.bx-var').textContent,
+      bxImg: bx.querySelectorAll('img').length, bxQr: bx.querySelector('svg.lb-qr').getAttribute('data-qr'),
+      bg: bg.querySelectorAll('.lb-sheet.BG').length, bgRows: Array.from(bg.querySelectorAll('.lb-sheet.BG')[0].querySelectorAll('td.v')).map(e => e.textContent),
+      bgLoc: bg.querySelectorAll('.lb-sheet.BG')[0].querySelectorAll('td.l')[1].innerHTML,
+      hb: hb.querySelectorAll('.lb-sheet.HB').length, hbHalves: hb.querySelectorAll('.hb').length, hbMv: Array.from(hb.querySelectorAll('.hb-mv')).map(e => e.textContent),
+      hbVc: Array.from(hb.querySelectorAll('.hb-color')).map(e => e.textContent), hbPre: (hb.querySelector('.hb-prefix') || {}).textContent,
+      bxPre: (bx.querySelector('.bx-prefix') || {}).textContent,
+      hbBar: hb.querySelector('.hb-bar svg').getAttribute('data-code'), hb1: hb1.querySelectorAll('.lb-sheet.HB1').length,
+      thImg: (() => { const d = document.createElement('div'); d.innerHTML = lblBuildSheets(its, 'H', 1, 'list', false, 'sku', 'both'); return d.querySelectorAll('img').length; })()};
+  });
+  ck('整理箱（一規格一張）：3 張；26／Q2008／D 黑色 三行；不印圖、QR＝款號', r.bx === 3 && r.bxPre === '26' && r.bxModel === 'Q2008' && r.bxVar === 'D 黑色' && r.bxImg === 0 && r.bxQr === 'STY:Q2008', r);
+  ck('整理箱（同款多色）：Q2008 一張列 D、E，另一款一張；多儲位一格一行', r.bg === 2 && r.bgRows.join(',') === 'D,E' && r.bgLoc === 'K02-1<br>K02-2', r);
+  ck('分類袋：3 個 → 2 張 10×10（上下）；款號 Q2008、「D 黑色」、年份 26、下方條碼＝貨號', r.hb === 2 && r.hbHalves === 4 && r.hbMv.join(',') === 'Q2008,Q2008,61001' &&
+    r.hbVc.join(',') === 'D 黑色,E 灰色,D 藏青' && r.hbPre === '26' && r.hbBar === 'Q1', r);
+  ck('分類袋 10×5 捲紙：一張一個', r.hb1 === 3, r);
+  ck('熱感 10×10（商品卡）：黑白機不印商品圖', r.thImg === 0, r);
+  r = await pg.evaluate(() => [styQrDecode(styQrEncode('2A3601A')), styQrDecode(styQrEncode('門口')), styQrDecode('ＳＴＹ：Q2008'), styQrDecode('A01')]);
+  ck('款號 QR 編碼解得回來（含中文、全形）；一般貨號不是', r[0] === '2A3601A' && r[1] === '門口' && r[2] === 'Q2008' && r[3] === null, r);
+  await pg.evaluate(() => { window.__calls = []; lblSetTab_('scan'); });
+  await pg.fill('#lblScanInput', 'STY:Q2008'); await pg.press('#lblScanInput', 'Enter');
+  await pg.waitForTimeout(250);
+  r = await pg.evaluate(() => window.__calls.filter(c => c.action === 'searchLocations').map(c => c.p.q));
+  ck('條碼板掃到整理箱 QR：用款號模糊搜尋（*Q2008*）', r.indexOf('*Q2008*') >= 0, r);
+  await pg.evaluate(() => lblHidePick_());
+  await pg.evaluate(() => { window.__calls = []; return locScan('STY:Q2008'); });
+  await pg.waitForTimeout(250);
+  r = await pg.evaluate(() => ({mask: document.getElementById('findMask').classList.contains('show'), q: document.getElementById('findInput').value,
+    calls: window.__calls.filter(c => c.action === 'searchLocations').map(c => c.p.q)}));
+  ck('儲位頁掃到整理箱 QR：打開搜尋、帶入 *Q2008* 並查詢', r.mask && r.q === '*Q2008*' && r.calls.indexOf('*Q2008*') >= 0, r);
+  await pg.evaluate(() => closeLocSearch(false));
+  await pg.selectOption('#lblSize', 'BX');
+  r = await pg.evaluate(() => ({price: document.getElementById('lblPrice').closest('label').style.display, start: document.getElementById('lblStartField').style.display}));
+  ck('選整理箱樣式：價格／條碼內容／碼的種類、從第幾格都藏起來', r.price === 'none' && r.start === 'none', r);
+  await pg.click('#lblPrintBtn');
+  await pg.waitForFunction(() => /100mm 100mm/.test((document.getElementById('lblPageStyle') || {}).textContent || ''), null, {timeout: 12000});
+  await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await pg.selectOption('#lblSize', 'HB1');
+  await pg.click('#lblPrintBtn');
+  await pg.waitForFunction(() => /100mm 50mm/.test((document.getElementById('lblPageStyle') || {}).textContent || ''), null, {timeout: 12000});
+  ck('列印頁面：整理箱 100×100、分類袋捲紙 100×50', true);
+  await pg.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await pg.selectOption('#lblSize', 'T2');
+
   console.log('\n【ERP 品名帶顏色／尺寸】去掉尾巴當同款分組');
   r = await pg.evaluate(() => {
     const k = function(n, sp){ const g = lblGroupKey_(n, sp); return g.key + '|' + g.tail; };

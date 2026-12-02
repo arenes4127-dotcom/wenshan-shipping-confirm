@@ -56,7 +56,7 @@ const BACKEND = {
 };
 let SRC;   // 「山物地圖(快取)」
 // 「 文山倉儲位」：A 品號、B 品名、C 儲位（條碼板要印儲位）
-const LOCSH = makeSheet(' 文山倉儲位', [['品號','品名','儲位'], ['0100002','防風頭巾','C01-2、K08-1'], ['0100003','x','A04-3']]);
+const LOCSH = makeSheet(' 文山倉儲位', [['品號','品名','儲位'], ['0100002','防風頭巾','C01-2、K08-1'], ['0100003','x','A04-3'], ['ONLYLOC','冰絲魔術頭巾 天空','C06-2上']]);
 const SOURCE = { getSheetByName: n => (n === '山物地圖(快取)' ? SRC : (n === ' 文山倉儲位' ? LOCSH : null)), getSheets: () => [SRC, LOCSH] };
 const sandbox = {
   console, Logger:{ log(){} },
@@ -239,6 +239,9 @@ r = X.getLabelInfo({skus: ['0100002', '0100003']});
 ck('索引過期：重讀一次還是拿到正確那一列', r.results['0100002'].baseName === '防風頭巾' && r.results['0100003'].listPrice === '1003', r.results);
 sandbox.srcSkuIndex_ = realIdx;
 ck('沒給貨號：回錯誤', X.getLabelInfo({skus: []}).ok === false);
+r = X.getLabelInfo({skus: ['ONLYLOC']});
+ck('ERP 查無、儲位表有：品名用儲位表的、標 fromLocMap、價格空', r.results.ONLYLOC.baseName === '冰絲魔術頭巾 天空' && r.results.ONLYLOC.fromLocMap === true &&
+  !r.results.ONLYLOC.notFound && r.results.ONLYLOC.listPrice === '' && r.results.ONLYLOC.location === 'C06-2上', r.results.ONLYLOC);
 ck('查詢不寫來源', SRC._writes === 0);
 
 console.log('\n【條碼板共用待印清單】');

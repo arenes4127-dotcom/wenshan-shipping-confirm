@@ -527,7 +527,7 @@
     background:var(--panel); color:var(--text); border-bottom:1px solid var(--border); flex:none; }
   #lblPreviewMask .lpv-body{ flex:1; overflow:auto; padding:12px 0; }
   #lblPreviewMask .lpv-page{ width:210mm; margin:0 auto 12px; background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.4); }
-  #lblPreviewMask .lpv-page.H{ width:100mm; }
+  #lblPreviewMask .lpv-page.H, #lblPreviewMask .lpv-page.BX, #lblPreviewMask .lpv-page.BG, #lblPreviewMask .lpv-page.HB, #lblPreviewMask .lpv-page.HB1{ width:100mm; }
   #lblPreviewMask .lpv-page.T{ padding:10mm; box-sizing:border-box; min-height:297mm; }
   .lb-sheet{ width:210mm; height:296.6mm; overflow:hidden; display:grid; background:#fff;
     break-after:page; page-break-after:always; }
@@ -584,28 +584,72 @@
   .S .lb-name{ font-size:7pt; } .S .lb-price{ font-size:13pt; }
   .S .lb-price .orig{ font-size:6.5pt; } .S .lb-sku{ font-size:8pt; } .S .lb-loc{ font-size:6.5pt; } .S .lb-code{ font-size:6pt; margin-top:0.3mm; }
   .S .lb-spec{ font-size:7.5pt; }
+  /* 整理箱／分類袋標示（熱感黑白，給人遠遠看的大字） */
+  .lb-sheet.BX, .lb-sheet.BG, .lb-sheet.HB{ width:100mm; height:100mm; grid-template-columns:100mm; grid-template-rows:100mm; }
+  .lb-sheet.HB{ grid-template-rows:50mm 50mm; }
+  .lb-sheet.HB1{ width:100mm; height:50mm; grid-template-columns:100mm; grid-template-rows:50mm; }
+  .bx, .bg, .hb{ box-sizing:border-box; overflow:hidden; color:#000; background:#fff; font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; }
+  .bx{ padding:4mm 5mm; display:flex; flex-direction:column; align-items:stretch; }
+  .bx-name{ font-size:22pt; font-weight:900; line-height:1.15; text-align:center; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
+  .bx-color{ font-size:16pt; font-weight:800; text-align:center; margin-top:1.5mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bx-model, .bg-model, .hb-mv{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; line-height:1; white-space:nowrap; letter-spacing:-0.5px; }
+  .bx-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:20pt; font-weight:900; text-align:center; line-height:1; margin-top:2.5mm; }
+  .bx-model{ text-align:center; margin-top:1.5mm; }
+  .bg-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:13pt; font-weight:900; margin-top:1mm; }
+  .hb-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; margin-left:2mm; border:0.3mm solid #000; border-radius:0.8mm; padding:0 1mm; }
+  .bx-var{ font-weight:900; text-align:center; line-height:1.1; margin-top:1.5mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bx-foot{ margin-top:auto; display:flex; justify-content:space-between; align-items:flex-end; gap:3mm; }
+  .bx-foot svg{ width:20mm; height:20mm; flex:none; }
+  .bx-left{ min-width:0; }
+  .bx-locs{ display:flex; flex-direction:column; align-items:flex-start; gap:0.8mm; }
+  .bx-locs span{ border:0.5mm solid #000; border-radius:1mm; padding:0.2mm 1.5mm; font-weight:800; font-size:13pt; }
+  .bx-sku{ font-family:ui-monospace,Menlo,Consolas,monospace; font-size:9pt; margin-top:1mm; }
+  .bg{ padding:4mm 5mm; display:flex; flex-direction:column; }
+  .bg-head{ display:flex; gap:3mm; align-items:flex-start; }
+  .bg-title{ flex:1; min-width:0; }
+  .bg-head svg{ width:20mm; height:20mm; flex:none; }
+  .bg-name{ font-size:17pt; font-weight:900; line-height:1.15; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .bg-model{ margin-top:1.5mm; }
+  .bg-cont{ font-size:10pt; font-weight:700; margin-top:1mm; }
+  .bg-rows{ width:100%; min-width:0; border-collapse:collapse; margin-top:2.5mm; table-layout:fixed; font-size:inherit; }
+  .bg-rows td{ border-bottom:none; text-align:left; }
+  .bg-rows td{ border-top:0.4mm solid #000; padding:0.8mm 1mm; vertical-align:middle; }
+  .bg-rows td.v{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:20pt; font-weight:900; width:15mm; text-align:center; white-space:nowrap; overflow:hidden; }
+  .bg-rows td.c{ font-size:13pt; font-weight:800; line-height:1.1; overflow:hidden; word-break:break-all; }
+  .bg-rows td.l{ width:22mm; }
+  .bg-rows td.c .k{ font-family:ui-monospace,Menlo,Consolas,monospace; font-size:8pt; font-weight:400; }
+  .bg-rows td.l{ font-size:10pt; font-weight:800; text-align:right; white-space:nowrap; }
+  .hb{ height:50mm; padding:3mm 4mm; display:grid; grid-template-columns:1fr 21mm; grid-template-rows:auto 1fr auto; column-gap:3mm; }
+  .lb-sheet.HB .hb + .hb{ border-top:0.3mm dashed #888; }
+  .hb-name{ grid-column:1 / 3; font-size:11pt; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .hb-main{ grid-column:1; grid-row:2; align-self:center; min-width:0; }
+  .hb-color{ font-size:19pt; font-weight:900; line-height:1.1; margin-top:0.5mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .hb > svg{ grid-column:2; grid-row:2 / 4; width:21mm; height:21mm; align-self:center; }
+  .hb-bar{ grid-column:1; grid-row:3; min-width:0; display:flex; flex-direction:column; align-items:flex-start; }
+  .hb-bar svg{ height:7mm; max-width:100%; display:block; }
+  .hb-sku{ font-family:ui-monospace,Menlo,Consolas,monospace; font-size:7pt; }
   /* 熱感 10×10cm */
   .lb-sheet.H{ width:100mm; height:100mm; grid-template-columns:100mm; grid-template-rows:100mm; }
   .lb-cell.th{ padding:4mm; display:flex; flex-direction:column; gap:2mm; }
   .th-head{ flex:none; }
-  .th-name{ font-size:14pt; font-weight:700; line-height:1.2; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
-  .th-spec{ font-size:13pt; font-weight:700; line-height:1.2; margin-top:0.8mm; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
-  .th-mid{ flex:1; min-height:0; display:flex; gap:3mm; align-items:stretch; }
-  .th .lb-imgcol{ width:32mm; flex:none; }
-  .th .lb-loc{ font-size:10pt; padding:0.3mm 1.2mm; }
+  .th-name{ font-size:18pt; font-weight:700; line-height:1.2; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .th-spec{ font-size:16pt; font-weight:700; line-height:1.2; margin-top:0.8mm; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .th-mid{ flex:1; min-height:0; display:flex; gap:3mm; align-items:flex-end; }
+  .th-locs{ flex:none; align-items:flex-end; }
+  .th .lb-loc{ font-size:12pt; padding:0.3mm 1.5mm; }
   .th-info{ flex:1; min-width:0; display:flex; flex-direction:column; justify-content:flex-end; gap:1mm; }
-  .th .lb-price{ font-size:28pt; white-space:normal; }
+  .th .lb-price{ font-size:32pt; white-space:normal; }
   .th .lb-price .orig{ font-size:10pt; display:inline-block; white-space:nowrap; }
   .th .lb-sku{ word-break:break-all; }
   .th .lb-code{ font-size:9pt; margin-top:0.6mm; }
   .th-qr{ flex:none; display:flex; align-items:center; justify-content:center; }
   .th-qr svg{ display:block; }
-  .th-bot.qr{ height:34mm; justify-content:center; }
-  .th-bot.qr .th-qr svg{ width:34mm; height:34mm; }
-  .th-bot{ flex:none; height:28mm; display:flex; gap:2mm; align-items:center; }
+  .th-bot.qr{ height:42mm; justify-content:center; }
+  .th-bot.qr .th-qr svg{ width:42mm; height:42mm; }
+  .th-bot{ flex:none; height:42mm; display:flex; gap:2mm; align-items:center; }
   .th-bot .lb-bar{ height:100%; }
   .th-bot .lb-bar{ flex:1; min-width:0; }
-  .th-bot:not(.qr) .th-qr svg{ width:24mm; height:24mm; }
+  .th-bot:not(.qr) .th-qr svg{ width:36mm; height:36mm; }
   .X .lb-name{ font-size:6.5pt; -webkit-line-clamp:1; white-space:nowrap; text-overflow:ellipsis; display:block; } .X .lb-price{ font-size:10pt; }
   .X .lb-spec{ font-size:7pt; margin-top:0.3mm; -webkit-line-clamp:1; white-space:nowrap; text-overflow:ellipsis; display:block; }
   .X .lb-price .orig{ font-size:6pt; } .X .lb-foot{ margin-top:0.3mm; } .X .lb-sku{ font-size:7.5pt; } .X .lb-loc{ font-size:6pt; padding:0 0.8mm; } .X .lb-code{ font-size:5.5pt; margin-top:0.2mm; }
@@ -1008,6 +1052,10 @@
             <option value="S">小卡：A4 21 張（70×42.4mm），貼貨架／箱子</option>
             <option value="X">迷你卡：A4 30 張（70×29.7mm），一般 A4 印好自己裁</option>
             <option value="H">熱感標籤機 10×10cm：一張一個商品（XP-420B 等）</option>
+            <option value="BX">整理箱標示 10×10：一個規格一張（大字款號，熱感黑白）</option>
+            <option value="BG">整理箱標示 10×10：同款多色一張（列出各變體）</option>
+            <option value="HB">分類袋標示 10×5：一張 10×10 印兩個（剪開）</option>
+            <option value="HB1">分類袋標示 10×5 捲紙：一張一個</option>
             <option value="T">條碼表：A4 一頁約 13 列，同款排一起，放收銀台／盤點用</option>
             <option value="T2">條碼表（精簡）：A4 兩欄、一頁約 30 個，小圖</option>
           </select></label>
@@ -1148,6 +1196,17 @@
           <div class="note">來源當日資料，非本倉出貨</div></div>
         <div class="stat-tile"><div class="num" id="statTransferBy">-</div><div class="lbl">調撥來源</div>
           <div class="note" id="statTransferByNote">待同步</div></div>
+      </div>
+
+      <!-- 揀貨進度：待出貨的單裡，揀完了幾張、還沒揀完幾張、緩揀幾張。點一下直接到揀貨頁看清單 -->
+      <div class="section-label">揀貨進度</div>
+      <div class="stat-grid">
+        <div class="stat-tile" style="cursor:pointer;" onclick="homeGotoPick_('done')"><div class="num" id="statPickDone">0</div><div class="lbl">完成揀貨</div>
+          <div class="note">待包貨的單（含前期）　點我看清單</div></div>
+        <div class="stat-tile" style="cursor:pointer;" onclick="homeGotoPick_('')"><div class="num" id="statPickTodo">0</div><div class="lbl">未完成揀貨</div>
+          <div class="note warn">還沒揀或揀到一半</div></div>
+        <div class="stat-tile" style="cursor:pointer;" onclick="homeGotoPick_('hold')"><div class="num" id="statPickHold">0</div><div class="lbl">緩揀中</div>
+          <div class="note warn">缺貨、數量不足、等調撥　點我看清單</div></div>
       </div>
 
       <div class="section-label">目前包貨人員</div>
@@ -1724,7 +1783,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.10';
+const FRONTEND_VERSION = '2026-12-02.13';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3789,6 +3848,14 @@ function renderLocHistory(){
 async function locScan(code){
   const raw = String(code||'').trim();
   if(!raw) return;
+  // 整理箱／分類袋上的款號 QR：打開搜尋、查同款所有規格
+  const sty = styQrDecode(raw);
+  if(sty){
+    await openLocSearch();
+    document.getElementById('findInput').value = '*' + sty + '*';
+    runLocSearch();
+    return;
+  }
   // 掃到的是儲位標籤（LOC:…）就不是商品，走另一條路
   const qrLoc = locQrDecode(raw);
   if(qrLoc){
@@ -5620,7 +5687,9 @@ function qrUpdateStat(){
   const n = qrListValues().length, per = qrPerSheet_();
   const start = parseInt(document.getElementById('qrStart').value, 10) || 1;
   const pages = n ? Math.ceil((n + start - 1) / per) : 0;
-  document.getElementById('qrStat').textContent = n ? ('共 ' + n + ' 個儲位，' + (per === 2 ? pages + ' 張熱感標籤（10×10，剪成 ' + (pages * 2) + ' 張）' : pages + ' 頁 A4')) : '清單是空的';
+  document.getElementById('qrStat').textContent = !n ? '清單是空的'
+    : per === 2 ? ('共 ' + n + ' 個儲位，' + pages + ' 張熱感標籤（10×10，剪成 ' + (pages * 2) + ' 張）')
+    : ('共 ' + n + ' 張標籤，' + pages + ' 頁 A4');
 }
 function qrAppend(list){
   const cur = qrListValues();
@@ -5823,9 +5892,14 @@ function lblLoadOpts_(){
 // 條碼表沒有「格」的概念，「從第幾格開始」「裁切線」只給卡片用
 function lblSyncOpts_(){
   const size = document.getElementById('lblSize').value;
-  const card = size.charAt(0) !== 'T' && size !== 'H';
+  const card = size.charAt(0) !== 'T' && !LBL_PAGE_MM[size];
   document.getElementById('lblStartField').style.display = card ? '' : 'none';
   document.getElementById('lblCutField').style.display = card ? 'flex' : 'none';
+  // 整理箱／分類袋標示：固定黑白、不印價格、條碼內容固定，這三個選項用不到
+  ['lblCode', 'lblPrice', 'lblSym'].forEach(function(id){
+    const f = document.getElementById(id).closest('label');
+    if(f) f.style.display = LBL_BOX_SIZES[size] ? 'none' : '';
+  });
   if(!card) return;
   const st = document.getElementById('lblStart');
   const n = LBL_PER_SHEET[size] || 10;
@@ -6090,6 +6164,7 @@ function lblRenderList_(){
       ? '特' + lblMoney_(x.specialPrice) : (lblMoney_(x.listPrice) || '沒有定價')));
     const warns = [];
     if(x.notFound) warns.push('ERP查無');
+    else if(x.fromLocMap) warns.push('ERP查無價格');
     if(bc.isSku && lblCodeMode_() === 'gtin') warns.push('無國際碼');
     if(!url) warns.push('無圖');
     return '<div class="lbl-row">' +
@@ -6163,7 +6238,7 @@ function lblApplyInfo_(results){
     x.loading = false; x.infoDone = true; x.infoAt = now;
     if(r.location) x.location = r.location;   // 後端沒查到儲位時，保留「指定儲位」帶進來的那格
     if(r.notFound){ x.notFound = true; return; }
-    x.notFound = false;
+    x.notFound = false; x.fromLocMap = !!r.fromLocMap;
     x.baseName = r.baseName || x.baseName; x.spec = r.spec || x.spec;
     x.listPrice = r.listPrice || ''; x.specialPrice = r.specialPrice || '';
   });
@@ -6244,6 +6319,8 @@ async function lblFindSiblings_(skus, hintPrefix){
 async function lblScan(raw){
   const code = String(raw || '').trim();
   if(!code) return;
+  const sty = styQrDecode(code);
+  if(sty){ lblSearch('*' + sty + '*'); return; }   // 款號 QR：列出同款所有規格
   const skus = await lblResolveCode_(code);
   if(!skus.length){ errorBeep(); flash('err', '認不得這個條碼', code + '　不在條碼對照表、也不是貨號', 2400); return; }
   if(document.getElementById('lblScanSib').checked){
@@ -6356,6 +6433,9 @@ async function lblRunLocQuery_(body, loc){
 
 // ---- 列印 ----
 const LBL_MODULE_MM = {L: 0.38, S: 0.28, X: 0.28, H: 0.375};
+// 熱感標籤機的紙張大小（mm）。不在這裡的＝A4。
+const LBL_PAGE_MM = {H: [100, 100], BX: [100, 100], BG: [100, 100], HB: [100, 100], HB1: [100, 50]};
+const LBL_BOX_SIZES = {BX: 1, BG: 1, HB: 1, HB1: 1};   // 整理箱／分類袋標示：給人看的大字標籤
 const LBL_PER_SHEET = {L: 10, S: 21, X: 30, H: 1};
 // 貨號字級跟著長度縮：實際貨號 6～21 碼，最長的放 12pt 會擠到儲位、斷成兩行
 function lblSkuPt_(size, len, sym){
@@ -6394,15 +6474,126 @@ function lblThermalHtml_(x, priceMode, codeMode, sym){
   return '<div class="lb-cell th sym-' + sym + '">' +
     '<div class="th-head"><div class="th-name">' + escapeHtml(x.baseName || '') + '</div>' +
       (x.spec ? '<div class="th-spec">' + escapeHtml(x.spec) + '</div>' : '') + '</div>' +
-    '<div class="th-mid"><div class="lb-imgcol">' + (url ? '<img class="lb-img" crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
-      lblLocsHtml_(x.location) + '</div>' +
+    '<div class="th-mid">' +
       '<div class="th-info">' + (price ? '<div class="lb-price">' + price + '</div>' : '') +
         '<div class="lb-sku" style="font-size:' + (len <= 15 ? 15 : len <= 18 ? 12.5 : 10.5) + 'pt;">' + escapeHtml(x.sku) + '</div>' +
-        (sym === 'qr' && bc.code !== String(x.sku) ? '<div class="lb-code">' + escapeHtml(bc.code) + '</div>' : '') + '</div></div>' +
+        (sym === 'qr' && bc.code !== String(x.sku) ? '<div class="lb-code">' + escapeHtml(bc.code) + '</div>' : '') + '</div>' +
+      lblLocsHtml_(x.location, 'lb-locs th-locs') + '</div>' +
     (sym === 'qr' ? '<div class="th-bot qr"><div class="th-qr">' + qr + '</div></div>'
       : '<div class="th-bot"><div class="lb-bar">' + lblBarcodeSvg(bc.code, bc.format, sym === 'both' ? 0.25 : 0.375) +
         '<div class="lb-code">' + escapeHtml(bc.code) + '</div></div>' + (sym === 'both' ? '<div class="th-qr">' + qr + '</div>' : '') + '</div>') +
     '</div>';
+}
+// 規格欄「26-2A3601A-05 落日」「21-2T2026-A 黑色」→ 款號 2A3601A／2T2026、變體 05／A、顏色 落日／黑色。
+// 規則：第一段（空白前）用「-」切；開頭是兩位數年份就去掉，最後一段是變體，中間是款號；剩下的字是顏色／說明。
+// 不是這種寫法的（沒有「-」）：整段當款號、沒有變體。
+function lblSpecParse_(spec){
+  const t = String(spec || '').trim();
+  if(!t) return {prefix: '', model: '', variant: '', color: ''};
+  const sp = t.search(/\s/);
+  const head = sp < 0 ? t : t.slice(0, sp), color = sp < 0 ? '' : t.slice(sp).trim();
+  const parts = head.split('-').filter(Boolean);
+  if(parts.length >= 3 && /^\d{2}$/.test(parts[0])) return {prefix: parts[0], model: parts.slice(1, -1).join('-'), variant: parts[parts.length - 1], color: color};
+  if(parts.length === 2) return {prefix: '', model: parts[0], variant: parts[1], color: color};
+  return {prefix: '', model: head, variant: '', color: color};
+}
+// 分類袋上的「款號＋變體」：字母變體直接接（61001D），數字變體中間加「-」（2A3601A-05）
+function lblModelVar_(p){
+  if(!p.variant) return p.model;
+  return /^[A-Za-z]{1,3}$/.test(p.variant) ? p.model + p.variant : p.model + '-' + p.variant;
+}
+// 整理箱／分類袋上的 QR：掃了在系統裡模糊查同款的所有規格（儲位頁、條碼板都認得）
+const STY_QR_PREFIX = 'STY:';
+function styQrEncode(model){ return STY_QR_PREFIX + encodeURIComponent(String(model || '').trim()); }
+function styQrDecode(code){
+  const s = String(code || '').trim().replace(/[！-～]/g, function(ch){ return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); });
+  if(s.slice(0, STY_QR_PREFIX.length).toUpperCase() !== STY_QR_PREFIX) return null;
+  let m = s.slice(STY_QR_PREFIX.length).trim();
+  try{ m = decodeURIComponent(m); }catch(e){}
+  return m.length >= 2 ? m : null;
+}
+// 字數越多字越小，款號一定要一行放得下
+function lblFitPt_(text, table){
+  const n = String(text || '').length;
+  for(let i = 0; i < table.length; i++) if(n <= table[i][0]) return table[i][1];
+  return table[table.length - 1][1];
+}
+function lblBoxInfo_(x){
+  const p = lblSpecParse_(x.spec);
+  if(!p.model) p.model = String(x.sku);
+  const name = lblGroupKey_(x.baseName, x.spec).key;
+  const color = p.color || lblGroupKey_(x.baseName, x.spec).tail;
+  // 現場要的拆法：26／2A3601A／05 落日（年份、款號、變體＋顏色各一行）
+  return {p: p, name: name === '（沒有品名）' ? '' : name, color: color, varColor: [p.variant, color].filter(Boolean).join(' ')};
+}
+function lblBoxLocs_(x){
+  const l = lblLocList_(x.location);
+  return l.length ? '<div class="bx-locs">' + l.map(function(t){ return '<span>' + escapeHtml(t) + '</span>'; }).join('') + '</div>' : '';
+}
+// 整理箱、分類袋標示（熱感黑白、不印圖）
+function lblBuildBoxSheets_(items, size){
+  let html = '';
+  if(size === 'BX'){
+    items.forEach(function(x){
+      const b = lblBoxInfo_(x);
+      html += '<div class="lb-sheet BX"><div class="bx">' +
+        '<div class="bx-name">' + escapeHtml(b.name) + '</div>' +
+        (b.p.prefix ? '<div class="bx-prefix">' + escapeHtml(b.p.prefix) + '</div>' : '') +
+        '<div class="bx-model" style="font-size:' + lblFitPt_(b.p.model, [[5, 64], [6, 56], [7, 48], [8, 42], [10, 34], [13, 27]]) + 'pt;">' + escapeHtml(b.p.model) + '</div>' +
+        (b.varColor ? '<div class="bx-var" style="font-size:' + lblFitPt_(b.varColor, [[3, 40], [5, 32], [7, 26], [10, 20], [16, 15]]) + 'pt;">' + escapeHtml(b.varColor) + '</div>' : '') +
+        '<div class="bx-foot"><div class="bx-left">' + lblBoxLocs_(x) + '<div class="bx-sku">' + escapeHtml(x.sku) + '</div></div>' +
+          lblQrSvg(styQrEncode(b.p.model)) + '</div>' +
+        '</div></div>';
+    });
+    return html;
+  }
+  if(size === 'BG'){
+    const groups = [], by = {};
+    items.forEach(function(x){
+      const b = lblBoxInfo_(x);
+      if(!by[b.p.model]){ by[b.p.model] = {model: b.p.model, prefix: b.p.prefix, name: b.name, list: []}; groups.push(by[b.p.model]); }
+      by[b.p.model].list.push({x: x, b: b});
+    });
+    const PER = 6;   // 一張最多列 6 個變體，多的接下一張（標「續」）
+    groups.forEach(function(g){
+      const pages = Math.ceil(g.list.length / PER);
+      for(let pi = 0; pi < pages; pi++){
+        const rows = g.list.slice(pi * PER, pi * PER + PER);
+        html += '<div class="lb-sheet BG"><div class="bg">' +
+          '<div class="bg-head"><div class="bg-title"><div class="bg-name">' + escapeHtml(g.name) + '</div>' +
+            (g.prefix ? '<div class="bg-prefix">' + escapeHtml(g.prefix) + '</div>' : '') +
+            '<div class="bg-model" style="font-size:' + lblFitPt_(g.model, [[5, 48], [6, 42], [7, 36], [8, 32], [10, 26], [13, 21]]) + 'pt;">' + escapeHtml(g.model) + '</div>' +
+            (pages > 1 ? '<div class="bg-cont">（' + (pi + 1) + '／' + pages + '）</div>' : '') + '</div>' +
+            lblQrSvg(styQrEncode(g.model)) + '</div>' +
+          '<table class="bg-rows">' + rows.map(function(r){
+            const locs = lblLocList_(r.x.location);
+            return '<tr><td class="v">' + escapeHtml(r.b.p.variant || '—') + '</td>' +
+              '<td class="c">' + escapeHtml(r.b.color || '') + '<div class="k">' + escapeHtml(r.x.sku) + '</div></td>' +
+              '<td class="l">' + locs.map(escapeHtml).join('<br>') + '</td></tr>';
+          }).join('') + '</table></div></div>';
+      }
+    });
+    return html;
+  }
+  // 分類袋：HB 一張 10×10 上下兩個；HB1 一張一個（10×5 捲紙）
+  const half = function(x){
+    const b = lblBoxInfo_(x);
+    return '<div class="hb">' +
+      '<div class="hb-name">' + escapeHtml(b.name) + (b.p.prefix ? '<span class="hb-prefix">' + escapeHtml(b.p.prefix) + '</span>' : '') + '</div>' +
+      '<div class="hb-main"><div class="hb-mv" style="font-size:' + lblFitPt_(b.p.model, [[6, 36], [7, 32], [8, 28], [10, 23], [13, 18], [20, 14]]) + 'pt;">' + escapeHtml(b.p.model) + '</div>' +
+        (b.varColor ? '<div class="hb-color">' + escapeHtml(b.varColor) + '</div>' : '') + '</div>' +
+      lblQrSvg(styQrEncode(b.p.model)) +
+      '<div class="hb-bar">' + lblBarcodeSvg(String(x.sku), 'CODE128', 0.25) + '<div class="hb-sku">' + escapeHtml(x.sku) + '</div></div>' +
+      '</div>';
+  };
+  if(size === 'HB1'){
+    items.forEach(function(x){ html += '<div class="lb-sheet HB1">' + half(x) + '</div>'; });
+    return html;
+  }
+  for(let i = 0; i < items.length; i += 2){
+    html += '<div class="lb-sheet HB">' + half(items[i]) + (items[i + 1] ? half(items[i + 1]) : '<div class="hb hb-empty"></div>') + '</div>';
+  }
+  return html;
 }
 function lblPriceHtml_(x, priceMode){
   if(priceMode === 'none') return '';
@@ -6414,6 +6605,7 @@ function lblBuildSheets(items, size, startCell, priceMode, cut, codeMode, sym){
   codeMode = codeMode || 'sku'; sym = sym || 'bar';
   if(size === 'T') return lblBuildTable_(items, priceMode, codeMode, sym);
   if(size === 'T2') return lblBuildTable2_(items, priceMode, codeMode, sym);
+  if(LBL_BOX_SIZES[size]) return lblBuildBoxSheets_(items, size);
   const per = LBL_PER_SHEET[size] || 10;
   if(size === 'H') startCell = 1;   // 熱感一張一個，沒有「從第幾格」
   const cells = [];
@@ -6549,7 +6741,7 @@ async function lblPrepare_(){
   await lblFillInfo_();   // 只會重查太久沒查、或還沒查到的
   const missing = lblItems.filter(function(x){ return x.notFound || x.loading; }).map(function(x){ return x.sku; });
   if(missing.length) flash('err', missing.length + ' 個查不到品名／價格', missing.slice(0, 5).join('、') + (missing.length > 5 ? '…' : '') + '　這幾張只會印貨號和條碼', 3500);
-  try{ await loadBarcodeLib(); if(lblSymMode_() !== 'bar') await loadQrLib(); }
+  try{ await loadBarcodeLib(); if(lblSymMode_() !== 'bar' || LBL_BOX_SIZES[document.getElementById('lblSize').value]) await loadQrLib(); }
   catch(err){ errorBeep(); flash('err', '無法產生條碼', err.message || '', 2600); return false; }
   return true;
 }
@@ -6602,7 +6794,7 @@ async function lblPrint(){
   const st = document.createElement('style');
   st.id = 'lblPageStyle';
   // 卡片是滿版標籤紙（邊界 0）；條碼表是一般 A4 紙，留 10mm 邊
-  st.textContent = size === 'H' ? '@page{ size:100mm 100mm; margin:0; }'
+  st.textContent = LBL_PAGE_MM[size] ? '@page{ size:' + LBL_PAGE_MM[size][0] + 'mm ' + LBL_PAGE_MM[size][1] + 'mm; margin:0; }'
     : '@page{ size:A4 portrait; margin:' + (size.charAt(0) === 'T' ? '10mm' : '0') + '; }';
   document.head.appendChild(st);
   document.body.classList.add('printing-lbl');
@@ -6732,8 +6924,9 @@ async function lblExportPdf(){
   lblRasterizeBarcodes_(stage);
   // 每個條碼在第幾頁、哪個位置（mm）：給自動測試逐一裁下來解碼驗證用
   const boxes = [];
-  const pageW = size === 'H' ? 100 : 210, pageH = size === 'H' ? 100 : 296.6;
-  const pdf = new window.jspdf.jsPDF({orientation: 'portrait', unit: 'mm', format: size === 'H' ? [100, 100] : 'a4', compress: true});
+  const pm = LBL_PAGE_MM[size];
+  const pageW = pm ? pm[0] : 210, pageH = pm ? pm[1] : 296.6;
+  const pdf = new window.jspdf.jsPDF({orientation: pm && pm[0] > pm[1] ? 'landscape' : 'portrait', unit: 'mm', format: pm ? [pm[0], pm[1]] : 'a4', compress: true});
   const opts = {scale: LBL_PDF_SCALE, useCORS: true, backgroundColor: '#ffffff', logging: false};
   try{
     if(!isTable){
@@ -6867,6 +7060,11 @@ function handlePickScan(code){
   if(!scope.length){
     errorBeep();
     flash('err', pickMode==='single' ? '還沒選訂單' : '批次是空的', '先掃訂單號或開始新批次', 1600);
+    return;
+  }
+  if(styQrDecode(raw)){
+    errorBeep();
+    flash('warn', '這是整理箱標示', '款號 ' + styQrDecode(raw) + '：請掃商品本身的條碼（或分類袋下方的條碼）', 2200);
     return;
   }
   const hits = pickScanCandidates(raw);
@@ -8840,12 +9038,23 @@ function fillFilterOptions(selectId, values, allLabel){
 
 // 待出貨的組成。前三格算的是本機訂單資料（＝我們自己要出的貨，含前期累積）；
 // 後三格是同步時從來源數來的當日快照，本系統不匯入那些訂單，本機永遠查不到。
+async function homeGotoPick_(tab){
+  await gotoView('pick');
+  pickStatusTab = tab || '';
+  renderPickList();
+}
 function renderHomeBreakdown(pending){
   const isTransfer = o => String(o.routingStatus||'').trim().indexOf('調') === 0;
   const set = (id, v) => { const el = document.getElementById(id); if(el) el.textContent = v; };
   set('statWenshan',  pending.filter(o=>String(o.routingStatus||'').trim()==='文山').length);
   set('statTransfer', pending.filter(isTransfer).length);
   set('statShort',    pending.filter(o=>String(o.routingStatus||'').trim()==='缺貨').length);
+  // 揀貨進度：跟揀貨頁「已揀完／緩揀中」同一套算法（待出貨、沒人工結案）
+  const pickable = pickableOrders();
+  const nDone = pickable.filter(orderPickDone).length, nHold = pickable.filter(orderOnHold).length;
+  set('statPickDone', nDone);
+  set('statPickHold', nHold);
+  set('statPickTodo', pickable.length - nDone - nHold);
 
   // 還沒同步過就維持「-」：0 會被讀成「今天沒有山物出的單」，那跟「還不知道」是兩回事。
   if(!sourceStats || !sourceStats.byStatus) return;
