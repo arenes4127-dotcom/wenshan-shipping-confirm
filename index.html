@@ -488,6 +488,13 @@
   .qr-sheet.th .qr-cell.cut{ outline:none; }
   /* ---- 商品條碼板 ---- */
   .lbl-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
+  /* 樣式縮圖：一眼看出每一種大概長什麼樣 */
+  .lbl-styles{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;}
+  .lbl-styles button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px;border-radius:8px;
+    background:var(--panel3);border:2px solid var(--border);color:var(--text);font-size:11px;line-height:1.2;text-align:center;}
+  .lbl-styles button.on{border-color:var(--blue);background:var(--blue-dim);}
+  .lbl-styles svg{width:56px;height:56px;display:block;}
+  .lbl-styles b{font-size:12px;}
   .lbl-tabs button.on{background:var(--accent,#3c78d8);color:var(--on-color);border-color:transparent;}
   .lbl-pane{display:none;margin-bottom:8px;}
   .lbl-pane.on{display:block;}
@@ -595,12 +602,14 @@
   .bx-model, .bg-model, .hb-mv{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; line-height:1; white-space:nowrap; letter-spacing:-0.5px; }
   .bx-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:26pt; font-weight:900; text-align:center; line-height:1; margin-top:2.5mm; }
   .bx-model{ text-align:center; margin-top:1.5mm; }
-  .bg-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:18pt; font-weight:900; margin-top:1mm; }
+  .bg-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:20pt; font-weight:900; margin-right:2.5mm; }
   .hb-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; margin-left:2mm; border:0.3mm solid #000; border-radius:0.8mm; padding:0 1mm; }
   .bx-var{ font-weight:900; text-align:center; line-height:1.05; margin-top:2mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .bx-var .vv, .hb-color .vv{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; margin-right:2mm; }
+  .bx-var .vv, .hb-color .vv{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; margin-right:2.5mm; }
+  .bx-var .vv, .bx-var .vc, .hb-color .vv, .hb-color .vc{ vertical-align:middle; }
   .bx-var .vc, .hb-color .vc{ font-weight:900; }
-  .bx-foot{ margin-top:auto; display:flex; justify-content:space-between; align-items:flex-end; gap:3mm; }
+  .bx-mid{ margin:auto 0; }   /* 年份／款號／變體這一塊放在品名與底部之間的正中間 */
+  .bx-foot{ display:flex; justify-content:space-between; align-items:flex-end; gap:3mm; }
   .bx-foot svg{ width:20mm; height:20mm; flex:none; }
   .bx-left{ min-width:0; }
   .bx-locs{ display:flex; flex-direction:column; align-items:flex-start; gap:0.8mm; }
@@ -611,16 +620,14 @@
   .bg-title{ flex:1; min-width:0; }
   .bg-head svg{ width:20mm; height:20mm; flex:none; }
   .bg-name{ font-size:17pt; font-weight:900; line-height:1.15; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
-  .bg-model{ margin-top:1.5mm; }
-  .bg-cont{ font-size:10pt; font-weight:700; margin-top:1mm; }
-  .bg-rows{ width:100%; min-width:0; border-collapse:collapse; margin-top:2.5mm; table-layout:fixed; font-size:inherit; }
-  .bg-rows td{ border-bottom:none; text-align:left; }
-  .bg-rows td{ border-top:0.4mm solid #000; padding:0.8mm 1mm; vertical-align:middle; }
-  .bg-rows td.v{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:26pt; font-weight:900; width:18mm; text-align:center; white-space:nowrap; overflow:hidden; }
-  .bg-rows td.c{ font-size:16pt; font-weight:800; line-height:1.1; overflow:hidden; word-break:break-all; }
-  .bg-rows td.l{ width:22mm; }
-  .bg-rows td.c .k{ font-family:ui-monospace,Menlo,Consolas,monospace; font-size:8pt; font-weight:400; }
-  .bg-rows td.l{ font-size:10pt; font-weight:800; text-align:right; white-space:nowrap; }
+  .bg-mline{ display:flex; align-items:baseline; margin-top:1mm; white-space:nowrap; }
+  .bg-cont{ font-size:12pt; font-weight:800; margin-left:2.5mm; border:0.4mm solid #000; border-radius:1mm; padding:0 1mm; }
+  .bg-locs{ display:flex; flex-wrap:wrap; gap:1mm 1.5mm; margin-top:1.5mm; }
+  .bg-locs span{ border:0.45mm solid #000; border-radius:1mm; padding:0 1.2mm; font-weight:800; font-size:12pt; }
+  .bg-grid{ flex:1; min-height:0; display:grid; grid-auto-flow:column; column-gap:2.5mm; margin-top:2mm; border-top:0.45mm solid #000; padding-top:0.5mm; }
+  .bgc{ display:flex; align-items:center; gap:1.5mm; min-width:0; min-height:0; white-space:nowrap; overflow:hidden; border-bottom:0.2mm solid #999; }
+  .bgc b{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; flex:none; }
+  .bgc span{ font-weight:800; overflow:hidden; text-overflow:ellipsis; }
   .hb{ height:50mm; padding:3mm 4mm; display:grid; grid-template-columns:1fr 21mm; grid-template-rows:auto 1fr auto; column-gap:3mm; }
   .lb-sheet.HB .hb + .hb{ border-top:0.3mm dashed #888; }
   .hb-name{ grid-column:1 / 3; font-size:11pt; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -1047,6 +1054,8 @@
         </span>
       </div>
       <div class="lbl-list" id="lblList"></div>
+      <div class="field" style="margin:10px 0 0;"><span style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px;">樣式（點縮圖選）</span>
+        <div class="lbl-styles" id="lblStyles"></div></div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px;align-items:flex-end;">
         <label class="field" style="flex:1.4;min-width:150px;margin-bottom:0;"><span>樣式</span>
           <select id="lblSize">
@@ -1785,7 +1794,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.14';
+const FRONTEND_VERSION = '2026-12-02.16';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -5892,7 +5901,55 @@ function lblLoadOpts_(){
   document.getElementById('lblCutLine').checked = !!o.cut;
 }
 // 條碼表沒有「格」的概念，「從第幾格開始」「裁切線」只給卡片用
+// 每種樣式的示意縮圖（不是實際內容，只畫出版面：格數、大字、條碼、QR 的位置）
+const LBL_STYLE_THUMBS = (function(){
+  const pg = function(w, h, inner){ const x = (56 - w) / 2, y = (56 - h) / 2;
+    return '<svg viewBox="0 0 56 56"><rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="#fff" stroke="#888" stroke-width="0.8"/>' + inner(x, y, w, h) + '</svg>'; };
+  const grid = function(cols, rows){ return pg(38, 54, function(x, y, w, h){ let o = '';
+    const cw = w / cols, ch = h / rows;
+    for(let r = 0; r < rows; r++) for(let c = 0; c < cols; c++){
+      const cx = x + c * cw, cy = y + r * ch;
+      o += '<rect x="' + (cx + 0.6) + '" y="' + (cy + 0.6) + '" width="' + (cw - 1.2) + '" height="' + (ch - 1.2) + '" fill="none" stroke="#bbb" stroke-width="0.4"/>' +
+        '<rect x="' + (cx + 1.5) + '" y="' + (cy + ch * 0.62) + '" width="' + (cw - 3) + '" height="' + (ch * 0.22) + '" fill="#000"/>';
+    }
+    return o; }); };
+  const bar = function(x, y, w, h){ let o = ''; for(let i = 0; i < w; i += 1.6) o += '<rect x="' + (x + i) + '" y="' + y + '" width="' + (i % 3.2 ? 0.6 : 1) + '" height="' + h + '" fill="#000"/>'; return o; };
+  const qr = function(x, y, s){ return '<rect x="' + x + '" y="' + y + '" width="' + s + '" height="' + s + '" fill="#000"/><rect x="' + (x + s * 0.2) + '" y="' + (y + s * 0.2) + '" width="' + (s * 0.6) + '" height="' + (s * 0.6) + '" fill="#fff"/><rect x="' + (x + s * 0.35) + '" y="' + (y + s * 0.35) + '" width="' + (s * 0.3) + '" height="' + (s * 0.3) + '" fill="#000"/>'; };
+  const txt = function(x, y, w, h){ return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="#000"/>'; };
+  return {
+    L: grid(2, 5), S: grid(3, 7), X: grid(3, 10),
+    T: pg(38, 54, function(x, y, w){ let o = ''; for(let i = 0; i < 6; i++){ const yy = y + 4 + i * 8; o += txt(x + 3, yy, 9, 1.4) + txt(x + 3, yy + 2.5, 6, 1) + bar(x + 17, yy, 17, 5); } return o; }),
+    T2: pg(38, 54, function(x, y){ let o = ''; for(let i = 0; i < 8; i++) for(let c = 0; c < 2; c++){ const xx = x + 2 + c * 18, yy = y + 3 + i * 6.3; o += txt(xx, yy, 8, 1) + bar(xx, yy + 1.8, 12, 2.6); } return o; }),
+    H: pg(48, 48, function(x, y){ return txt(x + 4, y + 4, 30, 2.6) + txt(x + 4, y + 8, 22, 2) + txt(x + 4, y + 17, 14, 4.5) + txt(x + 4, y + 23, 20, 1.6) + bar(x + 4, y + 31, 24, 11) + qr(x + 31, y + 30, 13); }),
+    BX: pg(48, 48, function(x, y){ return txt(x + 9, y + 3, 30, 3) + txt(x + 21, y + 9, 6, 2.5) + txt(x + 6, y + 13, 36, 9) + txt(x + 13, y + 25, 22, 5) + txt(x + 3, y + 38, 11, 3) + qr(x + 35, y + 35, 10); }),
+    BG: pg(48, 48, function(x, y){ let o = txt(x + 3, y + 3, 26, 2.6) + txt(x + 3, y + 7, 28, 6) + qr(x + 35, y + 3, 10) + txt(x + 3, y + 15, 8, 2) + txt(x + 13, y + 15, 8, 2);
+      for(let i = 0; i < 6; i++) for(let c = 0; c < 3; c++) o += txt(x + 3 + c * 15, y + 20 + i * 4.4, 3, 2.4) + txt(x + 7 + c * 15, y + 20.4 + i * 4.4, 7, 1.6);
+      return o; }),
+    HB: pg(48, 48, function(x, y){ let o = ''; for(let k = 0; k < 2; k++){ const yy = y + k * 24; o += txt(x + 3, yy + 3, 18, 1.6) + txt(x + 3, yy + 7, 22, 6) + txt(x + 3, yy + 14.5, 14, 3) + bar(x + 3, yy + 19, 22, 3) + qr(x + 33, yy + 6, 11); }
+      return o + '<line x1="' + x + '" y1="' + (y + 24) + '" x2="' + (x + 48) + '" y2="' + (y + 24) + '" stroke="#888" stroke-width="0.5" stroke-dasharray="1.5 1"/>'; }),
+    HB1: pg(50, 25, function(x, y){ return txt(x + 3, y + 3, 18, 1.6) + txt(x + 3, y + 7, 24, 6) + txt(x + 3, y + 14.5, 14, 3) + bar(x + 3, y + 19, 24, 3) + qr(x + 35, y + 6, 11); })
+  };
+})();
+const LBL_STYLE_NAMES = {L: ['大卡', 'A4・10 張'], S: ['小卡', 'A4・21 張'], X: ['迷你卡', 'A4・30 張'], T: ['條碼表', 'A4・一列一個'], T2: ['條碼表精簡', 'A4・兩欄'],
+  H: ['熱感商品卡', '10×10'], BX: ['整理箱', '10×10・一規格'], BG: ['整理箱', '10×10・同款多色'], HB: ['分類袋', '10×10 印兩個'], HB1: ['分類袋', '10×5 捲紙']};
+function lblRenderStyles_(){
+  const box = document.getElementById('lblStyles');
+  if(!box) return;
+  const sel = document.getElementById('lblSize');
+  if(!box.childElementCount){
+    box.innerHTML = Array.prototype.map.call(sel.options, function(o){
+      const n = LBL_STYLE_NAMES[o.value] || [o.textContent, ''];
+      return '<button type="button" data-lbl-style="' + o.value + '" title="' + escapeHtml(o.textContent) + '">' + (LBL_STYLE_THUMBS[o.value] || '') +
+        '<b>' + escapeHtml(n[0]) + '</b><span>' + escapeHtml(n[1]) + '</span></button>';
+    }).join('');
+    box.querySelectorAll('[data-lbl-style]').forEach(function(b){
+      b.addEventListener('click', function(){ sel.value = b.getAttribute('data-lbl-style'); sel.dispatchEvent(new Event('change')); });
+    });
+  }
+  box.querySelectorAll('[data-lbl-style]').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-lbl-style') === sel.value); });
+}
 function lblSyncOpts_(){
+  lblRenderStyles_();
   const size = document.getElementById('lblSize').value;
   const card = size.charAt(0) !== 'T' && !LBL_PAGE_MM[size];
   document.getElementById('lblStartField').style.display = card ? '' : 'none';
@@ -6523,7 +6580,9 @@ function lblFitPt_(text, table){
 function lblBoxInfo_(x){
   const p = lblSpecParse_(x.spec);
   if(!p.model) p.model = String(x.sku);
-  const name = lblGroupKey_(x.baseName, x.spec).key;
+  let base = String(x.baseName || '').trim();
+  if(p.color && base.length > p.color.length && base.slice(-p.color.length) === p.color) base = base.slice(0, -p.color.length).trim();
+  const name = lblGroupKey_(base, x.spec).key;
   const color = p.color || lblGroupKey_(x.baseName, x.spec).tail;
   // 現場要的拆法：26／2A3601A／05 落日（年份、款號、變體＋顏色各一行）
   return {p: p, name: name === '（沒有品名）' ? '' : name, color: color, varColor: [p.variant, color].filter(Boolean).join(' ')};
@@ -6545,9 +6604,9 @@ function lblBuildBoxSheets_(items, size){
       const b = lblBoxInfo_(x);
       html += '<div class="lb-sheet BX"><div class="bx">' +
         '<div class="bx-name">' + escapeHtml(b.name) + '</div>' +
-        (b.p.prefix ? '<div class="bx-prefix">' + escapeHtml(b.p.prefix) + '</div>' : '') +
+        '<div class="bx-mid">' + (b.p.prefix ? '<div class="bx-prefix">' + escapeHtml(b.p.prefix) + '</div>' : '') +
         '<div class="bx-model" style="font-size:' + lblFitPt_(b.p.model, [[5, 64], [6, 56], [7, 48], [8, 42], [10, 34], [13, 27]]) + 'pt;">' + escapeHtml(b.p.model) + '</div>' +
-        (b.varColor ? '<div class="bx-var">' + lblVarColorHtml_(b, [[2, 54], [3, 46], [4, 38], [8, 26]], [[3, 34], [4, 30], [6, 26], [8, 22], [11, 18], [16, 14]]) + '</div>' : '') +
+        (b.varColor ? '<div class="bx-var">' + lblVarColorHtml_(b, [[2, 42], [3, 38], [4, 32], [8, 24]], [[2, 36], [3, 34], [4, 32], [6, 28], [8, 24], [11, 19], [16, 15]]) + '</div>' : '') + '</div>' +
         '<div class="bx-foot"><div class="bx-left">' + lblBoxLocs_(x) + '<div class="bx-sku">' + escapeHtml(x.sku) + '</div></div>' +
           lblQrSvg(styQrEncode(b.p.model)) + '</div>' +
         '</div></div>';
@@ -6555,29 +6614,38 @@ function lblBuildBoxSheets_(items, size){
     return html;
   }
   if(size === 'BG'){
+    // 同款多色：盡量一張（最多兩張）列完所有變體。變體少就字大一欄，多就縮小分成 2～3 欄；
+    // 儲位不逐列印，整款的儲位合併後只印一次（現場：同一款通常放在同一兩格）。
     const groups = [], by = {};
     items.forEach(function(x){
       const b = lblBoxInfo_(x);
-      if(!by[b.p.model]){ by[b.p.model] = {model: b.p.model, prefix: b.p.prefix, name: b.name, list: []}; groups.push(by[b.p.model]); }
-      by[b.p.model].list.push({x: x, b: b});
+      if(!by[b.p.model]){ by[b.p.model] = {model: b.p.model, prefix: b.p.prefix, name: b.name, list: [], locs: []}; groups.push(by[b.p.model]); }
+      const g = by[b.p.model];
+      g.list.push({x: x, b: b});
+      lblLocList_(x.location).forEach(function(l){ if(g.locs.indexOf(l) < 0) g.locs.push(l); });
     });
-    const PER = 6;   // 一張最多列 6 個變體，多的接下一張（標「續」）
+    const TIERS = [{max: 6, cols: 1, v: 30, c: 24}, {max: 14, cols: 2, v: 22, c: 16},
+                   {max: 24, cols: 3, v: 17, c: 12.5}, {max: 33, cols: 3, v: 13.5, c: 10}];
     groups.forEach(function(g){
-      const pages = Math.ceil(g.list.length / PER);
+      const n = g.list.length;
+      const pages = Math.max(1, Math.ceil(n / 33));
+      const per = Math.ceil(n / pages);   // 兩張時平均分，不要一張滿一張空
       for(let pi = 0; pi < pages; pi++){
-        const rows = g.list.slice(pi * PER, pi * PER + PER);
+        const rows = g.list.slice(pi * per, pi * per + per);
+        const t = TIERS.find(function(t){ return rows.length <= t.max; }) || TIERS[TIERS.length - 1];
+        const rowsN = Math.ceil(rows.length / t.cols);
         html += '<div class="lb-sheet BG"><div class="bg">' +
           '<div class="bg-head"><div class="bg-title"><div class="bg-name">' + escapeHtml(g.name) + '</div>' +
-            (g.prefix ? '<div class="bg-prefix">' + escapeHtml(g.prefix) + '</div>' : '') +
-            '<div class="bg-model" style="font-size:' + lblFitPt_(g.model, [[5, 48], [6, 42], [7, 36], [8, 32], [10, 26], [13, 21]]) + 'pt;">' + escapeHtml(g.model) + '</div>' +
-            (pages > 1 ? '<div class="bg-cont">（' + (pi + 1) + '／' + pages + '）</div>' : '') + '</div>' +
+            '<div class="bg-mline">' + (g.prefix ? '<span class="bg-prefix">' + escapeHtml(g.prefix) + '</span>' : '') +
+              '<span class="bg-model" style="font-size:' + lblFitPt_(g.model, [[5, 40], [6, 36], [7, 32], [8, 28], [10, 23], [13, 18]]) + 'pt;">' + escapeHtml(g.model) + '</span>' +
+              (pages > 1 ? '<span class="bg-cont">' + (pi + 1) + '／' + pages + '</span>' : '') + '</div></div>' +
             lblQrSvg(styQrEncode(g.model)) + '</div>' +
-          '<table class="bg-rows">' + rows.map(function(r){
-            const locs = lblLocList_(r.x.location);
-            return '<tr><td class="v">' + escapeHtml(r.b.p.variant || '—') + '</td>' +
-              '<td class="c">' + escapeHtml(r.b.color || '') + '<div class="k">' + escapeHtml(r.x.sku) + '</div></td>' +
-              '<td class="l">' + locs.map(escapeHtml).join('<br>') + '</td></tr>';
-          }).join('') + '</table></div></div>';
+          (g.locs.length ? '<div class="bg-locs">' + g.locs.map(function(l){ return '<span>' + escapeHtml(l) + '</span>'; }).join('') + '</div>' : '') +
+          '<div class="bg-grid" style="grid-template-columns:repeat(' + t.cols + ', minmax(0, 1fr));grid-template-rows:repeat(' + Math.max(rowsN, t.cols === 1 ? 4 : 5) + ', minmax(0, 1fr));">' +
+            rows.map(function(r){
+              return '<div class="bgc"><b style="font-size:' + t.v + 'pt;">' + escapeHtml(r.b.p.variant || '—') + '</b>' +
+                '<span style="font-size:' + t.c + 'pt;">' + escapeHtml(r.b.color || '') + '</span></div>';
+            }).join('') + '</div></div></div>';
       }
     });
     return html;
@@ -6588,7 +6656,7 @@ function lblBuildBoxSheets_(items, size){
     return '<div class="hb">' +
       '<div class="hb-name">' + escapeHtml(b.name) + (b.p.prefix ? '<span class="hb-prefix">' + escapeHtml(b.p.prefix) + '</span>' : '') + '</div>' +
       '<div class="hb-main"><div class="hb-mv" style="font-size:' + lblFitPt_(b.p.model, [[6, 36], [7, 32], [8, 28], [10, 23], [13, 18], [20, 14]]) + 'pt;">' + escapeHtml(b.p.model) + '</div>' +
-        (b.varColor ? '<div class="hb-color">' + lblVarColorHtml_(b, [[2, 30], [3, 26], [4, 22], [8, 16]], [[3, 22], [4, 20], [6, 17], [8, 14], [12, 11]]) + '</div>' : '') + '</div>' +
+        (b.varColor ? '<div class="hb-color">' + lblVarColorHtml_(b, [[2, 26], [3, 24], [4, 21], [8, 16]], [[2, 23], [3, 22], [4, 21], [6, 18], [8, 15], [12, 11]]) + '</div>' : '') + '</div>' +
       lblQrSvg(styQrEncode(b.p.model)) +
       '<div class="hb-bar">' + lblBarcodeSvg(String(x.sku), 'CODE128', 0.25) + '<div class="hb-sku">' + escapeHtml(x.sku) + '</div></div>' +
       '</div>';

@@ -351,8 +351,12 @@ const PREVIEW = process.argv[2] || '';
     const bx = n('BX'), bg = n('BG'), hb = n('HB'), hb1 = n('HB1');
     return {bx: bx.querySelectorAll('.lb-sheet.BX').length, bxModel: bx.querySelector('.bx-model').textContent, bxVar: bx.querySelector('.bx-var').textContent,
       bxImg: bx.querySelectorAll('img').length, bxQr: bx.querySelector('svg.lb-qr').getAttribute('data-qr'),
-      bg: bg.querySelectorAll('.lb-sheet.BG').length, bgRows: Array.from(bg.querySelectorAll('.lb-sheet.BG')[0].querySelectorAll('td.v')).map(e => e.textContent),
-      bgLoc: bg.querySelectorAll('.lb-sheet.BG')[0].querySelectorAll('td.l')[1].innerHTML,
+      bg: bg.querySelectorAll('.lb-sheet.BG').length, bgRows: Array.from(bg.querySelectorAll('.lb-sheet.BG')[0].querySelectorAll('.bgc b')).map(e => e.textContent),
+      bgLoc: Array.from(bg.querySelectorAll('.lb-sheet.BG')[0].querySelectorAll('.bg-locs span')).map(e => e.textContent).join('|'),
+      big: (() => { const L = []; for(let i = 1; i <= 42; i++) L.push({sku: 'Z' + i, baseName: '頭巾 色' + i, spec: '26-2A3601A-' + String(i).padStart(2, '0') + ' 色' + i, location: i < 20 ? 'C06-2上、C05-4' : 'C06-2上、C06-4'});
+        const d = document.createElement('div'); d.innerHTML = lblBuildSheets(L, 'BG', 1, 'list', false, 'sku', 'bar');
+        return {sheets: d.querySelectorAll('.lb-sheet.BG').length, cells: d.querySelectorAll('.bgc').length, locs: Array.from(d.querySelectorAll('.lb-sheet.BG')[0].querySelectorAll('.bg-locs span')).map(e => e.textContent).join('|'),
+          name: d.querySelector('.bg-name').textContent}; })(),
       hb: hb.querySelectorAll('.lb-sheet.HB').length, hbHalves: hb.querySelectorAll('.hb').length, hbMv: Array.from(hb.querySelectorAll('.hb-mv')).map(e => e.textContent),
       hbVc: Array.from(hb.querySelectorAll('.hb-color')).map(e => e.textContent), hbPre: (hb.querySelector('.hb-prefix') || {}).textContent,
       bxPre: (bx.querySelector('.bx-prefix') || {}).textContent,
@@ -360,7 +364,8 @@ const PREVIEW = process.argv[2] || '';
       thImg: (() => { const d = document.createElement('div'); d.innerHTML = lblBuildSheets(its, 'H', 1, 'list', false, 'sku', 'both'); return d.querySelectorAll('img').length; })()};
   });
   ck('整理箱（一規格一張）：3 張；26／Q2008／D 黑色 三行；不印圖、QR＝款號', r.bx === 3 && r.bxPre === '26' && r.bxModel === 'Q2008' && r.bxVar === 'D黑色' && r.bxImg === 0 && r.bxQr === 'STY:Q2008', r);
-  ck('整理箱（同款多色）：Q2008 一張列 D、E，另一款一張；多儲位一格一行', r.bg === 2 && r.bgRows.join(',') === 'D,E' && r.bgLoc === 'K02-1<br>K02-2', r);
+  ck('整理箱（同款多色）：Q2008 一張列 D、E，另一款一張；整款儲位合併只印一次', r.bg === 2 && r.bgRows.join(',') === 'D,E' && r.bgLoc === 'K02-1|K02-2', r);
+  ck('42 個變體：兩張就印完、儲位合併成 C06-2上／C05-4／C06-4、品名不帶顏色', r.big.sheets === 2 && r.big.cells === 42 && r.big.locs === 'C06-2上|C05-4|C06-4' && r.big.name === '頭巾', r.big);
   ck('分類袋：3 個 → 2 張 10×10（上下）；款號 Q2008、「D 黑色」、年份 26、下方條碼＝貨號', r.hb === 2 && r.hbHalves === 4 && r.hbMv.join(',') === 'Q2008,Q2008,61001' &&
     r.hbVc.join(',') === 'D黑色,E灰色,D藏青' && r.hbPre === '26' && r.hbBar === 'Q1', r);
   ck('分類袋 10×5 捲紙：一張一個', r.hb1 === 3, r);
