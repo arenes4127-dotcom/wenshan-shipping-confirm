@@ -593,11 +593,13 @@
   .bx-name{ font-size:22pt; font-weight:900; line-height:1.15; text-align:center; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
   .bx-color{ font-size:16pt; font-weight:800; text-align:center; margin-top:1.5mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .bx-model, .bg-model, .hb-mv{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; line-height:1; white-space:nowrap; letter-spacing:-0.5px; }
-  .bx-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:20pt; font-weight:900; text-align:center; line-height:1; margin-top:2.5mm; }
+  .bx-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:26pt; font-weight:900; text-align:center; line-height:1; margin-top:2.5mm; }
   .bx-model{ text-align:center; margin-top:1.5mm; }
-  .bg-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:13pt; font-weight:900; margin-top:1mm; }
+  .bg-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:18pt; font-weight:900; margin-top:1mm; }
   .hb-prefix{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; margin-left:2mm; border:0.3mm solid #000; border-radius:0.8mm; padding:0 1mm; }
-  .bx-var{ font-weight:900; text-align:center; line-height:1.1; margin-top:1.5mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bx-var{ font-weight:900; text-align:center; line-height:1.05; margin-top:2mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bx-var .vv, .hb-color .vv{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-weight:900; margin-right:2mm; }
+  .bx-var .vc, .hb-color .vc{ font-weight:900; }
   .bx-foot{ margin-top:auto; display:flex; justify-content:space-between; align-items:flex-end; gap:3mm; }
   .bx-foot svg{ width:20mm; height:20mm; flex:none; }
   .bx-left{ min-width:0; }
@@ -614,8 +616,8 @@
   .bg-rows{ width:100%; min-width:0; border-collapse:collapse; margin-top:2.5mm; table-layout:fixed; font-size:inherit; }
   .bg-rows td{ border-bottom:none; text-align:left; }
   .bg-rows td{ border-top:0.4mm solid #000; padding:0.8mm 1mm; vertical-align:middle; }
-  .bg-rows td.v{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:20pt; font-weight:900; width:15mm; text-align:center; white-space:nowrap; overflow:hidden; }
-  .bg-rows td.c{ font-size:13pt; font-weight:800; line-height:1.1; overflow:hidden; word-break:break-all; }
+  .bg-rows td.v{ font-family:"Arial Black","DejaVu Sans",Arial,sans-serif; font-size:26pt; font-weight:900; width:18mm; text-align:center; white-space:nowrap; overflow:hidden; }
+  .bg-rows td.c{ font-size:16pt; font-weight:800; line-height:1.1; overflow:hidden; word-break:break-all; }
   .bg-rows td.l{ width:22mm; }
   .bg-rows td.c .k{ font-family:ui-monospace,Menlo,Consolas,monospace; font-size:8pt; font-weight:400; }
   .bg-rows td.l{ font-size:10pt; font-weight:800; text-align:right; white-space:nowrap; }
@@ -623,7 +625,7 @@
   .lb-sheet.HB .hb + .hb{ border-top:0.3mm dashed #888; }
   .hb-name{ grid-column:1 / 3; font-size:11pt; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .hb-main{ grid-column:1; grid-row:2; align-self:center; min-width:0; }
-  .hb-color{ font-size:19pt; font-weight:900; line-height:1.1; margin-top:0.5mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .hb-color{ font-weight:900; line-height:1.05; margin-top:1mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .hb > svg{ grid-column:2; grid-row:2 / 4; width:21mm; height:21mm; align-self:center; }
   .hb-bar{ grid-column:1; grid-row:3; min-width:0; display:flex; flex-direction:column; align-items:flex-start; }
   .hb-bar svg{ height:7mm; max-width:100%; display:block; }
@@ -1783,7 +1785,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.13';
+const FRONTEND_VERSION = '2026-12-02.14';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -6526,6 +6528,11 @@ function lblBoxInfo_(x){
   // 現場要的拆法：26／2A3601A／05 落日（年份、款號、變體＋顏色各一行）
   return {p: p, name: name === '（沒有品名）' ? '' : name, color: color, varColor: [p.variant, color].filter(Boolean).join(' ')};
 }
+// 「05 落日」這一行：變體（英數）比顏色再大一號，兩段各自依字數縮放
+function lblVarColorHtml_(b, vTable, cTable){
+  return (b.p.variant ? '<span class="vv" style="font-size:' + lblFitPt_(b.p.variant, vTable) + 'pt;">' + escapeHtml(b.p.variant) + '</span>' : '') +
+    (b.color ? '<span class="vc" style="font-size:' + lblFitPt_(b.color, cTable) + 'pt;">' + escapeHtml(b.color) + '</span>' : '');
+}
 function lblBoxLocs_(x){
   const l = lblLocList_(x.location);
   return l.length ? '<div class="bx-locs">' + l.map(function(t){ return '<span>' + escapeHtml(t) + '</span>'; }).join('') + '</div>' : '';
@@ -6540,7 +6547,7 @@ function lblBuildBoxSheets_(items, size){
         '<div class="bx-name">' + escapeHtml(b.name) + '</div>' +
         (b.p.prefix ? '<div class="bx-prefix">' + escapeHtml(b.p.prefix) + '</div>' : '') +
         '<div class="bx-model" style="font-size:' + lblFitPt_(b.p.model, [[5, 64], [6, 56], [7, 48], [8, 42], [10, 34], [13, 27]]) + 'pt;">' + escapeHtml(b.p.model) + '</div>' +
-        (b.varColor ? '<div class="bx-var" style="font-size:' + lblFitPt_(b.varColor, [[3, 40], [5, 32], [7, 26], [10, 20], [16, 15]]) + 'pt;">' + escapeHtml(b.varColor) + '</div>' : '') +
+        (b.varColor ? '<div class="bx-var">' + lblVarColorHtml_(b, [[2, 54], [3, 46], [4, 38], [8, 26]], [[3, 34], [4, 30], [6, 26], [8, 22], [11, 18], [16, 14]]) + '</div>' : '') +
         '<div class="bx-foot"><div class="bx-left">' + lblBoxLocs_(x) + '<div class="bx-sku">' + escapeHtml(x.sku) + '</div></div>' +
           lblQrSvg(styQrEncode(b.p.model)) + '</div>' +
         '</div></div>';
@@ -6581,7 +6588,7 @@ function lblBuildBoxSheets_(items, size){
     return '<div class="hb">' +
       '<div class="hb-name">' + escapeHtml(b.name) + (b.p.prefix ? '<span class="hb-prefix">' + escapeHtml(b.p.prefix) + '</span>' : '') + '</div>' +
       '<div class="hb-main"><div class="hb-mv" style="font-size:' + lblFitPt_(b.p.model, [[6, 36], [7, 32], [8, 28], [10, 23], [13, 18], [20, 14]]) + 'pt;">' + escapeHtml(b.p.model) + '</div>' +
-        (b.varColor ? '<div class="hb-color">' + escapeHtml(b.varColor) + '</div>' : '') + '</div>' +
+        (b.varColor ? '<div class="hb-color">' + lblVarColorHtml_(b, [[2, 30], [3, 26], [4, 22], [8, 16]], [[3, 22], [4, 20], [6, 17], [8, 14], [12, 11]]) + '</div>' : '') + '</div>' +
       lblQrSvg(styQrEncode(b.p.model)) +
       '<div class="hb-bar">' + lblBarcodeSvg(String(x.sku), 'CODE128', 0.25) + '<div class="hb-sku">' + escapeHtml(x.sku) + '</div></div>' +
       '</div>';

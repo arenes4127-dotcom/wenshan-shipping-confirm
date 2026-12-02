@@ -359,10 +359,10 @@ const PREVIEW = process.argv[2] || '';
       hbBar: hb.querySelector('.hb-bar svg').getAttribute('data-code'), hb1: hb1.querySelectorAll('.lb-sheet.HB1').length,
       thImg: (() => { const d = document.createElement('div'); d.innerHTML = lblBuildSheets(its, 'H', 1, 'list', false, 'sku', 'both'); return d.querySelectorAll('img').length; })()};
   });
-  ck('整理箱（一規格一張）：3 張；26／Q2008／D 黑色 三行；不印圖、QR＝款號', r.bx === 3 && r.bxPre === '26' && r.bxModel === 'Q2008' && r.bxVar === 'D 黑色' && r.bxImg === 0 && r.bxQr === 'STY:Q2008', r);
+  ck('整理箱（一規格一張）：3 張；26／Q2008／D 黑色 三行；不印圖、QR＝款號', r.bx === 3 && r.bxPre === '26' && r.bxModel === 'Q2008' && r.bxVar === 'D黑色' && r.bxImg === 0 && r.bxQr === 'STY:Q2008', r);
   ck('整理箱（同款多色）：Q2008 一張列 D、E，另一款一張；多儲位一格一行', r.bg === 2 && r.bgRows.join(',') === 'D,E' && r.bgLoc === 'K02-1<br>K02-2', r);
   ck('分類袋：3 個 → 2 張 10×10（上下）；款號 Q2008、「D 黑色」、年份 26、下方條碼＝貨號', r.hb === 2 && r.hbHalves === 4 && r.hbMv.join(',') === 'Q2008,Q2008,61001' &&
-    r.hbVc.join(',') === 'D 黑色,E 灰色,D 藏青' && r.hbPre === '26' && r.hbBar === 'Q1', r);
+    r.hbVc.join(',') === 'D黑色,E灰色,D藏青' && r.hbPre === '26' && r.hbBar === 'Q1', r);
   ck('分類袋 10×5 捲紙：一張一個', r.hb1 === 3, r);
   ck('熱感 10×10（商品卡）：黑白機不印商品圖', r.thImg === 0, r);
   r = await pg.evaluate(() => [styQrDecode(styQrEncode('2A3601A')), styQrDecode(styQrEncode('門口')), styQrDecode('ＳＴＹ：Q2008'), styQrDecode('A01')]);
