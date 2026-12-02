@@ -393,6 +393,36 @@ const PREVIEW = process.argv[2] || '';
     r.orphan.name === '冰絲魔術頭巾' && r.orphan.model === '2A3601A' && r.orphan.prefix === '26', r.orphan);
   ck('條碼表（精簡）：四個字的顏色也歸同一款、不進「其他商品」', r.t2.groups.join('|') === '冰絲魔術頭巾|其他商品' && r.t2.labels.slice(0, 4).join('|') === '26-2A3601A-02 黃昏大地|26-2A3601A-03 深林之木|26-2A3601A-04 黑色|26-2A3601A-05 千禧年之戀', r.t2);
   ck('條碼表（精簡）：規格名稱完整顯示（不截斷、長的換行也不超出格子）', r.t2.clipped === 0 && r.t2.overflow === 0 && r.t2.labels[4].indexOf('牙白 XS') > 0, r.t2);
+  const rL = await pg.evaluate(async () => {
+    await loadQrLib(); await loadBarcodeLib();
+    const its = [{sku: '2076262A3601A05', baseName: '冰絲魔術頭巾 落日餘暉', spec: '26-2A3601A-05 落日餘暉', location: 'C06-2上、C05-4', listPrice: '180', specialPrice: '120'},
+      {sku: '3076213P65701A', baseName: '青森好物 挪車電話牌 臨時停車牌 臨停電話牌', spec: '胡桃木紳士灰單號款', location: 'A01-1', listPrice: '199', specialPrice: ''}];
+    const mount = html => { const d = document.createElement('div'); d.innerHTML = html; document.body.appendChild(d); return d; };
+    const hl = mount(lblBuildSheets(its, 'HL', 1, 'both', false, 'sku', 'both'));
+    const bxl = mount(lblBuildSheets(its, 'BXL', 1, 'list', false, 'sku', 'bar'));
+    const fits = (d, sel) => Array.from(d.querySelectorAll(sel)).every(c => c.scrollHeight <= c.clientHeight + 1 && c.scrollWidth <= c.clientWidth + 1);
+    const out = {hl: hl.querySelectorAll('.lb-sheet.HL').length, hlFit: fits(hl, '.lb-cell.hl'),
+      hlVc: hl.querySelector('.hl-vc').textContent, hlModel: hl.querySelector('.hl-model').textContent, hlFree: hl.querySelectorAll('.hl-free').length,
+      hlPrice: hl.querySelector('.lb-price').textContent, hlPricePt: parseFloat(getComputedStyle(hl.querySelector('.hl .lb-price')).fontSize),
+      hlBar: hl.querySelectorAll('.hl-bot .lb-bar svg').length, hlQr: hl.querySelectorAll('.hl-bot svg.lb-qr').length,
+      bxl: bxl.querySelectorAll('.lb-sheet.BXL').length, bxlFit: fits(bxl, '.bxl'),
+      bxlModel: bxl.querySelector('.bxl-model').textContent, bxlVc: bxl.querySelector('.bxl-vc').textContent,
+      bxlScale: getComputedStyle(bxl.querySelector('.bxl-model')).transform, bxlQr: bxl.querySelector('svg.lb-qr').getAttribute('data-qr'),
+      page: [LBL_PAGE_MM.HL.join('x'), LBL_PAGE_MM.BXL.join('x')].join(','), thumbs: !!(LBL_STYLE_THUMBS.HL && LBL_STYLE_THUMBS.BXL)};
+    hl.remove(); bxl.remove();
+    const sel = document.getElementById('lblSize');
+    sel.value = 'BXL'; sel.dispatchEvent(new Event('change'));
+    out.bxlHidesPrice = document.getElementById('lblPrice').closest('label').style.display === 'none';
+    sel.value = 'HL'; sel.dispatchEvent(new Event('change'));
+    out.hlShowsPrice = document.getElementById('lblPrice').closest('label').style.display !== 'none';
+    out.styleBtns = Array.from(document.querySelectorAll('#lblStyles [data-lbl-style]')).map(b => b.getAttribute('data-lbl-style')).filter(v => v === 'HL' || v === 'BXL').join(',');
+    return out;
+  });
+  ck('熱感大字版（HL）：一張一個、10×10、規格拆成款號＋「05 落日餘暉」、拆不開的整段放大、價格 38pt、條碼＋QR、不超出', rL.hl === 2 && rL.hlFit && rL.hlModel === '262A3601A' &&
+    rL.hlVc === '05落日餘暉' && rL.hlFree === 1 && rL.hlPrice.indexOf('$120') === 0 && Math.round(rL.hlPricePt * 0.75) === 38 && rL.hlBar === 2 && rL.hlQr === 2 && rL.page.indexOf('100x100') === 0, rL);
+  ck('整理箱大字版（BXL）：款號拉高 1.4 倍、變體＋顏色一行、款號 QR、不超出', rL.bxl === 2 && rL.bxlFit && rL.bxlModel === '2A3601A' && rL.bxlVc === '05落日餘暉' &&
+    /matrix\(1, 0, 0, 1\.4/.test(rL.bxlScale) && rL.bxlQr === 'STY:2A3601A' && rL.page === '100x100,100x100', rL);
+  ck('樣式選單有兩個大字版縮圖；整理箱大字版藏價格選項、熱感大字版保留', rL.thumbs && rL.styleBtns === 'HL,BXL' && rL.bxlHidesPrice && rL.hlShowsPrice, rL);
   ck('分類袋：3 個 → 2 張 10×10（上下）；款號 Q2008、「D 黑色」、年份 26、下方條碼＝貨號', r.hb === 2 && r.hbHalves === 4 && r.hbMv.join(',') === 'Q2008,Q2008,61001' &&
     r.hbVc.join(',') === 'D黑色,E灰色,D藏青' && r.hbPre === '26' && r.hbBar === 'Q1', r);
   ck('分類袋 10×5 捲紙：一張一個', r.hb1 === 3, r);
