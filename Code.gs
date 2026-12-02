@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-02.226';
+const BACKEND_VERSION = '2026-12-02.227';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -1016,7 +1016,12 @@ function getState(opts){
       const picked = safeParse(r.pickedJson, {});
       orders[r.orderNo].items.forEach(it=>{
         const hit = picked[it.sku];
-        if(hit){ it.picked = true; it.pickedBy = hit.by || ''; it.pickedAt = hit.at || ''; }
+        if(hit){
+          const n = (hit.n === undefined || hit.n === null) ? null : Number(hit.n);
+          if(n !== null && n < (Number(it.qty) || 0)){ it.pickedQty = n; }   // 揀到一部分：還不算揀齊
+          else it.picked = true;
+          it.pickedBy = hit.by || ''; it.pickedAt = hit.at || '';
+        }
       });
       if(picked[PICK_HOLD_KEY]){
         const h = picked[PICK_HOLD_KEY];
@@ -3394,17 +3399,24 @@ function markPickedBatch(ops){
       if(t && (!firstPickTime[orderNo] || t < firstPickTime[orderNo])) firstPickTime[orderNo] = t;
     }
     if(!touched[orderNo]) touched[orderNo] = safeParse(row.pickedJson, {});
-    if(op.action === 'unpick'){
+    // 部分揀：一個品項要 3 件、只揀到 2 件時記 n:2（數量不夠的單才查得出少幾件）。
+    // n 達到應揀數量就跟以前一樣只記 by/at（＝揀齊）；n=0 等於取消。
+    const want = Number(op.qty) || 0;
+    const n = (op.n === undefined || op.n === null || op.n === '') ? null : Math.max(0, Math.floor(Number(op.n) || 0));
+    const partial = op.action !== 'unpick' && n !== null && want > 0 && n < want;
+    if(op.action === 'unpick' || n === 0){
       delete touched[orderNo][sku];
+    } else if(partial){
+      touched[orderNo][sku] = {by: op.pickerId||'', at: op.time||'', n: n};
     } else {
       touched[orderNo][sku] = {by: op.pickerId||'', at: op.time||''};
     }
     applied++;
     logRows.push({
       logTime: op.time || '', orderNo: orderNo, sku: sku,
-      baseName: op.baseName || '', location: op.location || '', qty: op.qty || '',
+      baseName: op.baseName || '', location: op.location || '', qty: partial ? n + '/' + want : (op.qty || ''),
       pickerId: op.pickerId || '', pickerName: op.pickerName || '',
-      action: op.action === 'unpick' ? '取消揀貨' : '揀貨',
+      action: (op.action === 'unpick' || n === 0) ? '取消揀貨' : (partial ? '揀貨（部分）' : '揀貨'),
       kind: op.kind === '調撥' ? '調撥' : '文山'
     });
   });

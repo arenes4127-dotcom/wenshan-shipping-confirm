@@ -184,6 +184,22 @@ ck('只有緩揀沒點件：不會寫揀貨開始時間', (() => { X.setPickHold
   return !String(X.readOrderRows().find(o => o.orderNo === 'N9').pickStartAt || '').trim(); })());
 ck('找不到的單回 not_found', X.setPickHold({orderNo:'NOPE', hold:true}).reason === 'not_found');
 
+console.log('\n【部分揀】B 要 2 件、先揀到 1 件');
+buildOrders(10); buildPickLog([]);
+X.markPickedBatch([{orderNo:'N3', sku:'B', action:'pick', n:1, qty:2, pickerId:'S1', pickerName:'甲', time:'t1'}]);
+let b3 = X.getState({lean:true}).orders['N3'].items.find(i => i.sku === 'B');
+ck('記成已揀 1 件、還不算揀齊', b3.picked !== true && b3.pickedQty === 1, b3);
+let pl3 = SHEETS[X.SHEET_PICKLOG]._rows.slice(-1)[0];
+ck('揀貨紀錄：揀貨（部分）、數量 1/2', pl3[PH.indexOf('action')] === '揀貨（部分）' && pl3[PH.indexOf('qty')] === '1/2', pl3);
+X.markPickedBatch([{orderNo:'N3', sku:'B', action:'pick', n:2, qty:2, pickerId:'S1', time:'t2'}]);
+b3 = X.getState({lean:true}).orders['N3'].items.find(i => i.sku === 'B');
+ck('揀到 2 件＝揀齊', b3.picked === true && !b3.pickedQty, b3);
+X.markPickedBatch([{orderNo:'N3', sku:'B', action:'pick', n:0, qty:2, pickerId:'S1', time:'t3'}]);
+b3 = X.getState({lean:true}).orders['N3'].items.find(i => i.sku === 'B');
+ck('n=0 等於取消', b3.picked !== true && !b3.pickedQty && SHEETS[X.SHEET_PICKLOG]._rows.slice(-1)[0][PH.indexOf('action')] === '取消揀貨', b3);
+X.markPickedBatch([{orderNo:'N3', sku:'A', action:'pick', qty:1, pickerId:'S1', time:'t4'}]);
+ck('舊版前端沒帶 n：照舊整項揀齊', X.getState({lean:true}).orders['N3'].items.find(i => i.sku === 'A').picked === true);
+
 console.log('\n【診斷】只讀，跑得完，兩種算法一致，樣本挑還在訂單表裡的');
 buildOrders(30); buildPickLog([['N3','揀貨'],['N3','取消揀貨'],['ARCHIVED-1','揀貨']]);   // 最後一筆是已歸檔的單
 EVENTS.length = 0;

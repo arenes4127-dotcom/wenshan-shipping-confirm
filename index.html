@@ -146,6 +146,9 @@
   .pk-icon{flex:none;font-size:16px;padding:6px 10px;}
   .pk-chk{flex:none;display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);white-space:nowrap;}
   .pk-chk input{width:auto;margin:0;}
+  .pk-qty{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:4px 0;}
+  .pk-qty .btn{min-width:38px;font-size:18px;padding:4px 8px;}
+  .pk-qty b{font-size:16px;min-width:44px;text-align:center;}
   .pk-sum{display:flex;gap:8px;align-items:center;margin:2px 2px 8px;}
   .btn-scan-ok{flex:none;min-width:66px;padding:0 10px;font-size:18px;font-weight:800;border-radius:var(--radius);
     background:var(--blue);color:var(--on-color);}
@@ -904,8 +907,9 @@
   <div class="confirm-mask" id="pickHoldMask">
     <div class="confirm-box" style="max-width:460px;">
       <h3>緩揀：這張先放著</h3>
-      <p class="hint" id="pickHoldInfo" style="margin-top:0;"></p>
+      <p class="hint" id="pickHoldInfo" style="margin-top:0;white-space:pre-line;"></p>
       <div class="row" style="gap:8px;flex-wrap:wrap;" id="pickHoldReasons">
+        <button type="button" class="btn gray sm" data-hold-reason="數量不足">數量不足</button>
         <button type="button" class="btn gray sm" data-hold-reason="找不到商品">找不到商品</button>
         <button type="button" class="btn gray sm" data-hold-reason="等調撥到貨">等調撥到貨</button>
         <button type="button" class="btn gray sm" data-hold-reason="商品有問題（瑕疵／數量不對）">商品有問題</button>
@@ -1704,7 +1708,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.3';
+const FRONTEND_VERSION = '2026-12-02.4';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3279,7 +3283,7 @@ function renderPickList(){
       const base = {orderNo:o.orderNo, store:o.store||'', shipMethod:o.shipMethod||'',
         sku:it.sku, baseName:it.baseName||it.name||'', spec:it.spec||'', qty:it.qty||0,
         location:it.location||'', stockWs:it.stockWs||'', stockMain:it.stockMain||'',
-        picked:!!it.picked, alloc:a};
+        picked:!!it.picked, pq:itemPickedQty(it), alloc:a};
       // 文山一件都揀不到的（全部要調撥）就不要放進走動路線，免得人員照著儲位去找空架
       if(a.pickQty > 0 || a.transferQty === 0) rows.push(base);
       if(a.transferQty > 0) transferRows.push(base);
@@ -3348,7 +3352,9 @@ function renderPickList(){
     }
     // 批次模式一定要顯示訂單號——回到分揀台要靠它把貨分回各張訂單
     const orderTag = pickMode==='batch' ? '　<b style="color:var(--blue);">' + escapeHtml(r.orderNo) + '</b>' : '';
-    html += '<div class="card" style="padding:12px;margin-bottom:8px;' + (r.picked?'opacity:.5;':'') + '"' +
+    const partial = !r.picked && r.pq > 0;
+    const qn = String(r.orderNo).replace(/'/g, "\\'"), qs = String(r.sku).replace(/'/g, "\\'");
+    html += '<div class="card" style="padding:12px;margin-bottom:8px;' + (r.picked?'opacity:.5;':'') + (partial ? 'border:2px solid var(--orange);' : '') + '"' +
       ' onclick="togglePick(\'' + escapeHtml(r.orderNo) + '\',\'' + escapeHtml(r.sku) + '\')">' +
       '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">' +
         thumbHtml(r.sku, r.baseName) +
@@ -3362,6 +3368,10 @@ function renderPickList(){
         '</div>' +
         '<div style="text-align:right;white-space:nowrap;">' +
           '<div style="font-size:22px;font-weight:800;">×' + r.qty + '</div>' +
+          (Number(r.qty) > 1 ? '<div class="pk-qty" onclick="event.stopPropagation();">' +
+              '<button type="button" class="btn gray sm" onclick="setPickedQty(\'' + qn + '\',\'' + qs + '\',' + (r.pq - 1) + ')">−</button>' +
+              '<b style="' + (partial ? 'color:var(--orange);' : '') + '">' + r.pq + '／' + r.qty + '</b>' +
+              '<button type="button" class="btn gray sm" onclick="setPickedQty(\'' + qn + '\',\'' + qs + '\',' + (r.pq + 1) + ')">＋</button></div>' : '') +
           '<div class="hint">文山 ' + escapeHtml(String(r.stockWs||'-')) + '　總倉 ' + escapeHtml(String(r.stockMain||'-')) + '</div>' +
           // 東西不在標示的位置時，就地改掉。stopPropagation 是因為整張卡片是打勾用的
           '<button class="btn gray sm" style="margin-top:6px;"' +
@@ -6791,7 +6801,7 @@ function handlePickScan(code){
     }
     return;
   }
-  const target = hits.find(function(h){ return !h.item.picked; });
+  const target = hits.find(function(h){ return !h.item.picked; });   // 沒揀齊的（含揀到一半的）
   if(!target){
     // 全部都揀過了：提醒但不取消。真的要取消請直接點那張卡片。
     errorBeep();
@@ -6801,10 +6811,15 @@ function handlePickScan(code){
   }
   // 批次模式一定要講是哪一張訂單——分裝時靠這個把貨放進正確的盒子
   const tag = pickMode==='batch' ? ('　' + target.order.orderNo) : '';
-  setPicked(target.order.orderNo, target.item.sku, true);
-  flash('ok', target.transferOnly ? '已確認調入' : '已打勾',
+  // 數量多的品項：掃一次算一件，掃到應揀數量才打勾
+  const q = Number(target.item.qty) || 1, had = itemPickedQty(target.item);
+  const isAutoDone = had + 1 >= q && (target.order.items||[]).every(function(i){ return i === target.item || i.picked; });
+  setPickedQty(target.order.orderNo, target.item.sku, had + 1);
+  if(isAutoDone) return;   // 自動完成的提示比較重要，不要蓋掉
+  flash('ok', q > 1 && had + 1 < q ? '已揀 ' + (had + 1) + '／' + q : (target.transferOnly ? '已確認調入' : '已打勾'),
     (target.item.baseName||target.item.sku)
-    + (target.item.spec ? '（' + target.item.spec + '）' : '') + tag, 1400);
+    + (target.item.spec ? '（' + target.item.spec + '）' : '') + tag
+    + (q > 1 && had + 1 < q ? '　還差 ' + (q - had - 1) + ' 件' : ''), 1400);
 }
 
 // ---- 揀貨完成 ----
@@ -6870,12 +6885,20 @@ async function pickOpenOrder(orderNo){
 }
 
 // ---- 緩揀 ----
-let _pickHoldResolve = null, _pickHoldReason = '';
+let _pickHoldResolve = null, _pickHoldReason = '', _pickHoldShort = '';
+// 這張單「揀到一半」的品項：哪個貨號少幾件（數量不足時自動帶進緩揀原因）
+function pickShortText_(o){
+  return (o.items||[]).filter(function(it){ return !it.picked && itemPickedQty(it) > 0; }).map(function(it){
+    return it.sku + ' 已揀 ' + itemPickedQty(it) + '／' + it.qty + '（少 ' + ((Number(it.qty)||1) - itemPickedQty(it)) + '）';
+  }).join('、');
+}
 function pickAskHold_(o){
   return new Promise(function(resolve){
     _pickHoldResolve = resolve; _pickHoldReason = '';
     const left = unpickedCount(o);
-    document.getElementById('pickHoldInfo').textContent = '訂單 ' + o.orderNo + (left ? '　文山還有 ' + left + ' 件沒揀' : '') + '　請選原因：';
+    _pickHoldShort = pickShortText_(o);
+    document.getElementById('pickHoldInfo').textContent = '訂單 ' + o.orderNo + (left ? '　文山還有 ' + left + ' 項沒揀齊' : '') +
+      (_pickHoldShort ? '\n少的：' + _pickHoldShort : '') + '　請選原因：';
     document.getElementById('pickHoldNote').value = '';
     document.getElementById('pickHoldOk').disabled = true;
     document.querySelectorAll('#pickHoldReasons [data-hold-reason]').forEach(function(b){ b.className = 'btn gray sm'; });
@@ -6896,7 +6919,8 @@ document.querySelectorAll('#pickHoldReasons [data-hold-reason]').forEach(functio
 });
 document.getElementById('pickHoldCancel').addEventListener('click', function(){ pickHoldClose_(null); });
 document.getElementById('pickHoldOk').addEventListener('click', function(){
-  const note = document.getElementById('pickHoldNote').value.trim();
+  let note = document.getElementById('pickHoldNote').value.trim();
+  if(!note && _pickHoldReason === '數量不足' && _pickHoldShort) note = _pickHoldShort;
   pickHoldClose_(_pickHoldReason + (note ? '：' + note : ''));
 });
 async function pickSetHold(orderNo, hold){
@@ -6942,7 +6966,8 @@ function unpickedCount(o){
   }).length;
 }
 
-async function markPickDone(orderNo, undo){
+async function markPickDone(orderNo, undo, opts){
+  opts = opts || {};
   const o = orders[orderNo];
   if(!o) return;
   const staffSel = document.getElementById('pickStaffSelect');
@@ -6977,8 +7002,8 @@ async function markPickDone(orderNo, undo){
   saveOrdersCache_();
   okBeep();
   renderPickList();
-  if(!undo) flash('ok','已標記揀貨完成', orderNo + '　可以放到包貨區了', 1600);
-  else flash('ok','已取消揀貨完成', orderNo + '　回到待揀', 1400);
+  if(!undo) flash('ok', opts.auto ? '全部揀齊，自動完成 ✅' : '已標記揀貨完成', orderNo + '　可以放到包貨區了', 1600);
+  else flash(opts.auto ? 'warn' : 'ok', opts.auto ? '有品項改成沒揀齊' : '已取消揀貨完成', orderNo + '　回到待揀' + (opts.auto ? '（自動取消完成）' : ''), 1600);
 
   if(!hasBackend()) return;
   try{
@@ -7067,7 +7092,9 @@ function renderSortView(scope){
           '</div>' +
           '<div style="text-align:right;white-space:nowrap;">' +
             '<div style="font-size:18px;font-weight:800;">×' + it.qty + '</div>' +
-            '<div class="hint">' + (it.picked?'已揀':'<span style="color:var(--danger);">未揀</span>') + '</div>' +
+            '<div class="hint">' + (it.picked ? '已揀' : (itemPickedQty(it) > 0
+              ? '<span style="color:var(--orange);">已揀 ' + itemPickedQty(it) + '／' + it.qty + '</span>'
+              : '<span style="color:var(--danger);">未揀</span>')) + '</div>' +
           '</div>' +
         '</div></div>';
     });
@@ -7085,6 +7112,18 @@ function togglePick(orderNo, sku){
 // 明確指定要設成已揀或未揀。點卡片是切換，掃碼一律設成已揀——
 // 兩個入口共用這一段，紀錄格式與同步佇列才不會有兩套。
 function setPicked(orderNo, sku, picked){
+  const o = orders[orderNo];
+  const it = o ? (o.items||[]).find(i=>i.sku===sku) : null;
+  if(!it) return;
+  return setPickedQty(orderNo, sku, picked ? (Number(it.qty) || 1) : 0);
+}
+// 一個品項揀了幾件。picked＝揀齊；沒揀齊時 pickedQty 是已經揀到的件數（數量多、揀到一半發現少的時候）
+function itemPickedQty(it){
+  const q = Number(it.qty) || 1;
+  return it.picked ? q : Math.min(q, Math.max(0, Number(it.pickedQty) || 0));
+}
+// 把一個品項設成「揀了 n 件」。掃一次＋1、卡片上的 −／＋、點卡片（全部／歸零）都走這裡。
+function setPickedQty(orderNo, sku, n){
   const staffSel = document.getElementById('pickStaffSelect');
   const pickerId = staffSel ? staffSel.value : '';
   if(!pickerId){ errorBeep(); flash('err','請先選擇揀貨人員','上方選單選好人才能開始揀貨',1600); return; }
@@ -7092,24 +7131,43 @@ function setPicked(orderNo, sku, picked){
   if(!o) return;
   const it = (o.items||[]).find(i=>i.sku===sku);
   if(!it) return;
-  if(!!it.picked === !!picked) return;    // 狀態沒變就不要送一筆一模一樣的紀錄
+  const q = Number(it.qty) || 1;
+  n = Math.max(0, Math.min(q, Math.floor(n)));
+  if(n === itemPickedQty(it)) return;     // 狀態沒變就不要送一筆一模一樣的紀錄
 
   const staffObj = staff.find(s=>s.id===pickerId);
   const nowIso = new Date().toLocaleString('zh-TW');
-  it.picked = !!picked;                   // 本機先反應，不等後端
-  it.pickedBy = it.picked ? pickerId : '';
+  const wasFull = orderFullyPicked(o);
+  it.picked = n >= q;                     // 本機先反應，不等後端
+  it.pickedQty = it.picked ? 0 : n;
+  it.pickedBy = n ? pickerId : '';
   saveOrdersCache_();
   okBeep();
 
   // kind 要在這裡判斷再送出：後端只看得到品項的快照，判斷不出這件當下是
   // 「在文山貨架上揀到」還是「等別的門店送來才確認調入」，而那兩件事的效率要分開看。
   const alloc = itemAlloc(it);
-  pickQueue.push({orderNo, sku, action: it.picked ? 'pick' : 'unpick',
+  const op = {orderNo, sku, action: n ? 'pick' : 'unpick',
     pickerId, pickerName: staffObj?staffObj.name:'', time: nowIso,
     baseName: it.baseName||it.name||'', location: it.location||'', qty: it.qty||0,
-    kind: (alloc.pickQty <= 0 && alloc.transferQty > 0) ? '調撥' : '文山'});
+    kind: (alloc.pickQty <= 0 && alloc.transferQty > 0) ? '調撥' : '文山'};
+  if(n && n < q) op.n = n;                // 部分揀：記下揀到幾件
+  pickQueue.push(op);
   saveJSON(LS.pickQueue, pickQueue);
   schedulePickFlush();
+
+  // 全部品項都揀齊了：自動標記這張揀貨完成（不用再按）。揀齊之後又改回沒揀齊：自動取消完成。
+  const nowFull = orderFullyPicked(o);
+  if(nowFull && !wasFull && !orderPickDone(o)){
+    renderPickList();
+    markPickDone(orderNo, false, {auto: true});
+    return;
+  }
+  if(!nowFull && wasFull && orderPickDone(o)){
+    renderPickList();
+    markPickDone(orderNo, true, {auto: true});
+    return;
+  }
   renderPickList();
 }
 

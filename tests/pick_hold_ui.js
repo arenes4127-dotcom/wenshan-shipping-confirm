@@ -118,11 +118,53 @@ const _srv = http.createServer((q, r) => {
   ck('調出來核驗：切到單張、帶出這張', r.mode === 'single' && r.cur === '2612015ABC1234', r);
   await pg.fill('#pickBarcodeInput', 'P1'); await pg.press('#pickBarcodeInput', 'Enter');
   await pg.fill('#pickBarcodeInput', 'P2'); await pg.press('#pickBarcodeInput', 'Enter');
-  await pg.waitForTimeout(150);
-  await pg.click('#pickList button:has-text("核驗完成")');
   await pg.waitForTimeout(250);
-  r = await pg.evaluate(() => ({o: orders['2612015ABC1234'], hold: document.getElementById('pickHoldCount').textContent, done: document.getElementById('pickDoneCount').textContent}));
-  ck('逐件核驗後按完成：揀貨完成、緩揀自動解除', !!r.o.pickDoneAt && !r.o.pickHold && r.hold === '0' && r.done === '1', r);
+  r = await pg.evaluate(() => ({o: orders['2612015ABC1234'], hold: document.getElementById('pickHoldCount').textContent, done: document.getElementById('pickDoneCount').textContent,
+    call: window.__calls.filter(c => c.action === 'markPickDone').pop()}));
+  ck('逐件核驗到全部揀齊：自動完成（不用按）、緩揀自動解除', !!r.o.pickDoneAt && !r.o.pickHold && r.hold === '0' && r.done === '1' && r.call.p.orderNo === '2612015ABC1234' && !r.call.p.undo, r);
+  await pg.uncheck('#pickHideDone'); await pg.evaluate(() => renderPickList());
+  await pg.click('#pickList .card:has-text("P2")');
+  await pg.waitForTimeout(250);
+  await pg.check('#pickHideDone'); await pg.evaluate(() => renderPickList());
+  r = await pg.evaluate(() => ({at: orders['2612015ABC1234'].pickDoneAt, call: window.__calls.filter(c => c.action === 'markPickDone').pop()}));
+  ck('揀齊後又把一件改回沒揀：自動取消完成', r.at === '' && r.call.p.undo === true, r);
+
+  console.log('\n【數量多：掃一次算一件，少的話用緩揀・數量不足】');
+  await pg.evaluate(() => {
+    orders['2612018MANY003'] = {orderNo: '2612018MANY003', status: 'pending', store: 'E店', shipMethod: '宅配',
+      items: [{sku: 'Q3', baseName: '品Q3', qty: 3, location: 'E01-1', stockWs: '9'}, {sku: 'Q1', baseName: '品Q1', qty: 1, location: 'E01-2', stockWs: '9'}]};
+  });
+  await scanOrder('MANY003');
+  await pg.uncheck('#pickHideDone'); await pg.evaluate(() => renderPickList());   // 揀齊的卡片也要看得到才按得到 −
+  await pg.fill('#pickBarcodeInput', 'Q3'); await pg.press('#pickBarcodeInput', 'Enter');
+  await pg.fill('#pickBarcodeInput', 'Q3'); await pg.press('#pickBarcodeInput', 'Enter');
+  await pg.waitForTimeout(200);
+  r = await pg.evaluate(() => { const it = orders['2612018MANY003'].items[0]; return {picked: it.picked, pq: itemPickedQty(it),
+    card: document.querySelector('#pickList .pk-qty b').textContent, op: window.__calls.length, q: pickQueue.slice(-1)[0]}; });
+  ck('掃兩次：已揀 2／3、還不算揀齊', r.picked === false && r.pq === 2 && r.card === '2／3', r);
+  ck('送後端時帶 n=2（部分揀）', r.q && r.q.n === 2 && r.q.qty === 3, r.q);
+  await pg.click('#pickList .pk-qty button:has-text("＋")');
+  await pg.waitForTimeout(100);
+  ck('按＋：3／3 揀齊', await pg.evaluate(() => orders['2612018MANY003'].items[0].picked === true));
+  await pg.click('#pickList .card:has-text("Q3") .pk-qty button:has-text("−")');
+  await pg.waitForTimeout(100);
+  ck('按−：回到 2／3', await pg.evaluate(() => itemPickedQty(orders['2612018MANY003'].items[0])) === 2);
+  await pg.fill('#pickBarcodeInput', 'Q1'); await pg.press('#pickBarcodeInput', 'Enter');
+  await pg.waitForTimeout(150);
+  ck('其他品項揀齊、Q3 還少 1 件：不會自動完成', await pg.evaluate(() => !orders['2612018MANY003'].pickDoneAt));
+  await pg.click('#pickList button:has-text("緩揀")');
+  await pg.waitForSelector('#pickHoldMask.show');
+  r = await pg.evaluate(() => document.getElementById('pickHoldInfo').textContent);
+  ck('緩揀框列出少的：Q3 已揀 2／3（少 1）', /Q3 已揀 2／3（少 1）/.test(r), r);
+  await pg.click('#pickHoldReasons [data-hold-reason="數量不足"]');
+  await pg.click('#pickHoldOk');
+  await pg.waitForTimeout(200);
+  r = await pg.evaluate(() => orders['2612018MANY003'].pickHold);
+  ck('選「數量不足」沒補充說明：自動帶入少幾件', r && r.reason === '數量不足：Q3 已揀 2／3（少 1）', r);
+  await pg.click('#pickList .card:has-text("Q3") .pk-qty button:has-text("＋")');
+  await pg.waitForTimeout(250);
+  r = await pg.evaluate(() => orders['2612018MANY003']);
+  ck('貨補到了按＋揀齊：自動完成、緩揀解除', !!r.pickDoneAt && !r.pickHold, {at: r.pickDoneAt, hold: r.pickHold});
 
   console.log('\n【緩揀送不出去】退回原狀');
   await pg.evaluate(() => { window.rawApiPost = async (action) => { if(action === 'setPickHold') throw new Error('Failed to fetch'); return {ok: true}; }; });
