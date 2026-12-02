@@ -4,14 +4,59 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>文山出貨確認系統</title>
+<script>try{var t=localStorage.getItem('ssz_theme');if(t&&t!=='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
 <style>
   :root{
     --bg:#0d1013; --panel:#161b20; --panel2:#1e252c; --panel3:#262f38; --border:#2d3742;
     --text:#eef2f6; --muted:#8b98a5; --muted2:#5f6b78;
     --accent:#34a870; --accent-dim:#1d3f31; --blue:#4a8ef0; --blue-dim:#1c2e4a;
     --danger:#ef4b52; --danger-dim:#3d1f21; --warn:#e0a72f; --warn-dim:#3a2f16;
+    --orange:#e69138; --orange-dim:rgba(230,145,56,.12); --orange2:#d98324;
+    --sky:#8ab4f8; --sky-dim:rgba(138,180,248,.12); --spec:#5fd3ad; --gold:#f0b429;
+    --on-color:#fff; --issue-bg:#5a1d1d;
     --radius:14px; --radius-sm:9px;
   }
+  /* ---- 畫面顏色（倉庫、辦公室光線不一樣，隨時可以換；每台裝置各自記住）----
+     淺色：辦公室日光燈；高對比亮：強光、陽光直射（白底黑字、框線加粗）；高對比暗：昏暗角落（純黑底、亮色字）。
+     文字、框線、提示色全部跟著換，所以只要改這幾組變數。 */
+  :root[data-theme="light"]{
+    --bg:#eef1f4; --panel:#ffffff; --panel2:#f4f6f8; --panel3:#e9edf1; --border:#c3ccd5;
+    --text:#111820; --muted:#4f5b67; --muted2:#66727e;
+    --accent:#13804f; --accent-dim:#d6f0e2; --blue:#1d63d8; --blue-dim:#dce8fb;
+    --danger:#c62828; --danger-dim:#fbe3e3; --warn:#9a6a00; --warn-dim:#fbf0d6;
+    --orange:#b35500; --orange-dim:rgba(230,120,30,.12); --orange2:#a14d00;
+    --sky:#1b5fb8; --sky-dim:rgba(29,99,216,.10); --spec:#00796b; --gold:#8a6100;
+    --on-color:#fff; --issue-bg:#fbe3e3;
+  }
+  :root[data-theme="hc-light"]{
+    --bg:#ffffff; --panel:#ffffff; --panel2:#ffffff; --panel3:#ffffff; --border:#000000;
+    --text:#000000; --muted:#1a1a1a; --muted2:#2b2b2b;
+    --accent:#006b2e; --accent-dim:#c8f0d6; --blue:#0033a0; --blue-dim:#d0dcff;
+    --danger:#b00000; --danger-dim:#ffd6d6; --warn:#7a4f00; --warn-dim:#ffe9b0;
+    --orange:#8a3c00; --orange-dim:#ffe3c4; --orange2:#7a3500;
+    --sky:#0033a0; --sky-dim:#d0dcff; --spec:#005a4f; --gold:#6b4b00;
+    --on-color:#fff; --issue-bg:#ffd6d6;
+  }
+  :root[data-theme="hc-dark"]{
+    --bg:#000000; --panel:#000000; --panel2:#0a0a0a; --panel3:#121212; --border:#e6e6e6;
+    --text:#ffffff; --muted:#e6e6e6; --muted2:#cfcfcf;
+    --accent:#2ee88a; --accent-dim:#06331c; --blue:#5aa9ff; --blue-dim:#0b2547;
+    --danger:#ff5c5c; --danger-dim:#3a0b0b; --warn:#ffd23f; --warn-dim:#3a2f00;
+    --orange:#ffad42; --orange-dim:rgba(255,173,66,.18); --orange2:#ffb84d;
+    --sky:#9fd0ff; --sky-dim:rgba(159,208,255,.15); --spec:#5ff5c9; --gold:#ffd84d;
+    --on-color:#000; --issue-bg:#3a0b0b;
+  }
+  /* 高對比：框線加粗、說明文字加粗，強光或暗處都看得清楚邊界 */
+  :root[data-theme^="hc"] .card, :root[data-theme^="hc"] input[type=text], :root[data-theme^="hc"] select,
+  :root[data-theme^="hc"] textarea, :root[data-theme^="hc"] .btn.gray, :root[data-theme^="hc"] .btn.ghost,
+  :root[data-theme^="hc"] header, :root[data-theme^="hc"] nav{ border-width:2px; }
+  :root[data-theme^="hc"] .hint, :root[data-theme^="hc"] label.field span, :root[data-theme^="hc"] .section-label{ font-weight:700; }
+  :root[data-theme^="hc"] .btn{ font-weight:800; }
+  #themeBtn{flex:none;width:34px;height:34px;border-radius:50%;background:var(--panel3);border:1px solid var(--border);color:var(--text);font-size:16px;line-height:1;padding:0;}
+  .theme-pick{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;}
+  .theme-pick button{border-radius:10px;padding:10px;text-align:left;font-size:14px;font-weight:700;border:2px solid transparent;}
+  .theme-pick button.on{outline:3px solid var(--blue);outline-offset:2px;}
+  .theme-pick button small{display:block;font-weight:400;font-size:12px;margin-top:2px;opacity:.85;}
   *{box-sizing:border-box;}
   html,body{height:100%;}
   body{margin:0;background:var(--bg);color:var(--text);font-family:"Microsoft JhengHei","Noto Sans TC",-apple-system,sans-serif;-webkit-tap-highlight-color:transparent;}
@@ -55,11 +100,11 @@
   .stack{display:flex;flex-direction:column;gap:10px;}
 
   button{font-family:inherit;cursor:pointer;border:none;}
-  .btn{background:var(--blue);color:#fff;border-radius:var(--radius-sm);padding:12px 18px;font-size:14px;font-weight:600;}
+  .btn{background:var(--blue);color:var(--on-color);border-radius:var(--radius-sm);padding:12px 18px;font-size:14px;font-weight:600;}
   .btn:active{transform:scale(.98);}
   .btn.gray{background:var(--panel3);color:var(--text);border:1px solid var(--border);}
-  .btn.green{background:var(--accent);color:#fff;}
-  .btn.danger{background:var(--danger);color:#fff;}
+  .btn.green{background:var(--accent);color:var(--on-color);}
+  .btn.danger{background:var(--danger);color:var(--on-color);}
   .btn.ghost{background:transparent;color:var(--muted);border:1px solid var(--border);}
   .btn.sm{padding:7px 12px;font-size:12px;border-radius:8px;}
   .btn.block{width:100%;}
@@ -109,7 +154,7 @@
   .pill.wait{background:var(--panel3);color:var(--muted);}
   .pill.scan{background:var(--blue-dim);color:var(--blue);}
   .pill.done{background:var(--accent-dim);color:var(--accent);}
-  .pill.warn{background:rgba(230,145,56,.18);color:#e69138;}
+  .pill.warn{background:var(--orange-dim);color:var(--orange);}
   .pill::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor;}
 
   /* ---- tables ---- */
@@ -151,11 +196,11 @@
   .stat-tile .num.sm{font-size:19px;line-height:1.3;}
   .stat-tile .num.sm .date{display:block;font-size:15px;font-weight:700;color:var(--muted);}
   /* 同步日期不是今天＝畫面上的訂單是舊的，這比版面好看重要，直接把日期整行標橘 */
-  .stat-tile .num.sm .date.stale{color:#d98324;}
+  .stat-tile .num.sm .date.stale{color:var(--orange2);}
   .stat-tile .lbl{font-size:12px;color:var(--muted);margin-top:4px;}
   /* 備註：這個數字算的是哪個時間範圍。含前期累積的一定要標，不然會被當成當日數字看。 */
   .stat-tile .note{font-size:11px;color:var(--muted2);margin-top:3px;line-height:1.35;}
-  .stat-tile .note.warn{color:#d98324;}
+  .stat-tile .note.warn{color:var(--orange2);}
 
   /* ---- progress ---- */
   .progress-num{font-size:40px;font-weight:800;}
@@ -183,7 +228,7 @@
   /* 儲位是揀貨時第一個要看的東西——先走到那一格才談得上找商品。
      放大、加框、加底色，讓它在整頁裡是最先被看到的東西。 */
   .loc-badge{display:inline-block;font-size:22px;font-weight:800;letter-spacing:1px;
-    color:#8ab4f8;background:rgba(138,180,248,.12);border:2px solid #8ab4f8;
+    color:var(--sky);background:var(--sky-dim);border:2px solid var(--sky);
     border-radius:8px;padding:4px 14px;line-height:1.25;}
   .loc-badge.none{color:var(--muted2);background:transparent;border-color:var(--border);
     font-size:16px;letter-spacing:0;}
@@ -202,7 +247,7 @@
   /* 規格（顏色、尺寸）是同款商品之間唯一的差別，卻最容易被當成品名的一部分掃過去。
      字級刻意排在貨號與品名之間，顏色用薄荷綠——這個色在整套介面裡沒有別的用途，
      不會跟藍色（儲位／訂單號）、橘色（警告）、紅色（錯誤）混淆。 */
-  .spec-text{font-size:16px;font-weight:700;color:#5fd3ad;line-height:1.35;}
+  .spec-text{font-size:16px;font-weight:700;color:var(--spec);line-height:1.35;}
   td .spec-text{font-size:15px;}
   /* 規格可以點開看該規格的實際圖片。加底線＋放大鏡符號，不然沒人知道它可以點。 */
   .spec-text.clickable{cursor:zoom-in;text-decoration:underline;text-decoration-style:dotted;
@@ -210,8 +255,8 @@
   .spec-text.clickable::after{content:" 🔍";font-size:12px;text-decoration:none;}
 
   /* 分揀檢視／調撥區的儲位是行內的小徽章，不必跟主清單一樣大 */
-  .loc-chip{display:inline-block;font-size:14px;font-weight:700;color:#8ab4f8;
-    background:rgba(138,180,248,.12);border:1px solid #8ab4f8;border-radius:6px;
+  .loc-chip{display:inline-block;font-size:14px;font-weight:700;color:var(--sky);
+    background:var(--sky-dim);border:1px solid var(--sky);border-radius:6px;
     padding:1px 8px;margin-left:6px;}
 
   /* ---- 商品縮圖 ---- */
@@ -246,7 +291,7 @@
     height:120px;color:var(--muted2);font-size:13px;}
   .confirm-box .meta{font-size:14px;line-height:1.6;margin-bottom:6px;}
   .confirm-box .meta b{font-size:16px;}
-  .confirm-box .warn-line{color:#d98324;font-size:13px;line-height:1.5;margin:10px 0 16px;}
+  .confirm-box .warn-line{color:var(--orange2);font-size:13px;line-height:1.5;margin:10px 0 16px;}
   .confirm-box .row{display:flex;gap:10px;}
   /* 操作人員確認：要一眼看懂、一下點得到——手持機上站著用 */
   .op-who{font-size:20px;line-height:1.5;margin:2px 0 12px;}
@@ -276,7 +321,7 @@
   .loc-preview .big{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:22px;
     font-weight:800;color:var(--blue);letter-spacing:1px;}
   .loc-preview .note{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5;}
-  .loc-preview .note.warn{color:#d98324;}
+  .loc-preview .note.warn{color:var(--orange2);}
 
   /* 調撥驗收卡片：一列一個待驗收品項（同品號跨批次分開列，方便對到是哪張調撥單） */
   .tr-row{display:flex;gap:9px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--border);}
@@ -298,17 +343,17 @@
   .q-item .t b{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;}
   .q-item .st{font-size:12px;white-space:nowrap;text-align:right;}
   .q-item .st .zero{color:var(--danger);}
-  #shipIssueBanner{background:#5a1d1d;border-bottom:2px solid var(--danger);padding:10px 16px;}
+  #shipIssueBanner{background:var(--issue-bg);border-bottom:2px solid var(--danger);padding:10px 16px;}
   #shipIssueBanner .it{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:4px 0;font-size:14px;line-height:1.5;}
   #shipIssueBanner .it + .it{border-top:1px solid rgba(255,255,255,.12);}
-  #shipQueueChip.warn{background:var(--danger);color:#fff;}
+  #shipQueueChip.warn{background:var(--danger);color:var(--on-color);}
   /* 貨架查詢結果：整列可以點，加入／移出異動清單 */
   .q-item.pickable{cursor:pointer;border-radius:8px;}
   .q-item.pickable:active{background:var(--panel2);}
   .q-item .pick{flex:none;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;
     font-size:20px;font-weight:700;border:1.5px solid var(--border);color:var(--muted);}
   .q-item.in-batch{background:var(--blue-dim);}
-  .q-item.in-batch .pick{background:var(--blue);border-color:var(--blue);color:#fff;}
+  .q-item.in-batch .pick{background:var(--blue);border-color:var(--blue);color:var(--on-color);}
   .q-sum{background:var(--panel2);border-radius:8px;padding:10px 12px;margin-top:12px;font-size:13px;line-height:1.6;}
 
   /* 同款規格挑選：一款可能有 80 個規格，要能一眼看出哪些文山有貨 */
@@ -319,8 +364,8 @@
   .sib-row .t b{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;}
   .sib-row .qty{font-size:12px;white-space:nowrap;color:var(--muted);}
   .sib-row .qty.has{color:var(--accent);font-weight:700;}
-  .tag-new{display:inline-block;font-size:11px;font-weight:700;color:#d98324;
-    border:1px solid #d98324;border-radius:5px;padding:0 5px;margin-left:5px;}
+  .tag-new{display:inline-block;font-size:11px;font-weight:700;color:var(--orange2);
+    border:1px solid var(--orange2);border-radius:5px;padding:0 5px;margin-left:5px;}
 
   /* 批次待移動清單 */
   .loc-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;
@@ -405,7 +450,7 @@
     color:#000; margin-top:2.5mm; letter-spacing:.05em; }
   /* ---- 商品條碼板 ---- */
   .lbl-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
-  .lbl-tabs button.on{background:var(--accent,#3c78d8);color:#fff;border-color:transparent;}
+  .lbl-tabs button.on{background:var(--accent,#3c78d8);color:var(--on-color);border-color:transparent;}
   .lbl-pane{display:none;margin-bottom:8px;}
   .lbl-pane.on{display:block;}
   /* 一列兩行：第一行貨號＋規格（最常拿來對的兩樣，放大加粗），第二行儲位、價格、品名 */
@@ -415,13 +460,13 @@
   .lbl-row .t{flex:1;min-width:0;line-height:1.3;overflow:hidden;}
   .lbl-row .l1{display:flex;gap:8px;align-items:baseline;min-width:0;}
   .lbl-row .sku{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:800;font-size:14px;white-space:nowrap;}
-  .lbl-row .spec{font-weight:700;font-size:13px;color:#f0b429;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+  .lbl-row .spec{font-weight:700;font-size:13px;color:var(--gold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
   .lbl-row .l2{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted);min-width:0;}
   .lbl-row .l2 .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
-  .lbl-row .loc{flex:none;background:#1f3a5f;color:#9cc7ff;border-radius:4px;padding:0 5px;font-weight:700;font-size:12px;white-space:nowrap;}
+  .lbl-row .loc{flex:none;background:var(--blue-dim);color:var(--sky);border-radius:4px;padding:0 5px;font-weight:700;font-size:12px;white-space:nowrap;}
   .lbl-row .pr{flex:none;color:var(--text);white-space:nowrap;}
   .lbl-row .by{flex:none;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 4px;font-size:11px;white-space:nowrap;}
-  .lbl-row .wtag{flex:none;color:#d98324;border:1px solid #d98324;border-radius:4px;padding:0 4px;font-size:11px;white-space:nowrap;}
+  .lbl-row .wtag{flex:none;color:var(--orange2);border:1px solid var(--orange2);border-radius:4px;padding:0 4px;font-size:11px;white-space:nowrap;}
   .lbl-row input.qty{width:40px;height:28px;text-align:center;padding:2px;font-size:14px;}
   .lbl-row button.sm{padding:3px 8px;}
   #lblMask h3{margin-bottom:8px;}
@@ -597,6 +642,7 @@
     <div class="badge" id="pendingBadge">0 張待出貨</div>
     <div class="badge" id="shipQueueChip" style="display:none;cursor:pointer;" title="點一下看細節"></div>
     <div class="staff-chip">包貨：<b id="headerStaffName">未選擇</b></div>
+    <button type="button" id="themeBtn" title="切換畫面顏色（光線太亮／太暗時）" aria-label="切換畫面顏色">🌓</button>
   </header>
   <!-- 背景送出的完成出貨，後端說「已經被別人出掉了」時的警示。
        人可能已經在包下一張，所以不能用一閃就消失的提示：一直掛著，按「我知道了」才收。 -->
@@ -1108,7 +1154,7 @@
                放在最上面而且用橘色，是因為人員通常掃到一半才發現缺貨，
                那時候才去問客服等於整張單停下來——這行字要在他開始掃之前就看到。 -->
           <div id="curSpecialNote" style="display:none;margin-top:10px;padding:12px 14px;border-radius:var(--radius-sm);
-               background:rgba(230,145,56,.15);border:1px solid #e69138;color:#e69138;font-weight:600;line-height:1.5;"></div>
+               background:var(--orange-dim);border:1px solid var(--orange);color:var(--orange);font-weight:600;line-height:1.5;"></div>
 
           <div class="tbl-wrap" style="margin-top:14px;">
             <table id="itemTable">
@@ -1463,6 +1509,18 @@
 
     <!-- ============ 設定 ============ -->
     <section id="view-settings" class="view">
+      <div class="section-label">畫面顏色</div>
+      <div class="card">
+        <h2>依現場光線選一個最清楚的</h2>
+        <p class="hint">只影響這台裝置。標題列右上角的 🌓 也可以隨時一鍵切換（依序輪流）。</p>
+        <div class="theme-pick" id="themePick">
+          <button type="button" data-theme-opt="dark" style="background:#0d1013;color:#eef2f6;border-color:#2d3742;">深色<small>原本的樣子；一般倉庫</small></button>
+          <button type="button" data-theme-opt="light" style="background:#ffffff;color:#111820;border-color:#c3ccd5;">淺色<small>辦公室、日光燈下</small></button>
+          <button type="button" data-theme-opt="hc-light" style="background:#ffffff;color:#000;border-color:#000;">高對比・亮<small>強光、陽光直射、反光</small></button>
+          <button type="button" data-theme-opt="hc-dark" style="background:#000;color:#fff;border-color:#e6e6e6;">高對比・暗<small>昏暗角落、晚上</small></button>
+        </div>
+      </div>
+
       <div class="section-label">多人同步（選用）</div>
       <div class="card">
         <h2>共用後端 Web App</h2>
@@ -1636,7 +1694,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.1';
+const FRONTEND_VERSION = '2026-12-02.2';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3183,9 +3241,9 @@ function renderPickList(){
   // 有客服註記的訂單，在揀貨階段就標出來——那些通常就是會缺貨的單
   let noteHtml = '';
   noteOrders.forEach(function(o){
-    noteHtml += '<div class="card" style="border-color:#e69138;background:rgba(230,145,56,.08);">' +
-      '<div style="color:#e69138;font-weight:600;">⚠ ' + escapeHtml(o.orderNo) + '　客服註記</div>' +
-      '<div class="hint" style="margin-top:4px;color:#e69138;">' + escapeHtml(o.specialNote) + '</div></div>';
+    noteHtml += '<div class="card" style="border-color:var(--orange);background:var(--orange-dim);">' +
+      '<div style="color:var(--orange);font-weight:600;">⚠ ' + escapeHtml(o.orderNo) + '　客服註記</div>' +
+      '<div class="hint" style="margin-top:4px;color:var(--orange);">' + escapeHtml(o.specialNote) + '</div></div>';
   });
 
   if(pickSortView){ container.innerHTML = noteHtml + renderSortView(scope); return; }
@@ -6588,7 +6646,7 @@ function pickDoneBoxHtml(o){
   const left = unpickedCount(o);
   if(orderOnHold(o)){
     const h = o.pickHold || {};
-    return '<div style="color:#e69138;font-weight:700;margin-bottom:8px;">⏸ 緩揀中：' + escapeHtml(h.reason || '') +
+    return '<div style="color:var(--orange);font-weight:700;margin-bottom:8px;">⏸ 緩揀中：' + escapeHtml(h.reason || '') +
         '<span class="hint" style="font-weight:400;margin-left:6px;">' + escapeHtml(h.at || '') + '　' + escapeHtml(h.by || '') + '</span></div>' +
       '<p class="hint" style="margin:0 0 8px;">貨到了就逐件掃描或點卡片核驗，全部對了再按完成（完成時自動解除緩揀）。</p>' +
       '<div class="row" style="gap:8px;"><button class="btn" style="flex:2;" onclick="markPickDone(\'' + no + '\')">' +
@@ -6712,8 +6770,8 @@ function renderPickStatus_(){
         '<button class="btn gray sm" onclick="markPickDone(\'' + no + '\', true)">取消完成</button></div></div>';
     }
     const h = o.pickHold || {};
-    return '<div class="card" style="padding:10px;margin-bottom:6px;border-color:#e69138;">' + head +
-      '<div class="hint" style="margin:2px 0 2px;color:#e69138;">⏸ ' + escapeHtml(h.reason || '緩揀') + '</div>' +
+    return '<div class="card" style="padding:10px;margin-bottom:6px;border-color:var(--orange);">' + head +
+      '<div class="hint" style="margin:2px 0 2px;color:var(--orange);">⏸ ' + escapeHtml(h.reason || '緩揀') + '</div>' +
       '<div class="hint" style="margin:0 0 6px;">' + escapeHtml(h.at || '') + '　' + escapeHtml(h.by || '') +
         '　文山還沒揀 ' + left + ' 件' + (waitT ? '、調撥未到 ' + waitT + ' 件' : '') + '</div>' +
       '<div class="row" style="gap:6px;"><button class="btn sm" onclick="pickOpenOrder(\'' + no + '\')">調出來核驗</button>' +
@@ -6871,9 +6929,9 @@ function renderTransferSection(transferRows, scope){
   if(!transferRows.length) return '';
   const needBoxes = scope.filter(orderNeedsTransfer).map(function(o){ return o.orderNo; });
   const gotCount = transferRows.filter(function(r){ return r.picked; }).length;
-  let html = '<div class="section-label" style="margin-top:22px;color:#e69138;">⚠ 需調撥（文山揀不到）　'
+  let html = '<div class="section-label" style="margin-top:22px;color:var(--orange);">⚠ 需調撥（文山揀不到）　'
     + gotCount + '/' + transferRows.length + ' 已調入</div>' +
-    '<div class="card" style="border-color:#e69138;"><p class="hint">' +
+    '<div class="card" style="border-color:var(--orange);"><p class="hint">' +
     '這些品項要從其他門店調撥過來，<b>不要在文山找</b>。' +
     '貨到手之後<b>點卡片或掃條碼</b>確認調入，湊齊了這張才能出。<br>' +
     '受影響的揀貨盒共 <b>' + needBoxes.length + '</b> 張，揀完請放<b>待調區</b>，等貨到齊再分裝：<br>' +
@@ -6897,7 +6955,7 @@ function renderTransferSection(transferRows, scope){
           '<div class="hint" style="margin-top:2px;"><b style="color:var(--blue);">' + escapeHtml(r.orderNo) + '</b></div>' +
         '</div>' +
         '<div style="text-align:right;white-space:nowrap;">' +
-          '<div style="font-size:15px;font-weight:800;color:#e69138;">' + escapeHtml(r.alloc.fromText) + '</div>' +
+          '<div style="font-size:15px;font-weight:800;color:var(--orange);">' + escapeHtml(r.alloc.fromText) + '</div>' +
           '<div class="hint">應出 ' + r.qty + (r.alloc.pickQty>0 ? '，文山先揀 '+r.alloc.pickQty : '') + '</div>' +
           '<div style="margin-top:4px;font-weight:700;' + (r.picked ? 'color:var(--accent);' : 'color:var(--muted2);') + '">' +
             (r.picked ? '✅ 已調入' : '⬜ 待調入') + '</div>' +
@@ -6914,7 +6972,7 @@ function renderSortView(scope){
   scope.forEach(function(o){
     const its = o.items||[];
     const doneCount = its.filter(function(i){ return i.picked; }).length;
-    const waitTag = orderNeedsTransfer(o) ? '　<span style="color:#e69138;">⚠ 待調撥・放待調區</span>' : '';
+    const waitTag = orderNeedsTransfer(o) ? '　<span style="color:var(--orange);">⚠ 待調撥・放待調區</span>' : '';
     html += '<div class="section-label" style="margin-top:14px;">' + escapeHtml(o.orderNo) + '　' +
       escapeHtml(o.store||'') + '　' + escapeHtml(o.shipMethod||'') + '　(' + doneCount + '/' + its.length + ')' + waitTag + '</div>';
     // 分揀台是「一張一張確認並裝箱」的地方，按鈕放在每張訂單的標題下面最順手
@@ -9348,7 +9406,7 @@ function pickChooseOrder_(code, hits){
     document.getElementById('pickChooseTitle').textContent = '「' + code + '」符合 ' + hits.length + ' 張，請選一張';
     document.getElementById('pickChooseList').innerHTML = hits.map(function(o, i){
       const n = (o.items || []).length;
-      const tag = orderOnHold(o) ? '　<span style="color:#e69138;">⏸ 緩揀中</span>' : (orderPickDone(o) ? '　<span style="color:var(--accent);">✅ 已揀完</span>' : '');
+      const tag = orderOnHold(o) ? '　<span style="color:var(--orange);">⏸ 緩揀中</span>' : (orderPickDone(o) ? '　<span style="color:var(--accent);">✅ 已揀完</span>' : '');
       const no = String(o.orderNo), cut = Math.max(0, no.length - code.length);
       return '<button type="button" class="btn gray block" data-pick-choose="' + i + '" style="text-align:left;margin-bottom:6px;">' +
         '<div style="font-size:16px;">' + escapeHtml(no.slice(0, cut)) + '<b style="color:var(--blue);">' + escapeHtml(no.slice(cut)) + '</b>' + tag + '</div>' +
@@ -9458,6 +9516,26 @@ setInterval(()=>{
 }, 20000);
 
 renderAppVersion_();
+
+// ---- 畫面顏色 ----
+const THEMES = [['dark', '深色'], ['light', '淺色'], ['hc-light', '高對比・亮'], ['hc-dark', '高對比・暗']];
+function currentTheme_(){ return document.documentElement.getAttribute('data-theme') || 'dark'; }
+function applyTheme_(t, announce){
+  if(!THEMES.some(function(x){ return x[0] === t; })) t = 'dark';
+  if(t === 'dark') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', t);
+  try{ localStorage.setItem('ssz_theme', t); }catch(e){}
+  document.querySelectorAll('#themePick [data-theme-opt]').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-theme-opt') === t); });
+  if(announce) flash('ok', '畫面顏色：' + THEMES.find(function(x){ return x[0] === t; })[1], '再按一次 🌓 換下一種', 900);
+}
+document.getElementById('themeBtn').addEventListener('click', function(){
+  const i = THEMES.findIndex(function(x){ return x[0] === currentTheme_(); });
+  applyTheme_(THEMES[(i + 1) % THEMES.length][0], true);
+});
+document.querySelectorAll('#themePick [data-theme-opt]').forEach(function(b){
+  b.addEventListener('click', function(){ applyTheme_(b.getAttribute('data-theme-opt'), false); });
+});
+applyTheme_(currentTheme_(), false);
 
 // 從後端試算表列印條碼板：選單「🖨️ 列印條碼板」或「條碼板待印」分頁上的連結，會開 ?print=labels。
 // 這裡直接打開條碼板、讀共用清單、開預覽，電腦上按「列印」或「轉PDF」就好。
