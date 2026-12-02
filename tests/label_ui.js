@@ -368,6 +368,17 @@ const PREVIEW = process.argv[2] || '';
         return {sheets: d.querySelectorAll('.lb-sheet.BG').length, rows: Array.from(first.querySelectorAll('.bgc b')).map(e => e.textContent).join(','),
           cells: Array.from(first.querySelectorAll('.bgc')).map(e => e.textContent).join('|'),
           name: first.querySelector('.bg-name').textContent, model: first.querySelector('.bg-model').textContent, prefix: (first.querySelector('.bg-prefix') || {}).textContent}; })(),
+      // 現場：顏色四個字（黃昏大地、深林之木）的規格原本被當成不同款、丟進「其他商品」，品名＋規格被截成「…」
+      t2: (() => { const C = ['黃昏大地', '深林之木', '黑色', '千禧年之戀'];
+        const L = C.map((c, i) => ({sku: '2076262A3601A0' + (i + 2), baseName: '冰絲魔術頭巾 ' + c, spec: '26-2A3601A-0' + (i + 2) + ' ' + c, location: 'C06-2上', listPrice: '180', specialPrice: '114'}));
+        L.push({sku: 'MB1', baseName: 'mont-bell Pear Skin Cotton T Cliff懸崖鷹短袖T恤 牙白/XS', spec: '2104823-Cliff 懸崖鷹 牙白 XS', location: 'A01-1', listPrice: '1280', specialPrice: ''});
+        const d = document.createElement('div'); d.style.width = '190mm'; document.body.appendChild(d);
+        d.innerHTML = lblBuildSheets(L, 'T2', 1, 'both', false, 'sku', 'bar');
+        const bs = Array.from(d.querySelectorAll('.lt2-line b'));
+        const out = {groups: Array.from(d.querySelectorAll('.lt2-g')).map(e => e.firstChild.textContent), labels: bs.map(b => b.textContent),
+          clipped: bs.filter(b => b.scrollWidth > b.clientWidth + 1 || getComputedStyle(b).textOverflow === 'ellipsis').length,
+          overflow: Array.from(d.querySelectorAll('.lt2-main')).filter(m => m.scrollHeight > m.clientHeight + 1).length};
+        d.remove(); return out; })(),
       hb: hb.querySelectorAll('.lb-sheet.HB').length, hbHalves: hb.querySelectorAll('.hb').length, hbMv: Array.from(hb.querySelectorAll('.hb-mv')).map(e => e.textContent),
       hbVc: Array.from(hb.querySelectorAll('.hb-color')).map(e => e.textContent), hbPre: (hb.querySelector('.hb-prefix') || {}).textContent,
       bxPre: (bx.querySelector('.bx-prefix') || {}).textContent,
@@ -380,6 +391,8 @@ const PREVIEW = process.argv[2] || '';
   ck('查無規格的 A01／A11 併進同款（不再多一張）、同貨號只印一次（留有規格那筆）、照變體排序、組名用有品名的', r.orphan.sheets === 2 && r.orphan.rows === '01,11,19,20,25' &&
     r.orphan.cells.indexOf('11黛藍星空') >= 0 && r.orphan.cells.indexOf('20色20') >= 0 &&
     r.orphan.name === '冰絲魔術頭巾' && r.orphan.model === '2A3601A' && r.orphan.prefix === '26', r.orphan);
+  ck('條碼表（精簡）：四個字的顏色也歸同一款、不進「其他商品」', r.t2.groups.join('|') === '冰絲魔術頭巾|其他商品' && r.t2.labels.slice(0, 4).join('|') === '26-2A3601A-02 黃昏大地|26-2A3601A-03 深林之木|26-2A3601A-04 黑色|26-2A3601A-05 千禧年之戀', r.t2);
+  ck('條碼表（精簡）：規格名稱完整顯示（不截斷、長的換行也不超出格子）', r.t2.clipped === 0 && r.t2.overflow === 0 && r.t2.labels[4].indexOf('牙白 XS') > 0, r.t2);
   ck('分類袋：3 個 → 2 張 10×10（上下）；款號 Q2008、「D 黑色」、年份 26、下方條碼＝貨號', r.hb === 2 && r.hbHalves === 4 && r.hbMv.join(',') === 'Q2008,Q2008,61001' &&
     r.hbVc.join(',') === 'D黑色,E灰色,D藏青' && r.hbPre === '26' && r.hbBar === 'Q1', r);
   ck('分類袋 10×5 捲紙：一張一個', r.hb1 === 3, r);

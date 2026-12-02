@@ -701,15 +701,17 @@
   .lt2-imgcol img, .lt2-imgcol .lb-noimg{ width:100%; flex:1 1 0; min-height:3mm; max-height:12mm; object-fit:contain; font-size:6pt; box-sizing:border-box; }
   .lt2-imgcol .lb-locs{ gap:0.3mm; }
   .lt2-imgcol .lb-loc{ font-size:5.5pt; font-weight:700; line-height:1.05; border:0.2mm solid #000; border-radius:0.5mm; padding:0 0.5mm; }
-  .lt2-main{ flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center; }
-  .lt2-line{ display:flex; justify-content:space-between; align-items:baseline; gap:1.5mm; font-size:8pt; line-height:1.1; white-space:nowrap; }
-  .lt2-line b{ overflow:hidden; text-overflow:ellipsis; }
-  .lt2-line .p{ flex:none; font-weight:700; }
+  .lt2-main{ flex:1; min-width:0; align-self:stretch; display:flex; flex-direction:column; justify-content:center; }
+  .lt2-line{ flex:none; display:flex; justify-content:space-between; align-items:flex-start; gap:1.5mm; font-size:8pt; line-height:1.08; }
+  /* 規格名稱一定要印完整：放不下就換第二行，條碼自動變矮一點讓位（最矮 5mm 還掃得到） */
+  .lt2-line b{ min-width:0; white-space:normal; overflow-wrap:anywhere; }
+  .lt2-line.long{ font-size:7pt; }
+  .lt2-line .p{ flex:none; font-weight:700; white-space:nowrap; }
   .lt2-line .p .orig{ font-weight:400; text-decoration:line-through; color:#555; font-size:7pt; margin-left:0.8mm; }
-  .lt2-main svg{ height:8.8mm; display:block; margin:0.4mm 0 0.3mm; }
+  .lt2-main svg{ height:8.8mm; flex:0 1 auto; min-height:5mm; display:block; margin:0.4mm 0 0.3mm; }
   .lt2-cell > svg.lb-qr{ width:14.5mm; height:14.5mm; flex:none; display:block; }
   .lt2.sym-qr .lt2-sub{ margin-top:1.2mm; }
-  .lt2-sub{ display:flex; justify-content:space-between; align-items:center; gap:1.5mm; font-size:7pt; line-height:1.05; white-space:nowrap; }
+  .lt2-sub{ flex:none; display:flex; justify-content:space-between; align-items:center; gap:1.5mm; font-size:7pt; line-height:1.05; white-space:nowrap; }
   .lt2-sub .k{ font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:800; overflow:hidden; text-overflow:ellipsis; }
   .lt2-sub .l{ flex:none; border:0.2mm solid #000; border-radius:0.6mm; padding:0 0.8mm; font-weight:700; line-height:1.05; }
   @media print{
@@ -1795,7 +1797,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.18';
+const FRONTEND_VERSION = '2026-12-02.19';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -6743,6 +6745,10 @@ function lblGroupKey_(name, spec){
   const sp = String(spec || '').trim().replace(/\s+/g, ' ');
   const tail = [];
   if(sp && s.length > sp.length && s.slice(-sp.length) === sp){ tail.push(sp); s = s.slice(0, -sp.length).trim(); }
+  // 規格欄是「26-2A3601A-02 黃昏大地」這種寫法時，顏色就在規格裡：品名結尾是這個顏色就拿掉。
+  // 不靠下面「1～3 個字」的猜法，四個字以上的顏色（黃昏大地、深林之木）才不會每個規格各自一組。
+  const specColor = lblSpecParse_(sp).color;
+  if(!tail.length && specColor && s.length > specColor.length && s.slice(-specColor.length) === specColor){ tail.push(specColor); s = s.slice(0, -specColor.length).trim(); }
   const t = s ? s.split(' ') : [];
   let n = 0;
   while(t.length > 1 && n < 3){
@@ -6786,7 +6792,7 @@ function lblBuildTable2_(items, priceMode, codeMode, sym){
     const label = withName ? (e.name + (e.label ? ' ' + e.label : '')) : (e.label || x.sku);
     return '<div class="lt2-cell"><div class="lt2-imgcol">' + (url ? '<img crossorigin="anonymous" src="' + escapeHtml(url) + '" alt="">' : '<div class="lb-noimg">無圖</div>') +
       lblLocsHtml_(x.location) + '</div>' +
-      '<div class="lt2-main"><div class="lt2-line"><b>' + escapeHtml(label) + '</b><span class="p">' + lblPriceHtml_(x, priceMode) + '</span></div>' +
+      '<div class="lt2-main"><div class="lt2-line' + (label.length > 30 ? ' long' : '') + '"><b>' + escapeHtml(label) + '</b><span class="p">' + lblPriceHtml_(x, priceMode) + '</span></div>' +
       (sym !== 'qr' ? lblBarcodeSvg(bc.code, bc.format, 0.3) : '') +
       '<div class="lt2-sub"><span class="k">' + escapeHtml(bc.code) + '</span></div>' +
       '</div>' + (sym !== 'bar' ? lblQrSvg(bc.code) : '') + '</div>';
