@@ -423,6 +423,34 @@ const PREVIEW = process.argv[2] || '';
   ck('整理箱大字版（BXL）：款號拉高 1.4 倍、變體＋顏色一行、款號 QR、不超出', rL.bxl === 2 && rL.bxlFit && rL.bxlModel === '2A3601A' && rL.bxlVc === '05落日餘暉' &&
     /matrix\(1, 0, 0, 1\.4/.test(rL.bxlScale) && rL.bxlQr === 'STY:2A3601A' && rL.page === '100x100,100x100', rL);
   ck('樣式選單有兩個大字版縮圖；整理箱大字版藏價格選項、熱感大字版保留', rL.thumbs && rL.styleBtns === 'HL,BXL' && rL.bxlHidesPrice && rL.hlShowsPrice, rL);
+  const rG = await pg.evaluate(async () => {
+    await loadQrLib();
+    const COL = ['藏青色', '灰色', '黑色', '軍綠色', '紅色', '大好河山', '高山夕陽', '海上日出', '黃山雲海', '激流冰川', '金沙星光', '藍色冰川', '綠色極光', '秋日森林', '日照雪山', '沙漠雪山', '千禧年之戀', '雲杉湖面', '雲霧雪山', '張家界山水', '珠峰冰川', '荒原紅星'];
+    const mk = (n, letters) => { const L = []; for(let i = 0; i < n; i++){ const v = letters ? String.fromCharCode(65 + i) : String(i + 1).padStart(2, '0'); const c = COL[i % COL.length];
+      L.push({sku: '2076262A3601A' + v, baseName: '冰絲魔術頭巾 ' + c, spec: '26-2A3601A-' + v + ' ' + c, location: 'C06-2上、C06-4、C06-5、C06-6、C06-7、C06-8、C06-9'}); } return L; };
+    const run = (L, size) => { const d = document.createElement('div'); d.innerHTML = lblBuildSheets(L, size, 1, 'list', false, 'sku', 'bar'); document.body.appendChild(d);
+      const sheets = Array.from(d.querySelectorAll('.lb-sheet.' + size));
+      const box = size === 'BGL' ? '.bgl' : '.bg', cellSel = size === 'BGL' ? '.bglc' : '.bgc';
+      const out = {pages: sheets.length, per: sheets.map(x => x.querySelectorAll(cellSel).length).join('/'),
+        fit: Array.from(d.querySelectorAll(box)).every(c => c.scrollHeight <= c.clientHeight + 1),
+        clip: Array.from(d.querySelectorAll(cellSel)).filter(x => x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1 || Array.from(x.children).some(ch => ch.scrollWidth > ch.clientWidth + 1)).length,
+        vPt: size === 'BGL' && d.querySelector('.bglc b') ? Math.round(parseFloat(getComputedStyle(d.querySelector('.bglc b')).fontSize) * 0.75) : 0};
+      d.remove(); return out; };
+    const per = document.getElementById('lblPer');
+    per.value = '';
+    const auto = {n3: run(mk(3, true), 'BGL'), n26: run(mk(26), 'BGL'), n42: run(mk(42), 'BGL')};
+    per.value = '9';
+    const fixed = {bgl: run(mk(26), 'BGL'), bg: run(mk(26), 'BG')};
+    per.value = '';
+    const sel = document.getElementById('lblSize'), vis = {};
+    ['BG', 'BGL', 'BX', 'H', 'L'].forEach(function(sz){ sel.value = sz; sel.dispatchEvent(new Event('change')); vis[sz] = document.getElementById('lblPerField').style.display !== 'none'; });
+    return {auto, fixed, vis, thumb: !!LBL_STYLE_THUMBS.BGL};
+  });
+  ck('同款多色大字版：3 個變體一張、字放很大（7 個儲位佔兩行時也 ≥30pt）', rG.auto.n3.pages === 1 && rG.auto.n3.vPt >= 30 && rG.auto.n3.fit && !rG.auto.n3.clip, rG.auto.n3);
+  ck('同款多色大字版：26 個變體兩張印完（13／13），長顏色（千禧年之戀、張家界山水）也不超出', rG.auto.n26.pages === 2 && rG.auto.n26.per === '13/13' && rG.auto.n26.fit && !rG.auto.n26.clip, rG.auto.n26);
+  ck('同款多色大字版：42 個也不超出、最多分到字還看得清楚（≥12pt）', rG.auto.n42.fit && !rG.auto.n42.clip && rG.auto.n42.vPt >= 12, rG.auto.n42);
+  ck('每張幾個規格選 9：26 個 → 9／9／8（大字版、一般版都照選的）', rG.fixed.bgl.per === '9/9/8' && rG.fixed.bg.per === '9/9/8' && rG.fixed.bgl.fit && !rG.fixed.bgl.clip, rG.fixed);
+  ck('「每張幾個規格」只在同款多色（一般、大字）出現；有縮圖', rG.vis.BG && rG.vis.BGL && !rG.vis.BX && !rG.vis.H && !rG.vis.L && rG.thumb, rG.vis);
   ck('分類袋：3 個 → 2 張 10×10（上下）；款號 Q2008、「D 黑色」、年份 26、下方條碼＝貨號', r.hb === 2 && r.hbHalves === 4 && r.hbMv.join(',') === 'Q2008,Q2008,61001' &&
     r.hbVc.join(',') === 'D黑色,E灰色,D藏青' && r.hbPre === '26' && r.hbBar === 'Q1', r);
   ck('分類袋 10×5 捲紙：一張一個', r.hb1 === 3, r);
@@ -505,7 +533,7 @@ const PREVIEW = process.argv[2] || '';
   ck('上方寫幾個規格、幾頁', /7 個規格、1 頁/.test(r.info), r.info);
   // 熱感紙：每一種尺寸的預覽頁都要是 10cm 寬（現場：大字版新增時漏列，預覽變成 A4 寬、標籤只佔半頁）
   const pvW = {};
-  for(const sz of ['H', 'HL', 'BX', 'BXL', 'BG', 'HB', 'HB1']){
+  for(const sz of ['H', 'HL', 'BX', 'BXL', 'BG', 'BGL', 'HB', 'HB1']){
     await pg.click('#lblPreviewClose').catch(() => {});
     await pg.selectOption('#lblSize', sz);
     await pg.click('#lblPreviewBtn');
