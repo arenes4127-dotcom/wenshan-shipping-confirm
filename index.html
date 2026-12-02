@@ -131,6 +131,29 @@
     background:var(--panel3);border:2px solid var(--border);color:var(--text);
     display:flex;align-items:center;justify-content:center;}
   .btn-camera:active{background:var(--panel2);}
+  /* 揀貨一頁式 */
+  .pick-compact .card{padding:10px 12px;margin-bottom:8px;}
+  .pick-compact .card + .card{margin-top:8px;}
+  .pick-compact .scan-input{font-size:20px;padding:10px 12px;}
+  .pick-compact .scan-input::placeholder{font-size:16px;}
+  .pick-compact .btn-camera{width:50px;font-size:20px;}
+  .pick-compact select{padding:8px 10px;font-size:14px;}
+  .pk-row{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;}
+  .pk-seg{display:flex;flex:none;}
+  .pk-seg .btn{border-radius:0;padding:8px 12px;}
+  .pk-seg .btn:first-child{border-radius:8px 0 0 8px;}
+  .pk-seg .btn:last-child{border-radius:0 8px 8px 0;}
+  .pk-icon{flex:none;font-size:16px;padding:6px 10px;}
+  .pk-chk{flex:none;display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);white-space:nowrap;}
+  .pk-chk input{width:auto;margin:0;}
+  .pk-sum{display:flex;gap:8px;align-items:center;margin:2px 2px 8px;}
+  .btn-scan-ok{flex:none;min-width:66px;padding:0 10px;font-size:18px;font-weight:800;border-radius:var(--radius);
+    background:var(--blue);color:var(--on-color);}
+  .btn-scan-kbd{flex:none;width:46px;font-size:22px;border-radius:var(--radius);padding:0;
+    background:var(--panel3);border:2px solid var(--border);color:var(--text);}
+  body.kbd-ok .btn-scan-kbd{display:none;}
+  #lblMask .btn-scan-ok{min-width:52px;font-size:14px;border-radius:8px;}
+  #lblMask .btn-scan-kbd{width:38px;font-size:17px;border-radius:8px;}
 
   /* 相機掃描全螢幕覆蓋層 */
   .camera-mask{position:fixed;inset:0;background:#000;z-index:1200;display:none;flex-direction:column;}
@@ -1269,84 +1292,62 @@
 
     <!-- ============ 訂單資料 ============ -->
     <!-- ============ 揀貨 ============ -->
-    <section id="view-pick" class="view">
-      <div class="section-label">揀貨</div>
+    <section id="view-pick" class="view pick-compact">
+      <!-- 2026-12 改成一頁式：控制項壓成幾行，品項清單一進來就看得到，不用滑來滑去 -->
       <div class="card">
-        <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap;">
-          <select id="pickStaffSelect" style="flex:1;min-width:150px;"></select>
-          <button class="btn gray sm" id="btnPickRefresh">重新整理</button>
-        </div>
-        <div class="row" style="margin-top:10px;gap:8px;">
-          <button class="btn sm" id="btnModeSingle" style="flex:1;">單張揀貨</button>
-          <button class="btn gray sm" id="btnModeBatch" style="flex:1;">批次揀貨</button>
-        </div>
-        <p class="hint" id="pickSummary" style="margin-top:10px;">載入中…</p>
-      </div>
-
-      <!-- 單張模式：掃訂單號，只揀這一張 -->
-      <div class="card" id="pickSingleBox">
-        <label class="field" style="margin-bottom:8px;">
-          <span>掃描或輸入訂單號</span>
-          <div class="scan-row">
-            <input id="pickOrderInput" class="scan-input" type="text" placeholder="請掃描訂單號" autocomplete="off">
-            <button type="button" class="btn-camera" onclick="openCameraScan(scanPickOrder)" title="用相機掃描">📷</button>
+        <div class="pk-row">
+          <select id="pickStaffSelect" style="flex:1;min-width:0;"></select>
+          <div class="pk-seg">
+            <button class="btn sm" id="btnModeSingle">單張</button>
+            <button class="btn gray sm" id="btnModeBatch">批次</button>
           </div>
-        </label>
-        <div class="row">
-          <button class="btn gray sm" id="btnPickClearOrder">換一張</button>
+          <button class="btn gray sm pk-icon" id="btnPickRefresh" title="重新整理">↻</button>
         </div>
-        <p class="hint" style="margin:8px 0 0;">相機掃不出來時，直接打訂單號<b>後 4 碼</b>也找得到。</p>
-      </div>
-
-      <!-- 已揀完／緩揀中：揀完的可以回頭看、取消完成；緩揀的等貨到了再調出來核驗 -->
-      <div class="card" id="pickStatusBox" style="padding:10px 12px;">
-        <div class="row" style="gap:8px;flex-wrap:wrap;">
+        <div class="pk-row" style="margin-top:8px;">
           <button class="btn gray sm" id="btnPickShowDone" style="flex:1;">✅ 已揀完 <b id="pickDoneCount">0</b></button>
           <button class="btn gray sm" id="btnPickShowHold" style="flex:1;">⏸ 緩揀中 <b id="pickHoldCount">0</b></button>
+          <label class="pk-chk"><input type="checkbox" id="pickHideDone" checked> 隱藏已揀</label>
         </div>
-        <div id="pickStatusList" style="display:none;margin-top:10px;"></div>
+        <div id="pickStatusList" style="display:none;margin-top:8px;"></div>
       </div>
 
-      <!-- 批次模式：一次收多張，回來再分揀 -->
+      <!-- 單張模式：掃訂單號（相機掃不出來就打後 4 碼） -->
+      <div class="card" id="pickSingleBox">
+        <div class="scan-row">
+          <input id="pickOrderInput" class="scan-input" type="text" placeholder="掃訂單號／打後4碼" autocomplete="off">
+          <button type="button" class="btn-camera" onclick="openCameraScan(scanPickOrder)" title="用相機掃描">📷</button>
+        </div>
+      </div>
+
+      <!-- 批次模式：一次收多張，回來再分揀；篩選只影響「下一批抓誰」，所以放在這裡 -->
       <div class="card" id="pickBatchBox" style="display:none;">
-        <div class="row" style="gap:8px;flex-wrap:wrap;">
+        <div class="pk-row">
           <button class="btn sm" id="btnNewBatch">開始新批次</button>
-          <button class="btn gray sm" id="btnSortView">分揀檢視</button>
-          <button class="btn gray sm" id="btnClearBatch">清空批次</button>
-        </div>
-        <label class="field" style="margin-top:10px;margin-bottom:0;">
-          <span>每批訂單數上限</span>
-          <select id="pickBatchSize" style="max-width:110px;">
-            <option>5</option><option selected>10</option><option>15</option>
-            <option>20</option><option>30</option><option value="all">全部</option>
+          <select id="pickBatchSize" title="每批訂單數上限" style="width:auto;flex:none;padding:6px 8px;font-size:13px;">
+            <option value="5">每批 5</option><option value="10" selected>每批 10</option><option value="15">每批 15</option>
+            <option value="20">每批 20</option><option value="30">每批 30</option><option value="all">全部</option>
           </select>
-        </label>
-        <p class="hint" style="margin-top:8px;">一趟走完多張訂單的貨，回到分揀台再依訂單分裝。用「分揀檢視」按訂單分組核對。</p>
-      </div>
-
-      <!-- 掃碼揀貨：跟點選並行，不是二選一。
-           拿在手上的商品掃一下就打勾，手不用離開貨品去點螢幕；
-           但儲位上沒貼條碼、或掃不出來的時候還是可以直接點卡片。 -->
-      <div class="card" id="pickScanBox">
-        <label class="field" style="margin-bottom:8px;">
-          <span>掃描商品條碼直接打勾（也可以直接點卡片）</span>
-          <div class="scan-row">
-            <input id="pickBarcodeInput" class="scan-input" type="text" placeholder="請掃描商品條碼" autocomplete="off">
-            <button type="button" class="btn-camera" onclick="openCameraScan(handlePickScan)" title="用相機掃描">📷</button>
-          </div>
-        </label>
-        <p class="hint" id="pickScanHint" style="margin:0;">掃到的商品會自動打勾；重複掃同一件會提醒，不會被取消。</p>
-      </div>
-
-      <div class="card">
-        <div class="row" style="gap:14px;flex-wrap:wrap;">
-          <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);">
-            <input type="checkbox" id="pickHideDone" checked style="width:auto;"> 隱藏已揀
-          </label>
-          <select id="pickFilterStore" style="flex:1;min-width:130px;"><option value="">全部賣場</option></select>
-          <select id="pickFilterShip" style="flex:1;min-width:150px;"><option value="">全部寄送方式</option></select>
-          <select id="pickFilterZone" style="flex:1;min-width:120px;"><option value="">全部區域</option></select>
+          <button class="btn gray sm" id="btnSortView">分揀檢視</button>
+          <button class="btn gray sm" id="btnClearBatch">清空</button>
         </div>
+        <div class="pk-row" style="margin-top:8px;">
+          <select id="pickFilterStore" style="flex:1;min-width:0;"><option value="">全部賣場</option></select>
+          <select id="pickFilterShip" style="flex:1;min-width:0;"><option value="">全部寄送方式</option></select>
+          <select id="pickFilterZone" style="flex:1;min-width:0;"><option value="">全部區域</option></select>
+        </div>
+      </div>
+
+      <!-- 掃碼揀貨：跟點卡片並行。掃到的自動打勾；重複掃同一件只提醒，不會取消。 -->
+      <div class="card" id="pickScanBox">
+        <div class="scan-row">
+          <input id="pickBarcodeInput" class="scan-input" type="text" placeholder="掃商品條碼打勾" autocomplete="off">
+          <button type="button" class="btn-camera" onclick="openCameraScan(handlePickScan)" title="用相機掃描">📷</button>
+        </div>
+      </div>
+
+      <div class="pk-sum">
+        <span class="hint" id="pickSummary" style="margin:0;flex:1;min-width:0;">載入中…</span>
+        <button class="btn gray sm" id="btnPickClearOrder">換一張</button>
       </div>
 
       <div id="pickList"></div>
@@ -1519,6 +1520,15 @@
           <button type="button" data-theme-opt="hc-light" style="background:#ffffff;color:#000;border-color:#000;">高對比・亮<small>強光、陽光直射、反光</small></button>
           <button type="button" data-theme-opt="hc-dark" style="background:#000;color:#fff;border-color:#e6e6e6;">高對比・暗<small>昏暗角落、晚上</small></button>
         </div>
+      </div>
+
+      <div class="section-label">掃描器</div>
+      <div class="card">
+        <label style="display:flex;gap:10px;align-items:flex-start;font-size:15px;font-weight:700;">
+          <input type="checkbox" id="setScanNoKbd" style="width:22px;height:22px;flex:none;margin-top:2px;">
+          <span>藍牙掃描器模式：掃描框不跳出手機鍵盤</span></label>
+        <p class="hint" style="margin:8px 0 0;">開著時，點掃描框不會跳出手機鍵盤蓋住畫面，藍牙／USB 掃描器照樣掃得進去；要手動打字時按框旁邊的 ⌨。
+          掃描器沒有設定「結尾送 Enter」也沒關係，掃完會自動確認；手動打字的話按「確認」。只影響這台裝置。</p>
       </div>
 
       <div class="section-label">多人同步（選用）</div>
@@ -1694,7 +1704,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.2';
+const FRONTEND_VERSION = '2026-12-02.3';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -2521,33 +2531,87 @@ document.getElementById('btnCameraClose').addEventListener('click', closeCameraS
 // 字面上的兩個字元）就當作一次掃描已完成，直接觸發跟按 Enter 完全相同的處理。
 // 四個掃描點（出貨/揀貨/儲位/調撥）共用這一個函式綁定，兩種結尾方式都認得，
 // 不管現場裝置韌體支不支援真正的Enter終止碼都能正常運作。
+//
+// 2026-12 加上三件事（現場改用藍牙掃描器、手機鍵盤會蓋住半個畫面）：
+//  1. 每個掃描框旁邊都有「確認」鈕：手動打字的人不用找手機鍵盤上的 Enter。
+//  2. 掃描器沒設結尾 Enter 也會自動送出：掃描器「打字」極快（每個字幾毫秒）或一次整串貼進來，
+//     停下來 0.15 秒就當掃完了。人手打字慢，不會被誤送。
+//  3. 「掃描器模式」（預設開）：掃描框不跳出手機鍵盤（inputmode=none），藍牙掃描器照樣打得進去；
+//     真的要手打時按旁邊的 ⌨ 才叫出鍵盤。設定頁可以關掉。
+const SCAN_BURST_MS = 45, SCAN_IDLE_MS = 150;
+function scanNoKbd_(){ try{ return localStorage.getItem('ssz_scan_nokbd') !== '0'; }catch(e){ return true; } }
+function applyScanKbdMode_(){
+  const on = scanNoKbd_();
+  document.body.classList.toggle('kbd-ok', !on);
+  document.querySelectorAll('.scan-input[data-scan-wired]').forEach(function(el){
+    if(on && !el._kbdOn) el.setAttribute('inputmode', 'none'); else el.removeAttribute('inputmode');
+  });
+  const cb = document.getElementById('setScanNoKbd');
+  if(cb) cb.checked = on;
+}
 function wireScanInput(el, handler){
   if(!el) return;
-  el.addEventListener('keydown', function(e){
-    if(e.key !== 'Enter') return;
+  let times = [], timer = null, lastLen = 0;
+  const submit = function(){
+    clearTimeout(timer); timer = null; times = []; lastLen = 0;
     const code = el.value.trim();
     el.value = '';
+    if(el._kbdOn){ el._kbdOn = false; if(scanNoKbd_()) el.setAttribute('inputmode', 'none'); }
     handler(code);
+  };
+  el.setAttribute('data-scan-wired', '1');
+  if(scanNoKbd_()) el.setAttribute('inputmode', 'none');
+  // 確認鈕、⌨ 鈕：放在輸入框右邊（相機鈕前面）
+  const row = el.parentNode;
+  if(row && row.classList && row.classList.contains('scan-row') && !row.querySelector('.btn-scan-ok')){
+    const ok = document.createElement('button');
+    ok.type = 'button'; ok.className = 'btn-scan-ok'; ok.textContent = '確認';
+    ok.addEventListener('click', function(){
+      if(!el.value.trim()){ el.focus(); return; }
+      submit();
+    });
+    const kb = document.createElement('button');
+    kb.type = 'button'; kb.className = 'btn-scan-kbd'; kb.textContent = '⌨'; kb.title = '叫出手機鍵盤打字';
+    kb.addEventListener('click', function(){
+      el._kbdOn = true; el.removeAttribute('inputmode');
+      el.blur(); setTimeout(function(){ el.focus(); }, 30);
+    });
+    el.insertAdjacentElement('afterend', kb);
+    el.insertAdjacentElement('afterend', ok);
+  }
+  el.addEventListener('keydown', function(e){
+    if(e.key !== 'Enter') return;
+    submit();
   });
-  el.addEventListener('input', function(){
+  el.addEventListener('input', function(e){
     const v = el.value;
+    if(e && e.isComposing){ clearTimeout(timer); lastLen = v.length; return; }   // 注音／拼音選字中，不是掃描器
+    // 掃描器自動送出：一次進來 4 個字以上（整串注入），或最近 4 個字幾乎同時打進來
+    const now = Date.now(), jump = v.length - lastLen;
+    lastLen = v.length;
+    times.push(now); if(times.length > 6) times.shift();
+    const burst = jump >= 4 || (times.length >= 4 && now - times[times.length - 4] <= SCAN_BURST_MS * 3);
+    clearTimeout(timer);
+    if(burst && v.trim().length >= 3) timer = setTimeout(function(){ if(el.value.trim()) submit(); }, SCAN_IDLE_MS);
     // 實測過：<input type="text"> 對真的換行字元會直接靜默過濾掉，這個分支
     // 在目前這四個輸入框（都是 type="text"）身上永遠不會觸發——保留只是防呆，
     // 不要當成「這條路徑有測過」。真的靠 Enter 鍵送出的（多數USB/藍牙掃描器、
     // 手動輸入）走的是上面 keydown 那一段，不受這裡影響。
     if(v.indexOf('\n') >= 0){
-      const code = v.split('\n')[0].trim();
-      el.value = '';
-      handler(code);
+      el.value = v.split('\n')[0];
+      submit();
       return;
     }
     if(v.length >= 2 && v.slice(-2) === '\\n'){
       // PM85 實測的狀況：Wedge 的 Suffix 設定填的跳脫碼被裝置當成字面文字，
       // 送出來的是「\」「n」兩個真實字元，不是一個換行字元，也不會觸發keydown的Enter。
-      const code = v.slice(0, -2).trim();
-      el.value = '';
-      handler(code);
+      el.value = v.slice(0, -2);
+      submit();
     }
+  });
+  el.addEventListener('blur', function(){
+    // 手打完離開了，下次點進來又回到「不跳鍵盤」
+    if(el._kbdOn && !el.value){ el._kbdOn = false; if(scanNoKbd_()) el.setAttribute('inputmode', 'none'); }
   });
 }
 
@@ -3094,12 +3158,15 @@ function setPickMode(mode){
   pickMode = mode;
   localStorage.setItem('ssz_pick_mode', mode);
   pickSortView = false;
-  document.getElementById('pickSingleBox').style.display = mode==='single' ? '' : 'none';
+  document.getElementById('pickSingleBox').style.display = (mode==='single' && !pickCurrentOrder) ? '' : 'none';
   document.getElementById('pickBatchBox').style.display  = mode==='batch'  ? '' : 'none';
   document.getElementById('btnModeSingle').className = 'btn sm' + (mode==='single'?'':' gray');
   document.getElementById('btnModeBatch').className  = 'btn sm' + (mode==='batch' ?'':' gray');
   renderPickList();
-  if(mode==='single') setTimeout(()=>{ const el=document.getElementById('pickOrderInput'); if(el) el.focus(); }, 50);
+  if(mode==='single'){
+    if(pickCurrentOrder) focusPickScan();
+    else setTimeout(()=>{ const el=document.getElementById('pickOrderInput'); if(el) el.focus(); }, 50);
+  }
 }
 
 // 依目前模式決定要揀哪些訂單
@@ -3187,6 +3254,11 @@ function renderPickList(){
     if(pickMode !== 'batch') zoneSel.value = '';
   }
 
+  const clr = document.getElementById('btnPickClearOrder');
+  if(clr) clr.style.display = (pickMode === 'single' && pickCurrentOrder) ? '' : 'none';
+  // 一頁式：單張模式選好訂單後，訂單號那格收起來（按「換一張」再出現；直接掃別張的訂單號也會換）
+  const sbox = document.getElementById('pickSingleBox');
+  if(sbox) sbox.style.display = (pickMode === 'single' && !pickCurrentOrder) ? '' : 'none';
   if(pickMode==='single' && !pickCurrentOrder){
     summary.textContent = '掃描一張訂單號開始揀貨';
     container.innerHTML = '<div class="card"><p class="hint">還沒選訂單。掃描或輸入訂單號之後，會依走動順序列出這張訂單的品項。</p></div>';
@@ -6699,6 +6771,11 @@ function handlePickScan(code){
     return;
   }
   const hits = pickScanCandidates(raw);
+  // 單張模式在商品框掃到「另一張訂單的單號」：當作換單（訂單號那格已經收起來了，不用再點）
+  if(!hits.length && pickMode === 'single' && raw !== pickCurrentOrder && orders[raw] && orders[raw].status === 'pending' && !isManuallyClosed(orders[raw])){
+    scanPickOrder(raw);
+    return;
+  }
   if(!hits.length){
     errorBeep();
     flash('err','不在這批裡', '條碼「' + raw + '」不屬於' + (pickMode==='single' ? '這張訂單' : '這個批次'), 1800);
@@ -9536,6 +9613,12 @@ document.querySelectorAll('#themePick [data-theme-opt]').forEach(function(b){
   b.addEventListener('click', function(){ applyTheme_(b.getAttribute('data-theme-opt'), false); });
 });
 applyTheme_(currentTheme_(), false);
+applyScanKbdMode_();
+document.getElementById('setScanNoKbd').addEventListener('change', function(e){
+  try{ localStorage.setItem('ssz_scan_nokbd', e.target.checked ? '1' : '0'); }catch(err){}
+  applyScanKbdMode_();
+  flash('ok', e.target.checked ? '掃描框不跳鍵盤' : '掃描框會跳鍵盤', e.target.checked ? '要打字時按 ⌨' : '', 1000);
+});
 
 // 從後端試算表列印條碼板：選單「🖨️ 列印條碼板」或「條碼板待印」分頁上的連結，會開 ?print=labels。
 // 這裡直接打開條碼板、讀共用清單、開預覽，電腦上按「列印」或「轉PDF」就好。
