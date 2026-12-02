@@ -1714,7 +1714,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.7';
+const FRONTEND_VERSION = '2026-12-02.8';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -7034,6 +7034,8 @@ async function markPickDone(orderNo, undo, opts){
   okBeep();
   renderPickList();
   if(!undo) flash('ok', opts.auto ? '全部揀齊，自動完成 ✅' : '已標記揀貨完成', orderNo + '　可以放到包貨區了', 1600);
+  // 單張模式這張揀完：游標回到訂單號框，直接掃下一張
+  if(!undo && pickMode === 'single' && orderNo === pickCurrentOrder) focusPickOrder_();
   else flash(opts.auto ? 'warn' : 'ok', opts.auto ? '有品項改成沒揀齊' : '已取消揀貨完成', orderNo + '　回到待揀' + (opts.auto ? '（自動取消完成）' : ''), 1600);
 
   if(!hasBackend()) return;
@@ -9517,6 +9519,12 @@ const pickBarcodeInput = document.getElementById('pickBarcodeInput');
 wireScanInput(pickBarcodeInput, handlePickScan);
 // 掃描槍是「鍵盤輸入」，焦點不在輸入框的話字會散落到頁面上。
 // 選好訂單／抓完批次之後就把焦點放過來，讓人可以直接連續掃。
+function focusPickOrder_(){
+  setTimeout(function(){
+    const el = document.getElementById('pickOrderInput');
+    if(el && el.offsetParent && document.getElementById('view-pick').classList.contains('active')) el.focus();
+  }, 80);
+}
 function focusPickScan(){
   setTimeout(function(){
     const el = document.getElementById('pickBarcodeInput');

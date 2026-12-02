@@ -52,6 +52,8 @@ const _srv = http.createServer((q, r) => {
   console.log('【訂單號後四碼模糊查】');
   await scanOrder('1234');
   ck('打 1234 → 只有一張符合，直接帶出 2612015ABC1234', await pg.evaluate(() => pickCurrentOrder) === '2612015ABC1234');
+  await pg.waitForTimeout(120);
+  ck('帶入訂單後游標在商品條碼框', await pg.evaluate(() => document.activeElement.id) === 'pickBarcodeInput');
   await scanOrder('5678');
   let r = await pg.evaluate(() => ({show: document.getElementById('pickChooseMask').classList.contains('show'),
     n: document.querySelectorAll('#pickChooseList [data-pick-choose]').length, title: document.getElementById('pickChooseTitle').textContent}));
@@ -59,6 +61,8 @@ const _srv = http.createServer((q, r) => {
   await pg.click('#pickChooseList [data-pick-choose="1"]');
   await okLeave();
   ck('選第二張 → 帶出 2612016QQQ5678', await pg.evaluate(() => pickCurrentOrder) === '2612016QQQ5678');
+  await pg.waitForTimeout(120);
+  ck('從清單選的也一樣：游標在商品條碼框', await pg.evaluate(() => document.activeElement.id) === 'pickBarcodeInput');
   await scanOrder('xyz5678');
   ck('不分大小寫：xyz5678 → 2612015XYZ5678', await pg.evaluate(() => pickCurrentOrder) === '2612015XYZ5678');
   await scanOrder('9999');
@@ -187,6 +191,7 @@ const _srv = http.createServer((q, r) => {
   await pg.waitForTimeout(150);
   r = await pg.evaluate(() => ({cards: document.querySelectorAll('#pickList .card[onclick*="togglePick"]').length, txt: document.getElementById('pickList').innerText, at: orders['2612019TAP0003'].pickDoneAt}));
   ck('三件都點完：自動完成、清單收起來', r.cards === 0 && /都揀完了/.test(r.txt) && !!r.at, r);
+  ck('這張揀完：游標回到訂單號框，直接掃下一張', await pg.evaluate(() => document.activeElement.id) === 'pickOrderInput');
   ck('收起來後保留「🔍 查看已揀 3 項」鍵', /查看已揀 3 項/.test(r.txt), r.txt);
   await pg.click('#pickList button:has-text("查看已揀")');
   await pg.waitForTimeout(120);
