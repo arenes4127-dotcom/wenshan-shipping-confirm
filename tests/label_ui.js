@@ -503,6 +503,22 @@ const PREVIEW = process.argv[2] || '';
     info: document.getElementById('lblPreviewInfo').textContent, bars: document.querySelectorAll('#lblPreviewBody .lb-bar svg').length}));
   ck('大卡預覽：1 頁、10 格、7 個條碼', r.pages === 1 && r.cells === 10 && r.bars === 7, r);
   ck('上方寫幾個規格、幾頁', /7 個規格、1 頁/.test(r.info), r.info);
+  // 熱感紙：每一種尺寸的預覽頁都要是 10cm 寬（現場：大字版新增時漏列，預覽變成 A4 寬、標籤只佔半頁）
+  const pvW = {};
+  for(const sz of ['H', 'HL', 'BX', 'BXL', 'BG', 'HB', 'HB1']){
+    await pg.click('#lblPreviewClose').catch(() => {});
+    await pg.selectOption('#lblSize', sz);
+    await pg.click('#lblPreviewBtn');
+    await pg.waitForSelector('#lblPreviewMask.show');
+    pvW[sz] = await pg.evaluate(() => { const p = document.querySelector('#lblPreviewBody .lpv-page');
+      return {w: Math.round(p.getBoundingClientRect().width / (parseFloat(document.getElementById('lblPreviewBody').style.zoom) || 1) / 96 * 25.4), info: document.getElementById('lblPreviewInfo').textContent}; });
+  }
+  ck('熱感紙每種樣式的預覽頁都是 10cm 寬、上方寫「張 10×10cm」（10×5 寫 10×5cm）',
+    Object.keys(pvW).every(k => pvW[k].w === 100) && /張 10×10cm/.test(pvW.BXL.info) && /張 10×5cm/.test(pvW.HB1.info), pvW);
+  await pg.click('#lblPreviewClose');
+  await pg.selectOption('#lblSize', 'L');
+  await pg.click('#lblPreviewBtn');
+  await pg.waitForSelector('#lblPreviewMask.show');
   await pg.selectOption('#lblSize', 'T').catch(() => {});
   await pg.click('#lblPreviewClose');
   ck('返回修改：預覽關掉', await pg.evaluate(() => !document.getElementById('lblPreviewMask').classList.contains('show')));

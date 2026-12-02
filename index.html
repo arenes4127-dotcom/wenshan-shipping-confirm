@@ -538,7 +538,7 @@
     background:var(--panel); color:var(--text); border-bottom:1px solid var(--border); flex:none; }
   #lblPreviewMask .lpv-body{ flex:1; overflow:auto; padding:12px 0; }
   #lblPreviewMask .lpv-page{ width:210mm; margin:0 auto 12px; background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.4); }
-  #lblPreviewMask .lpv-page.H, #lblPreviewMask .lpv-page.BX, #lblPreviewMask .lpv-page.BG, #lblPreviewMask .lpv-page.HB, #lblPreviewMask .lpv-page.HB1{ width:100mm; }
+  #lblPreviewMask .lpv-page.H, #lblPreviewMask .lpv-page.HL, #lblPreviewMask .lpv-page.BX, #lblPreviewMask .lpv-page.BXL, #lblPreviewMask .lpv-page.BG, #lblPreviewMask .lpv-page.HB, #lblPreviewMask .lpv-page.HB1{ width:100mm; }
   #lblPreviewMask .lpv-page.T{ padding:10mm; box-sizing:border-box; min-height:297mm; }
   .lb-sheet{ width:210mm; height:296.6mm; overflow:hidden; display:grid; background:#fff;
     break-after:page; page-break-after:always; }
@@ -1839,7 +1839,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.22';
+const FRONTEND_VERSION = '2026-12-02.23';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -6993,12 +6993,15 @@ async function lblPreview(){
   // 卡片：每一張 .lb-sheet 本身就是一頁 A4；條碼表：放在一張 A4 寬的白紙上（實際印的分頁由印表機決定）
   body.innerHTML = b.size.charAt(0) === 'T' ? '<div class="lpv-page T">' + b.html + '</div>'
     : b.html.replace(/<div class="lb-sheet /g, '<div class="lpv-page lb-sheet ');
+  // 熱感紙（10×10、10×5）預覽頁寬直接照尺寸表，不靠 CSS 一個一個列——新增樣式時漏列，預覽就會變成 A4 寬、標籤只佔半頁
+  const pm = LBL_PAGE_MM[b.size];
+  if(pm) body.querySelectorAll('.lpv-page').forEach(function(pg){ pg.style.width = pm[0] + 'mm'; pg.style.height = pm[1] + 'mm'; });
   // 手機上縮到螢幕寬，桌機原尺寸
-  const scale = Math.min(1, (window.innerWidth - 16) / (210 * 96 / 25.4));
+  const scale = Math.min(1, (window.innerWidth - 16) / ((pm ? pm[0] : 210) * 96 / 25.4));
   body.style.zoom = scale < 1 ? String(scale) : '';
   const pages = b.size === 'T' ? '約 ' + Math.max(1, Math.ceil(lblItems.length / 12))
     : b.size === 'T2' ? '約 ' + Math.max(1, Math.ceil(lblItems.length / 36)) : body.querySelectorAll('.lpv-page').length;
-  document.getElementById('lblPreviewInfo').textContent = '預覽：' + lblItems.length + ' 個規格、' + pages + ' 頁 A4';
+  document.getElementById('lblPreviewInfo').textContent = '預覽：' + lblItems.length + ' 個規格、' + pages + (pm ? ' 張 ' + pm[0] / 10 + '×' + pm[1] / 10 + 'cm' : ' 頁 A4');
   document.getElementById('lblPreviewMask').classList.add('show');
 }
 function lblClosePreview(){
