@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-01.225';
+const BACKEND_VERSION = '2026-12-02.226';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -268,6 +268,7 @@ function doPost(e){
       case 'logNetFailures': result = logNetFailures(body.entries || []); break;
       case 'markPickedBatch': result = markPickedBatch(body.ops || []); break;
       case 'markPickDone': result = markPickDone(body); break;
+      case 'setPickHold': result = setPickHold(body); break;
       case 'logPickScanMiss': result = logPickScanMiss(body); break;
       case 'lookupLocation': result = lookupLocation(body); break;
       case 'changeLocation': result = changeLocation(body); break;
@@ -1017,6 +1018,10 @@ function getState(opts){
         const hit = picked[it.sku];
         if(hit){ it.picked = true; it.pickedBy = hit.by || ''; it.pickedAt = hit.at || ''; }
       });
+      if(picked[PICK_HOLD_KEY]){
+        const h = picked[PICK_HOLD_KEY];
+        orders[r.orderNo].pickHold = {at: String(h.at || ''), by: String(h.by || ''), reason: String(h.reason || '')};
+      }
     }
   });
   // 出貨紀錄現在存的是「一列一品項」，同一次出貨的N個品項會連續寫N列（訂單層級欄位重複），
@@ -3410,7 +3415,7 @@ function markPickedBatch(ops){
     sh.getRange(r._row, pickedCol).setValue(JSON.stringify(touched[orderNo]));
     // 第一件被揀的時間。只在還空著時寫：中途取消再重揀不該把開始時間往後推，
     // 那樣算出來的揀貨耗時會比實際短。
-    if(!String(r.pickStartAt||'').trim() && Object.keys(touched[orderNo]).length){
+    if(!String(r.pickStartAt||'').trim() && Object.keys(touched[orderNo]).some(function(k){ return k !== PICK_HOLD_KEY; })){
       sh.getRange(r._row, pickStartCol).setNumberFormat('@');
       sh.getRange(r._row, pickStartCol).setValue(firstPickTime[orderNo] || nowStamp_());
     }
@@ -7817,6 +7822,16 @@ function markPickDone(body){
   const who = undo ? '' : String((body && body.pickerName) || (body && body.pickerId) || '');
   sh.getRange(row._row, atCol).setNumberFormat('@');
   sh.getRange(row._row, atCol, 1, 2).setValues([[time, who]]);
+  // 緩揀的單調出來核驗完、按了完成：緩揀自動解除
+  let holdCleared = false;
+  if(!undo){
+    const picked = safeParse(row.pickedJson, {});
+    if(picked[PICK_HOLD_KEY]){
+      delete picked[PICK_HOLD_KEY];
+      sh.getRange(row._row, colOf(ORDERS_HEADER, 'pickedJson')).setValue(JSON.stringify(picked));
+      holdCleared = true;
+    }
+  }
 
   // 揀貨紀錄留一筆，跟逐件的紀錄放同一張表，事後看得出整張單的完整過程
   const logSh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
@@ -7839,8 +7854,42 @@ function markPickDone(body){
   const start = logSh.getLastRow() + 1;
   logSh.getRange(start, 1, 1, PICKLOG_HEADER.length)
        .setValues([PICKLOG_HEADER.map(function(h){ return o[h]; })]);
-  return {ok:true, orderNo: orderNo, pickDoneAt: time, pickDoneBy: who,
+  return {ok:true, orderNo: orderNo, pickDoneAt: time, pickDoneBy: who, holdCleared: holdCleared,
           揀貨結果: o.result, 差異明細: o.differenceDetails};
+}
+
+// ---------------- 緩揀 ----------------
+// 揀到一半找不到商品、或要等調撥到貨的單，先「緩揀」放著：批次抓單會跳過它，
+// 等貨找到／調撥到了再從「緩揀中」清單調出來，逐件核驗後按揀貨完成（完成時自動解除緩揀）。
+// 存在這張單的已揀品項 JSON 裡（特殊 key），不加新欄位：訂單表有十幾個地方整列寫入，
+// 加欄位要每一處都改；而已揀品項本來就是「同步時保留、不會被洗掉」的欄位。
+const PICK_HOLD_KEY = '__hold';
+function setPickHold(body){
+  const orderNo = String((body && body.orderNo) || '').trim();
+  if(!orderNo) return {ok:false, error:'missing orderNo'};
+  const sh = getSheet(SHEET_ORDERS, ORDERS_HEADER);
+  const row = findOrderRow_(sh, orderNo);
+  if(!row) return {ok:false, reason:'not_found'};
+  if(row.status === 'shipped') return {ok:false, reason:'already_shipped'};
+  const hold = !!(body && body.hold);
+  const reason = String((body && body.reason) || '').trim().slice(0, 200);
+  const by = String((body && body.pickerName) || (body && body.pickerId) || '');
+  const time = String((body && body.time) || '') || nowStamp_();
+  const picked = safeParse(row.pickedJson, {});
+  if(hold) picked[PICK_HOLD_KEY] = {at: time, by: by, reason: reason};
+  else delete picked[PICK_HOLD_KEY];
+  sh.getRange(row._row, colOf(ORDERS_HEADER, 'pickedJson')).setValue(JSON.stringify(picked));
+
+  const logSh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
+  const o = {
+    logTime: time, orderNo: orderNo, sku: '', baseName: '（整張訂單）', location: '', qty: '',
+    pickerId: String((body && body.pickerId) || ''), pickerName: String((body && body.pickerName) || ''),
+    action: hold ? '緩揀' : '取消緩揀', kind: '整單', result: '',
+    differenceDetails: hold ? reason : ''
+  };
+  logSh.getRange(logSh.getLastRow() + 1, 1, 1, PICKLOG_HEADER.length)
+       .setValues([PICKLOG_HEADER.map(function(h){ return o[h]; })]);
+  return {ok:true, orderNo: orderNo, pickHold: hold ? picked[PICK_HOLD_KEY] : null};
 }
 
 // 掃到不屬於這張單的條碼也要留下來。原本只在畫面上閃一下就沒了，

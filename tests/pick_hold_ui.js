@@ -1,0 +1,125 @@
+// 揀貨：訂單號後四碼模糊查、已揀完清單可取消完成、緩揀與調出來核驗
+// 用法：node tests/pick_hold_ui.js
+// 假後端在頁面裡（rawApiGet／rawApiPost 換掉），正式環境的網址一律擋掉。
+const { chromium } = require('playwright');
+const path = require('path'), fs = require('fs'), http = require('http');
+const _root = path.resolve('.');
+const _srv = http.createServer((q, r) => {
+  const f = path.join(_root, decodeURIComponent(q.url.split('?')[0]).replace(/^\/+/, '') || 'index.html');
+  fs.readFile(f, (e, d) => { if(e){ r.writeHead(404); r.end(); return; }
+    r.writeHead(200, {'Content-Type': f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8'}); r.end(d); });
+}).listen(0);
+
+(async () => {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({viewport: {width: 430, height: 900}});
+  await ctx.route(/script\.google\.com|script\.googleusercontent\.com|docs\.google\.com|shopeesz/, r => r.abort());
+  const pg = await ctx.newPage();
+  const errs = [];
+  pg.on('pageerror', e => errs.push(String(e)));
+  pg.on('dialog', d => d.accept());
+  await pg.addInitScript(() => localStorage.setItem('ssz_settings', JSON.stringify({backendUrl: 'https://example.invalid/exec'})));
+  await pg.goto('http://127.0.0.1:' + _srv.address().port + '/index.html');
+  let fail = 0;
+  const ck = (id, cond, extra) => { if(!cond){ console.log('  FAIL', id, extra === undefined ? '' : JSON.stringify(extra)); fail++; } else console.log('  ok  ', id); };
+
+  await pg.evaluate(() => {
+    const it = (sku, loc) => ({sku, baseName: '品' + sku, spec: '', qty: 1, location: loc, stockWs: '5', stockMain: '0'});
+    window.__calls = [];
+    window.rawApiPost = async (action, p) => { window.__calls.push({action, p}); return {ok: true}; };
+    window.rawApiGet = async () => ({ok: true, orders, staff, version: '2026-12-02.226'});
+    staff = [{id: 'S03', name: '陳'}];
+    orders = {
+      '2612015ABC1234': {orderNo: '2612015ABC1234', status: 'pending', store: 'A店', shipMethod: '7-11', items: [it('P1', 'A01-1'), it('P2', 'A02-1')]},
+      '2612015XYZ5678': {orderNo: '2612015XYZ5678', status: 'pending', store: 'B店', shipMethod: '全家', items: [it('P3', 'B01-1')]},
+      '2612016QQQ5678': {orderNo: '2612016QQQ5678', status: 'pending', store: 'C店', shipMethod: '全家', items: [it('P4', 'C01-1')]},
+      '2612010OLD9999': {orderNo: '2612010OLD9999', status: 'shipped'},
+      '2612017DON0001': {orderNo: '2612017DON0001', status: 'pending', store: 'D店', shipMethod: '宅配', items: [it('P5', 'D01-1')],
+        pickDoneAt: '2026/12/2 上午9:00:00', pickDoneBy: '陳'}
+    };
+    setCurrentStaff('S03'); opMarkConfirmed_();
+    gotoView('pick');
+    setPickMode('single');
+  });
+  // 換單時，上一張還有沒揀的會跳「確定要換單？」——測試一律按確定
+  const okLeave = async () => { await pg.waitForTimeout(120); if(await pg.evaluate(() => document.getElementById('confirmMask').classList.contains('show'))){ await pg.click('#confirmOk'); await pg.waitForTimeout(120); } };
+  const scanOrder = async code => { await pg.fill('#pickOrderInput', code); await pg.press('#pickOrderInput', 'Enter'); await okLeave(); };
+
+  console.log('【訂單號後四碼模糊查】');
+  await scanOrder('1234');
+  ck('打 1234 → 只有一張符合，直接帶出 2612015ABC1234', await pg.evaluate(() => pickCurrentOrder) === '2612015ABC1234');
+  await scanOrder('5678');
+  let r = await pg.evaluate(() => ({show: document.getElementById('pickChooseMask').classList.contains('show'),
+    n: document.querySelectorAll('#pickChooseList [data-pick-choose]').length, title: document.getElementById('pickChooseTitle').textContent}));
+  ck('打 5678 → 兩張符合，跳出清單讓人選', r.show && r.n === 2 && /2 張/.test(r.title), r);
+  await pg.click('#pickChooseList [data-pick-choose="1"]');
+  await okLeave();
+  ck('選第二張 → 帶出 2612016QQQ5678', await pg.evaluate(() => pickCurrentOrder) === '2612016QQQ5678');
+  await scanOrder('xyz5678');
+  ck('不分大小寫：xyz5678 → 2612015XYZ5678', await pg.evaluate(() => pickCurrentOrder) === '2612015XYZ5678');
+  await scanOrder('9999');
+  r = await pg.evaluate(() => ({cur: pickCurrentOrder, flash: document.body.innerText.indexOf('找不到此訂單') >= 0}));
+  ck('已出貨的單不會被模糊查到', r.cur === '2612015XYZ5678' && r.flash, r);
+  await scanOrder('12');
+  ck('少於 3 碼不做模糊查', await pg.evaluate(() => pickCurrentOrder) === '2612015XYZ5678');
+
+  console.log('\n【已揀完清單：可以看、可以取消完成】');
+  r = await pg.evaluate(() => ({done: document.getElementById('pickDoneCount').textContent, hold: document.getElementById('pickHoldCount').textContent}));
+  ck('已揀完 1 張、緩揀 0 張', r.done === '1' && r.hold === '0', r);
+  await pg.click('#btnPickShowDone');
+  r = await pg.evaluate(() => document.getElementById('pickStatusList').innerText);
+  ck('清單列出 2612017DON0001、完成時間與人', /2612017DON0001/.test(r) && /陳/.test(r), r);
+  await pg.click('#pickStatusList button:has-text("取消完成")');
+  await pg.waitForTimeout(200);
+  r = await pg.evaluate(() => ({at: orders['2612017DON0001'].pickDoneAt, call: window.__calls.filter(c => c.action === 'markPickDone').pop(),
+    cnt: document.getElementById('pickDoneCount').textContent}));
+  ck('取消完成：送 markPickDone undo、畫面上數字歸 0', r.at === '' && r.call && r.call.p.undo === true && r.cnt === '0', r);
+
+  console.log('\n【緩揀：先放著，等貨到再調出來核驗】');
+  await scanOrder('1234');
+  await pg.click('#pickList button:has-text("緩揀")');
+  await pg.waitForSelector('#pickHoldMask.show');
+  ck('沒選原因前「緩揀」按不下去', await pg.evaluate(() => document.getElementById('pickHoldOk').disabled));
+  await pg.click('#pickHoldReasons [data-hold-reason="等調撥到貨"]');
+  await pg.fill('#pickHoldNote', 'P2 從總倉調');
+  await pg.click('#pickHoldOk');
+  await pg.waitForTimeout(200);
+  r = await pg.evaluate(() => ({hold: orders['2612015ABC1234'].pickHold, call: window.__calls.filter(c => c.action === 'setPickHold').pop(),
+    cnt: document.getElementById('pickHoldCount').textContent, box: document.getElementById('pickList').innerText}));
+  ck('記下原因、送 setPickHold、緩揀數 1', r.hold && r.hold.reason === '等調撥到貨：P2 從總倉調' && r.call && r.call.p.hold === true && r.cnt === '1', r);
+  ck('這張的區塊改成「緩揀中」＋核驗完成／解除緩揀', /緩揀中/.test(r.box) && /核驗完成/.test(r.box) && /解除緩揀/.test(r.box), r.box);
+
+  await pg.evaluate(() => { setPickMode('batch'); document.getElementById('pickBatchSize').value = 'all'; });
+  await pg.click('#btnNewBatch');
+  r = await pg.evaluate(() => pickBatch.slice().sort());
+  ck('開新批次：緩揀的、已揀完的都不抓', r.indexOf('2612015ABC1234') < 0 && r.indexOf('2612015XYZ5678') >= 0, r);
+
+  await pg.click('#btnPickShowHold');
+  r = await pg.evaluate(() => document.getElementById('pickStatusList').innerText);
+  ck('緩揀中清單：訂單號、原因、還缺幾件', /2612015ABC1234/.test(r) && /等調撥到貨/.test(r) && /還沒揀 2 件/.test(r), r);
+  await pg.click('#pickStatusList button:has-text("調出來核驗")');
+  await okLeave();
+  r = await pg.evaluate(() => ({mode: pickMode, cur: pickCurrentOrder}));
+  ck('調出來核驗：切到單張、帶出這張', r.mode === 'single' && r.cur === '2612015ABC1234', r);
+  await pg.fill('#pickBarcodeInput', 'P1'); await pg.press('#pickBarcodeInput', 'Enter');
+  await pg.fill('#pickBarcodeInput', 'P2'); await pg.press('#pickBarcodeInput', 'Enter');
+  await pg.waitForTimeout(150);
+  await pg.click('#pickList button:has-text("核驗完成")');
+  await pg.waitForTimeout(250);
+  r = await pg.evaluate(() => ({o: orders['2612015ABC1234'], hold: document.getElementById('pickHoldCount').textContent, done: document.getElementById('pickDoneCount').textContent}));
+  ck('逐件核驗後按完成：揀貨完成、緩揀自動解除', !!r.o.pickDoneAt && !r.o.pickHold && r.hold === '0' && r.done === '1', r);
+
+  console.log('\n【緩揀送不出去】退回原狀');
+  await pg.evaluate(() => { window.rawApiPost = async (action) => { if(action === 'setPickHold') throw new Error('Failed to fetch'); return {ok: true}; }; });
+  await scanOrder('2612016QQQ5678');
+  await pg.click('#pickList button:has-text("緩揀")');
+  await pg.click('#pickHoldReasons [data-hold-reason="找不到商品"]');
+  await pg.click('#pickHoldOk');
+  await pg.waitForTimeout(300);
+  ck('網路失敗：緩揀退回、提示再按一次', await pg.evaluate(() => !orders['2612016QQQ5678'].pickHold && document.body.innerText.indexOf('緩揀沒有記錄下來') >= 0));
+
+  ck('沒有頁面錯誤', errs.length === 0, errs);
+  console.log(fail ? '\n有 ' + fail + ' 項失敗' : '\n介面全部通過');
+  await b.close(); _srv.close();
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

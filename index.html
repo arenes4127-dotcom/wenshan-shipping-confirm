@@ -823,6 +823,34 @@
     </div>
   </div>
 
+  <!-- 揀貨：打後幾碼對到好幾張時讓人挑 -->
+  <div class="confirm-mask" id="pickChooseMask">
+    <div class="confirm-box" style="max-width:520px;">
+      <h3 id="pickChooseTitle">符合的訂單</h3>
+      <div id="pickChooseList" style="max-height:55vh;overflow:auto;"></div>
+      <div class="row" style="margin-top:12px;justify-content:flex-end;"><button type="button" class="btn gray" id="pickChooseCancel">取消</button></div>
+    </div>
+  </div>
+  <!-- 揀貨：緩揀原因 -->
+  <div class="confirm-mask" id="pickHoldMask">
+    <div class="confirm-box" style="max-width:460px;">
+      <h3>緩揀：這張先放著</h3>
+      <p class="hint" id="pickHoldInfo" style="margin-top:0;"></p>
+      <div class="row" style="gap:8px;flex-wrap:wrap;" id="pickHoldReasons">
+        <button type="button" class="btn gray sm" data-hold-reason="找不到商品">找不到商品</button>
+        <button type="button" class="btn gray sm" data-hold-reason="等調撥到貨">等調撥到貨</button>
+        <button type="button" class="btn gray sm" data-hold-reason="商品有問題（瑕疵／數量不對）">商品有問題</button>
+        <button type="button" class="btn gray sm" data-hold-reason="其他">其他</button>
+      </div>
+      <input type="text" id="pickHoldNote" placeholder="補充說明（可不填），例如：A04-3 架上沒有" style="margin-top:10px;width:100%;box-sizing:border-box;" autocomplete="off">
+      <p class="hint" style="margin:8px 0 0;">緩揀的單不會被批次抓走。貨找到或調撥到了，從「⏸ 緩揀中」調出來，逐件核驗後按完成。</p>
+      <div class="row" style="margin-top:12px;gap:8px;justify-content:flex-end;">
+        <button type="button" class="btn gray" id="pickHoldCancel">取消</button>
+        <button type="button" class="btn" id="pickHoldOk" disabled>緩揀</button>
+      </div>
+    </div>
+  </div>
+
   <div class="confirm-mask" id="lblMask">
     <div class="confirm-box" style="max-width:640px;">
       <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">列印商品條碼板
@@ -1221,6 +1249,16 @@
         <div class="row">
           <button class="btn gray sm" id="btnPickClearOrder">換一張</button>
         </div>
+        <p class="hint" style="margin:8px 0 0;">相機掃不出來時，直接打訂單號<b>後 4 碼</b>也找得到。</p>
+      </div>
+
+      <!-- 已揀完／緩揀中：揀完的可以回頭看、取消完成；緩揀的等貨到了再調出來核驗 -->
+      <div class="card" id="pickStatusBox" style="padding:10px 12px;">
+        <div class="row" style="gap:8px;flex-wrap:wrap;">
+          <button class="btn gray sm" id="btnPickShowDone" style="flex:1;">✅ 已揀完 <b id="pickDoneCount">0</b></button>
+          <button class="btn gray sm" id="btnPickShowHold" style="flex:1;">⏸ 緩揀中 <b id="pickHoldCount">0</b></button>
+        </div>
+        <div id="pickStatusList" style="display:none;margin-top:10px;"></div>
       </div>
 
       <!-- 批次模式：一次收多張，回來再分揀 -->
@@ -1598,7 +1636,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-01.3';
+const FRONTEND_VERSION = '2026-12-02.1';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3055,6 +3093,7 @@ function startNewBatch(){
   const f = pickFilterValues();
   const candidates = pickableOrders().filter(o=>{
     if(orderFullyPicked(o)) return false;
+    if(orderPickDone(o) || orderOnHold(o)) return false;   // 已標記完成、緩揀中的不要再抓
     if(!matchPickFilter(o, f)) return false;
     return true;
   });
@@ -3068,6 +3107,7 @@ function startNewBatch(){
 
 function renderPickList(){
   renderStaffSelects();
+  renderPickStatus_();
   const container = document.getElementById('pickList');
   const summary = document.getElementById('pickSummary');
   const hideDone = document.getElementById('pickHideDone').checked;
@@ -6546,8 +6586,18 @@ function pickDoneBoxHtml(o){
       '<button class="btn gray sm" onclick="markPickDone(\'' + no + '\', true)">取消完成</button></div>';
   }
   const left = unpickedCount(o);
-  return '<button class="btn block" onclick="markPickDone(\'' + no + '\')">' +
-    '這張揀好了，放到包貨區' + (left ? '（還有 ' + left + ' 件沒點）' : '') + '</button>';
+  if(orderOnHold(o)){
+    const h = o.pickHold || {};
+    return '<div style="color:#e69138;font-weight:700;margin-bottom:8px;">⏸ 緩揀中：' + escapeHtml(h.reason || '') +
+        '<span class="hint" style="font-weight:400;margin-left:6px;">' + escapeHtml(h.at || '') + '　' + escapeHtml(h.by || '') + '</span></div>' +
+      '<p class="hint" style="margin:0 0 8px;">貨到了就逐件掃描或點卡片核驗，全部對了再按完成（完成時自動解除緩揀）。</p>' +
+      '<div class="row" style="gap:8px;"><button class="btn" style="flex:2;" onclick="markPickDone(\'' + no + '\')">' +
+        '核驗完成，放到包貨區' + (left ? '（還有 ' + left + ' 件沒點）' : '') + '</button>' +
+      '<button class="btn gray" style="flex:1;" onclick="pickSetHold(\'' + no + '\', false)">解除緩揀</button></div>';
+  }
+  return '<div class="row" style="gap:8px;"><button class="btn" style="flex:2;" onclick="markPickDone(\'' + no + '\')">' +
+    '這張揀好了，放到包貨區' + (left ? '（還有 ' + left + ' 件沒點）' : '') + '</button>' +
+    '<button class="btn gray" style="flex:1;" onclick="pickSetHold(\'' + no + '\', true)" title="找不到商品、等調撥到貨：先放著">⏸ 緩揀</button></div>';
 }
 
 // ---- 掃碼揀貨 ----
@@ -6627,6 +6677,127 @@ function handlePickScan(code){
 // 這個動作補上那個時間點，包貨端才看得出有幾張躺在包貨區等人包。
 // 刻意不改訂單狀態：狀態的權威在掃描出貨那條路徑，這裡只多記一個時間戳。
 function orderPickDone(o){ return !!String((o && o.pickDoneAt) || '').trim(); }
+function orderOnHold(o){ return !!(o && o.pickHold && !orderPickDone(o)); }
+
+// 「✅ 已揀完」「⏸ 緩揀中」兩個清單（待出貨、還沒結案的單才算）
+let pickStatusTab = '';
+function pickDoneOrders_(){ return pickableOrders().filter(orderPickDone); }
+function pickHoldOrders_(){ return pickableOrders().filter(orderOnHold); }
+function renderPickStatus_(){
+  const done = pickDoneOrders_(), held = pickHoldOrders_();
+  const dc = document.getElementById('pickDoneCount'), hc = document.getElementById('pickHoldCount');
+  if(!dc) return;
+  dc.textContent = done.length; hc.textContent = held.length;
+  document.getElementById('btnPickShowDone').className = 'btn sm' + (pickStatusTab === 'done' ? '' : ' gray');
+  document.getElementById('btnPickShowHold').className = 'btn sm' + (pickStatusTab === 'hold' ? '' : ' gray');
+  const box = document.getElementById('pickStatusList');
+  if(!pickStatusTab){ box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = '';
+  const list = pickStatusTab === 'done' ? done : held;
+  if(!list.length){
+    box.innerHTML = '<p class="hint" style="margin:0;">' + (pickStatusTab === 'done' ? '目前沒有已揀完、等包貨的訂單。' : '目前沒有緩揀中的訂單。') + '</p>';
+    return;
+  }
+  box.innerHTML = list.map(function(o){
+    const no = String(o.orderNo).replace(/'/g, "\\'");
+    const left = unpickedCount(o);
+    const waitT = (o.items || []).filter(function(it){ const a = itemAlloc(it); return a.pickQty <= 0 && a.transferQty > 0 && !it.picked; }).length;
+    const head = '<div style="font-weight:700;">' + escapeHtml(o.orderNo) + '<span class="hint" style="margin-left:8px;font-weight:400;">' +
+      escapeHtml(o.store || '') + '　' + escapeHtml(o.shipMethod || '') + '</span></div>';
+    if(pickStatusTab === 'done'){
+      return '<div class="card" style="padding:10px;margin-bottom:6px;">' + head +
+        '<div class="hint" style="margin:2px 0 6px;">✅ ' + escapeHtml(o.pickDoneAt || '') + '　' + escapeHtml(o.pickDoneBy || '') +
+          (left ? '　<span style="color:var(--danger);">（完成時還有 ' + left + ' 件沒點）</span>' : '') + '</div>' +
+        '<div class="row" style="gap:6px;"><button class="btn gray sm" onclick="pickOpenOrder(\'' + no + '\')">查看</button>' +
+        '<button class="btn gray sm" onclick="markPickDone(\'' + no + '\', true)">取消完成</button></div></div>';
+    }
+    const h = o.pickHold || {};
+    return '<div class="card" style="padding:10px;margin-bottom:6px;border-color:#e69138;">' + head +
+      '<div class="hint" style="margin:2px 0 2px;color:#e69138;">⏸ ' + escapeHtml(h.reason || '緩揀') + '</div>' +
+      '<div class="hint" style="margin:0 0 6px;">' + escapeHtml(h.at || '') + '　' + escapeHtml(h.by || '') +
+        '　文山還沒揀 ' + left + ' 件' + (waitT ? '、調撥未到 ' + waitT + ' 件' : '') + '</div>' +
+      '<div class="row" style="gap:6px;"><button class="btn sm" onclick="pickOpenOrder(\'' + no + '\')">調出來核驗</button>' +
+      '<button class="btn gray sm" onclick="pickSetHold(\'' + no + '\', false)">解除緩揀</button></div></div>';
+  }).join('');
+}
+// 從清單打開一張：切到單張模式、直接帶這張
+async function pickOpenOrder(orderNo){
+  const o = orders[orderNo];
+  if(!o) return;
+  if(orderNo !== pickCurrentOrder && !(await confirmLeaveOrder())) return;
+  if(pickMode !== 'single') setPickMode('single');
+  pickCurrentOrder = orderNo;
+  localStorage.setItem('ssz_pick_order', orderNo);
+  pickStatusTab = '';
+  renderPickList();
+  focusPickScan();
+  try{ document.getElementById('pickList').scrollIntoView({behavior: 'smooth', block: 'start'}); }catch(e){}
+}
+
+// ---- 緩揀 ----
+let _pickHoldResolve = null, _pickHoldReason = '';
+function pickAskHold_(o){
+  return new Promise(function(resolve){
+    _pickHoldResolve = resolve; _pickHoldReason = '';
+    const left = unpickedCount(o);
+    document.getElementById('pickHoldInfo').textContent = '訂單 ' + o.orderNo + (left ? '　文山還有 ' + left + ' 件沒揀' : '') + '　請選原因：';
+    document.getElementById('pickHoldNote').value = '';
+    document.getElementById('pickHoldOk').disabled = true;
+    document.querySelectorAll('#pickHoldReasons [data-hold-reason]').forEach(function(b){ b.className = 'btn gray sm'; });
+    document.getElementById('pickHoldMask').classList.add('show');
+  });
+}
+function pickHoldClose_(val){
+  document.getElementById('pickHoldMask').classList.remove('show');
+  const r = _pickHoldResolve; _pickHoldResolve = null;
+  if(r) r(val);
+}
+document.querySelectorAll('#pickHoldReasons [data-hold-reason]').forEach(function(b){
+  b.addEventListener('click', function(){
+    _pickHoldReason = b.getAttribute('data-hold-reason');
+    document.querySelectorAll('#pickHoldReasons [data-hold-reason]').forEach(function(x){ x.className = 'btn sm' + (x === b ? '' : ' gray'); });
+    document.getElementById('pickHoldOk').disabled = false;
+  });
+});
+document.getElementById('pickHoldCancel').addEventListener('click', function(){ pickHoldClose_(null); });
+document.getElementById('pickHoldOk').addEventListener('click', function(){
+  const note = document.getElementById('pickHoldNote').value.trim();
+  pickHoldClose_(_pickHoldReason + (note ? '：' + note : ''));
+});
+async function pickSetHold(orderNo, hold){
+  const o = orders[orderNo];
+  if(!o) return;
+  const staffSel = document.getElementById('pickStaffSelect');
+  const pickerId = staffSel ? staffSel.value : '';
+  if(!pickerId){ errorBeep(); flash('err','請先選擇揀貨人員','',1600); return; }
+  const staffObj = staff.find(function(x){ return x.id === pickerId; });
+  let reason = '';
+  if(hold){
+    reason = await pickAskHold_(o);
+    if(reason === null) return;
+  }
+  const time = new Date().toLocaleString('zh-TW');
+  const prev = o.pickHold || null, prevBatch = pickBatch.slice();
+  o.pickHold = hold ? {at: time, by: staffObj ? staffObj.name : pickerId, reason: reason} : null;
+  // 批次裡的單緩揀了就拿出這一批，這一批才收得了尾
+  if(hold && pickBatch.indexOf(orderNo) >= 0){ pickBatch = pickBatch.filter(function(n){ return n !== orderNo; }); saveJSON('ssz_pick_batch', pickBatch); }
+  saveOrdersCache_();
+  okBeep();
+  renderPickList();
+  flash('ok', hold ? '已緩揀' : '已解除緩揀', orderNo + (hold ? '　' + reason : '　可以再被抓進批次'), 1600);
+  if(!hasBackend()) return;
+  try{
+    const res = await apiPost('setPickHold', {orderNo: orderNo, hold: !!hold, reason: reason,
+      pickerId: pickerId, pickerName: staffObj ? staffObj.name : '', time: time});
+    if(res && res.ok === false) throw new Error(res.reason || res.error || '');
+  }catch(err){
+    o.pickHold = prev; pickBatch = prevBatch; saveJSON('ssz_pick_batch', pickBatch);
+    saveOrdersCache_();
+    renderPickList();
+    errorBeep();
+    flash('err', '緩揀沒有記錄下來', (/unknown action|還沒更新/i.test(String(err && err.message)) ? '後端還沒部署 .226' : '網路不通，請再按一次'), 2600);
+  }
+}
 
 // 這張單「文山要揀的」還有幾件沒點。調撥的品項不算——那些本來就不在文山，
 // 揀貨員找不到也不該算成他漏點。
@@ -6664,13 +6835,15 @@ async function markPickDone(orderNo, undo){
 
   const time = new Date().toLocaleString('zh-TW');
   // 樂觀更新：畫面先反應，失敗再退回。揀貨是連續動作，等網路會卡住現場。
-  const prevAt = o.pickDoneAt || '', prevBy = o.pickDoneBy || '';
+  const prevAt = o.pickDoneAt || '', prevBy = o.pickDoneBy || '', prevHold = o.pickHold || null;
   o.pickDoneAt = undo ? '' : time;
   o.pickDoneBy = undo ? '' : (staffObj ? staffObj.name : pickerId);
+  if(!undo) o.pickHold = null;
   saveOrdersCache_();
   okBeep();
   renderPickList();
   if(!undo) flash('ok','已標記揀貨完成', orderNo + '　可以放到包貨區了', 1600);
+  else flash('ok','已取消揀貨完成', orderNo + '　回到待揀', 1400);
 
   if(!hasBackend()) return;
   try{
@@ -6684,7 +6857,7 @@ async function markPickDone(orderNo, undo){
       pickerId: pickerId, pickerName: staffObj ? staffObj.name : '', time: time,
       unpicked: unpickedCount(o), transferPending: transferPending});
   }catch(err){
-    o.pickDoneAt = prevAt; o.pickDoneBy = prevBy;
+    o.pickDoneAt = prevAt; o.pickDoneBy = prevBy; o.pickHold = prevHold;
     saveOrdersCache_();
     renderPickList();
     errorBeep();
@@ -9133,11 +9306,23 @@ async function scanPickOrder(code){
   el.value = '';
   if(!code) return;
   if(operatorGate_(function(){ scanPickOrder(code); })) return;
-  const o = orders[code];
+  let o = orders[code];
   if(!o || o.status !== 'pending' || isManuallyClosed(o)){
-    errorBeep();
-    flash('err','找不到此訂單', `「${code}」不在待出貨清單中`, 1400);
-    return;
+    // 有些手機相機讀不出訂單條碼：打後幾碼（至少 3 碼）也找得到。只找待出貨的單。
+    const hits = (o && o.status === 'shipped') ? [] : pickFindOrders_(code);
+    if(hits.length > 1){
+      const chosen = await pickChooseOrder_(code, hits);
+      if(!chosen) return;
+      o = chosen;
+    }else if(hits.length === 1){
+      o = hits[0];
+    }else{
+      errorBeep();
+      flash('err', o && o.status === 'shipped' ? '此訂單已出貨' : '找不到此訂單',
+        `「${code}」不在待出貨清單中` + (code.length < 3 ? '（模糊查詢至少打 3 碼）' : ''), 1800);
+      return;
+    }
+    code = o.orderNo;
   }
   if(code !== pickCurrentOrder && !(await confirmLeaveOrder())) return;
   pickCurrentOrder = code;
@@ -9147,6 +9332,42 @@ async function scanPickOrder(code){
   focusPickScan();
 }
 wireScanInput(document.getElementById('pickOrderInput'), scanPickOrder);
+// 訂單號模糊查：先比「結尾」（打後 4 碼），沒有才比「包含」。不分大小寫。
+function pickFindOrders_(code){
+  const q = String(code || '').trim().toUpperCase();
+  if(q.length < 3) return [];
+  const list = pickableOrders();
+  let hits = list.filter(function(o){ return String(o.orderNo).toUpperCase().slice(-q.length) === q; });
+  if(!hits.length) hits = list.filter(function(o){ return String(o.orderNo).toUpperCase().indexOf(q) >= 0; });
+  return hits.sort(function(a, b){ return String(a.orderNo) < String(b.orderNo) ? -1 : 1; });
+}
+let _pickChooseResolve = null;
+function pickChooseOrder_(code, hits){
+  return new Promise(function(resolve){
+    _pickChooseResolve = resolve;
+    document.getElementById('pickChooseTitle').textContent = '「' + code + '」符合 ' + hits.length + ' 張，請選一張';
+    document.getElementById('pickChooseList').innerHTML = hits.map(function(o, i){
+      const n = (o.items || []).length;
+      const tag = orderOnHold(o) ? '　<span style="color:#e69138;">⏸ 緩揀中</span>' : (orderPickDone(o) ? '　<span style="color:var(--accent);">✅ 已揀完</span>' : '');
+      const no = String(o.orderNo), cut = Math.max(0, no.length - code.length);
+      return '<button type="button" class="btn gray block" data-pick-choose="' + i + '" style="text-align:left;margin-bottom:6px;">' +
+        '<div style="font-size:16px;">' + escapeHtml(no.slice(0, cut)) + '<b style="color:var(--blue);">' + escapeHtml(no.slice(cut)) + '</b>' + tag + '</div>' +
+        '<div class="hint" style="margin:2px 0 0;">' + escapeHtml(o.store || '') + '　' + escapeHtml(o.shipMethod || '') + '　' + escapeHtml(o.date || '') + '　' + n + ' 項</div></button>';
+    }).join('');
+    document.querySelectorAll('#pickChooseList [data-pick-choose]').forEach(function(b){
+      b.addEventListener('click', function(){ pickChooseDone_(hits[Number(b.getAttribute('data-pick-choose'))]); });
+    });
+    document.getElementById('pickChooseMask').classList.add('show');
+  });
+}
+function pickChooseDone_(o){
+  document.getElementById('pickChooseMask').classList.remove('show');
+  const r = _pickChooseResolve; _pickChooseResolve = null;
+  if(r) r(o || null);
+}
+document.getElementById('pickChooseCancel').addEventListener('click', function(){ pickChooseDone_(null); });
+document.getElementById('btnPickShowDone').addEventListener('click', function(){ pickStatusTab = pickStatusTab === 'done' ? '' : 'done'; renderPickStatus_(); });
+document.getElementById('btnPickShowHold').addEventListener('click', function(){ pickStatusTab = pickStatusTab === 'hold' ? '' : 'hold'; renderPickStatus_(); });
 document.getElementById('btnPickClearOrder').addEventListener('click', async ()=>{
   if(!(await confirmLeaveOrder())) return;
   pickCurrentOrder = '';

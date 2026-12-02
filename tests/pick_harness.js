@@ -71,7 +71,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(process.argv[2],'utf8')
   + "\n;globalThis.__x = {ORDERS_HEADER, HEADER_LABELS, SHEET_ORDERS, SHEET_PICKLOG, PICKLOG_HEADER, statusToText, PICKLOG_TEXTFINDER_MIN_ROWS,"
-  + " markPickedBatch, markPickDone, countPickEvents_, readOrderRows, diagnosePickTransfer, orderIndexCacheClear_};\n",
+  + " markPickedBatch, markPickDone, countPickEvents_, readOrderRows, diagnosePickTransfer, orderIndexCacheClear_, setPickHold, getState, PICK_HOLD_KEY};\n",
   sandbox, { filename:'Code.gs' });
 const X = sandbox.__x;
 
@@ -163,6 +163,26 @@ ck('成功', r.ok === true, r);
 ck('差異明細有算到取消 1 次、掃錯 1 次', r.差異明細 === '取消揀貨 1 次；掃到不屬於此單 1 次', r.差異明細);
 rows = X.readOrderRows();
 ck('訂單上記了揀貨完成時間與人', rows[5].pickDoneAt === '2026/11/17 上午10:00:00' && rows[5].pickDoneBy === '甲', rows[5]);
+
+console.log('\n【緩揀】存在已揀品項 JSON 裡，點件不會洗掉、完成時自動解除');
+buildOrders(20); buildPickLog([]);
+r = X.setPickHold({orderNo:'N7', hold:true, reason:'等調撥到貨：B 從總倉調', pickerId:'S1', pickerName:'甲', time:'2026/12/2 上午9:10:00'});
+ck('緩揀成功', r.ok === true && r.pickHold && r.pickHold.reason === '等調撥到貨：B 從總倉調', r);
+X.markPickedBatch([{orderNo:'N7', sku:'A', action:'pick', pickerId:'S1', pickerName:'甲', time:'2026/12/2 上午9:11:00'}]);
+let st = X.getState({lean:true}).orders['N7'];
+ck('點件之後緩揀還在；A 已揀', st.pickHold && st.pickHold.reason === '等調撥到貨：B 從總倉調' && st.pickHold.by === '甲' && st.items.find(i => i.sku === 'A').picked === true, st);
+ck('別張單沒有緩揀', !X.getState({lean:true}).orders['N6'].pickHold);
+let lg = SHEETS[X.SHEET_PICKLOG]._rows.slice(1).map(x => x[PH.indexOf('action')] + ':' + x[PH.indexOf('differenceDetails')]);
+ck('揀貨紀錄記了「緩揀」與原因', lg.indexOf('緩揀:等調撥到貨：B 從總倉調') >= 0, lg);
+r = X.markPickDone({orderNo:'N7', pickerId:'S1', pickerName:'甲', time:'2026/12/2 下午2:00:00', unpicked:0, transferPending:0});
+st = X.getState({lean:true}).orders['N7'];
+ck('按完成：緩揀自動解除、A 仍是已揀', r.holdCleared === true && !st.pickHold && st.pickDoneAt && st.items.find(i => i.sku === 'A').picked === true, st);
+X.setPickHold({orderNo:'N8', hold:true, reason:'找不到商品', pickerName:'乙'});
+X.setPickHold({orderNo:'N8', hold:false, pickerName:'乙'});
+ck('解除緩揀', !X.getState({lean:true}).orders['N8'].pickHold);
+ck('只有緩揀沒點件：不會寫揀貨開始時間', (() => { X.setPickHold({orderNo:'N9', hold:true, reason:'x'}); X.markPickedBatch([{orderNo:'N9', sku:'A', action:'unpick', time:'t'}]);
+  return !String(X.readOrderRows().find(o => o.orderNo === 'N9').pickStartAt || '').trim(); })());
+ck('找不到的單回 not_found', X.setPickHold({orderNo:'NOPE', hold:true}).reason === 'not_found');
 
 console.log('\n【診斷】只讀，跑得完，兩種算法一致，樣本挑還在訂單表裡的');
 buildOrders(30); buildPickLog([['N3','揀貨'],['N3','取消揀貨'],['ARCHIVED-1','揀貨']]);   // 最後一筆是已歸檔的單
