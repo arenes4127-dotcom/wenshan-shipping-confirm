@@ -63,14 +63,14 @@ const _srv = http.createServer((q, r) => {
   ck('不分大小寫：xyz5678 → 2612015XYZ5678', await pg.evaluate(() => pickCurrentOrder) === '2612015XYZ5678');
   await scanOrder('9999');
   r = await pg.evaluate(() => ({cur: pickCurrentOrder, flash: document.body.innerText.indexOf('找不到此訂單') >= 0}));
-  ck('已出貨的單不會被模糊查到', r.cur === '' && r.flash, r);
+  ck('已出貨的單不會被模糊查到（原本那張留著）', r.cur === '2612015XYZ5678' && r.flash, r);
   await scanOrder('12');
-  ck('少於 3 碼不做模糊查', await pg.evaluate(() => pickCurrentOrder) === '');
+  ck('少於 3 碼不做模糊查', await pg.evaluate(() => pickCurrentOrder) === '2612015XYZ5678');
 
-  console.log('\n【一頁式】選好訂單後訂單號那格收起來；在商品框掃別張的訂單號就換單');
+  console.log('\n【一頁式】訂單號那格一直在；在商品框掃別張的訂單號也會換單');
   await scanOrder('xyz5678');
   r = await pg.evaluate(() => ({box: document.getElementById('pickSingleBox').style.display, clr: document.getElementById('btnPickClearOrder').style.display}));
-  ck('有訂單：訂單號那格收起來、出現「換一張」', r.box === 'none' && r.clr === '', r);
+  ck('有訂單：訂單號那格還在（可以直接掃下一張、打後 4 碼）、出現「換一張」', r.box === '' && r.clr === '', r);
   await pg.fill('#pickBarcodeInput', '2612015ABC1234'); await pg.press('#pickBarcodeInput', 'Enter'); await okLeave();
   ck('商品框掃到另一張的訂單號 → 換成那張', await pg.evaluate(() => pickCurrentOrder) === '2612015ABC1234');
   await pg.click('#btnPickClearOrder'); await okLeave();

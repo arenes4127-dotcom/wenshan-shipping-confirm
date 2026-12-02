@@ -1714,7 +1714,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.6';
+const FRONTEND_VERSION = '2026-12-02.7';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3168,7 +3168,7 @@ function setPickMode(mode){
   pickMode = mode;
   localStorage.setItem('ssz_pick_mode', mode);
   pickSortView = false;
-  document.getElementById('pickSingleBox').style.display = (mode==='single' && !pickCurrentOrder) ? '' : 'none';
+  document.getElementById('pickSingleBox').style.display = mode==='single' ? '' : 'none';
   document.getElementById('pickBatchBox').style.display  = mode==='batch'  ? '' : 'none';
   document.getElementById('btnModeSingle').className = 'btn sm' + (mode==='single'?'':' gray');
   document.getElementById('btnModeBatch').className  = 'btn sm' + (mode==='batch' ?'':' gray');
@@ -3266,9 +3266,9 @@ function renderPickList(){
 
   const clr = document.getElementById('btnPickClearOrder');
   if(clr) clr.style.display = (pickMode === 'single' && pickCurrentOrder) ? '' : 'none';
-  // 一頁式：單張模式選好訂單後，訂單號那格收起來（按「換一張」再出現；直接掃別張的訂單號也會換）
+  // 訂單號那格在單張模式一直留著（現場反映「訂單掃描、查詢不見了」）；在商品框掃到別張的訂單號也一樣會換單
   const sbox = document.getElementById('pickSingleBox');
-  if(sbox) sbox.style.display = (pickMode === 'single' && !pickCurrentOrder) ? '' : 'none';
+  if(sbox) sbox.style.display = pickMode === 'single' ? '' : 'none';
   if(pickMode==='single' && !pickCurrentOrder){
     summary.textContent = '掃描一張訂單號開始揀貨';
     container.innerHTML = '<div class="card"><p class="hint">還沒選訂單。掃描或輸入訂單號之後，會依走動順序列出這張訂單的品項。</p></div>';
