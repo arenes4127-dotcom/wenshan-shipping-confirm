@@ -480,6 +480,12 @@
     font-weight:900; line-height:1.08; word-break:break-all; color:#000; }
   .qr-cell .qr-cap{ font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; font-size:9pt;
     color:#000; margin-top:2.5mm; letter-spacing:.05em; }
+  /* 熱感 10×10 一張兩個：上下各 100×50mm，中間虛線剪開 */
+  .qr-sheet.th{ width:100mm; height:100mm; grid-template-columns:100mm; grid-template-rows:50mm 50mm; }
+  .qr-sheet.th .qr-cell{ width:100mm; height:50mm; padding:4mm 5mm; gap:4mm; }
+  .qr-sheet.th .qr-cell svg{ width:42mm; height:42mm; }
+  .qr-sheet.th .qr-cell.cut + .qr-cell{ border-top:0.3mm dashed #888; }
+  .qr-sheet.th .qr-cell.cut{ outline:none; }
   /* ---- 商品條碼板 ---- */
   .lbl-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
   .lbl-tabs button.on{background:var(--accent,#3c78d8);color:var(--on-color);border-color:transparent;}
@@ -858,8 +864,12 @@
   <div class="confirm-mask" id="qrMask">
     <div class="confirm-box">
       <h3>產生儲位 QR 標籤</h3>
-      <p class="hint" style="margin-top:0;">A4 一張 10 格（每格 105×59.4mm）。下面的清單一行一個儲位，
-        可以整區加入，也可以自己打或修改。掃這張標籤就等於輸入這個儲位。</p>
+      <p class="hint" style="margin-top:0;">下面的清單一行一個儲位，可以整區加入，也可以自己打或修改。掃這張標籤就等於輸入這個儲位。</p>
+      <label class="field" style="margin-bottom:8px;"><span>紙張</span>
+        <select id="qrPaper">
+          <option value="a4">A4 標籤紙：一張 10 格（每格 105×59.4mm）</option>
+          <option value="th">熱感標籤機 10×10：一張印 2 個儲位（上下各半，剪開用）</option>
+        </select></label>
       <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px;">
         <label class="field" style="flex:1.3;min-width:110px;margin-bottom:0;"><span>區</span><select id="qrZone"></select></label>
         <label class="field" id="qrFromField" style="flex:1;min-width:80px;margin-bottom:0;"><span>從第幾格</span><select id="qrFrom"></select></label>
@@ -1714,7 +1724,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.9';
+const FRONTEND_VERSION = '2026-12-02.10';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -5592,11 +5602,25 @@ function qrListValues(){
   });
   return out;
 }
+function qrPaper_(){ const el = document.getElementById('qrPaper'); return el && el.value === 'th' ? 'th' : 'a4'; }
+function qrPerSheet_(){ return qrPaper_() === 'th' ? 2 : 10; }
+// 「從第幾格開始」的選項跟著紙張：A4 是 1～10，熱感一張兩個就只有 1～2
+function qrSyncPaper_(){
+  const per = qrPerSheet_(), st = document.getElementById('qrStart');
+  if(st.options.length !== per){
+    const keep = st.value;
+    let h = ''; for(let i = 1; i <= per; i++) h += '<option value="' + i + '">' + i + (per === 2 ? (i === 1 ? '（上半）' : '（下半）') : '') + '</option>';
+    st.innerHTML = h;
+    st.value = (keep && Number(keep) <= per) ? keep : '1';
+  }
+  try{ localStorage.setItem('ssz_qr_paper', qrPaper_()); }catch(e){}
+  qrUpdateStat();
+}
 function qrUpdateStat(){
-  const n = qrListValues().length;
+  const n = qrListValues().length, per = qrPerSheet_();
   const start = parseInt(document.getElementById('qrStart').value, 10) || 1;
-  const pages = n ? Math.ceil((n + start - 1) / 10) : 0;
-  document.getElementById('qrStat').textContent = n ? ('共 ' + n + ' 張標籤，' + pages + ' 頁 A4') : '清單是空的';
+  const pages = n ? Math.ceil((n + start - 1) / per) : 0;
+  document.getElementById('qrStat').textContent = n ? ('共 ' + n + ' 個儲位，' + (per === 2 ? pages + ' 張熱感標籤（10×10，剪成 ' + (pages * 2) + ' 張）' : pages + ' 頁 A4')) : '清單是空的';
 }
 function qrAppend(list){
   const cur = qrListValues();
@@ -5699,23 +5723,20 @@ function qrAddKnown(){
 async function openQrGen(){
   if(hasBackend()){ try{ await loadLocVocab(); }catch(e){} }
   qrFillZones();
-  const st = document.getElementById('qrStart');
-  if(!st.options.length){
-    let h = ''; for(let i = 1; i <= 10; i++) h += '<option value="' + i + '">' + i + '</option>';
-    st.innerHTML = h;
-  }
-  qrUpdateStat();
+  try{ const pp = localStorage.getItem('ssz_qr_paper'); if(pp === 'th' || pp === 'a4') document.getElementById('qrPaper').value = pp; }catch(e){}
+  qrSyncPaper_();
   document.getElementById('qrMask').classList.add('show');
 }
 
-function qrBuildSheets(list, startCell, cutLine){
+function qrBuildSheets(list, startCell, cutLine, paper){
+  const per = paper === 'th' ? 2 : 10;
   const cells = [];
   for(let i = 1; i < startCell; i++) cells.push(null);      // 標籤紙前面幾格已經用掉了，空著
   list.forEach(function(loc){ cells.push(loc); });
   let html = '';
-  for(let p = 0; p < cells.length; p += 10){
-    html += '<div class="qr-sheet">';
-    for(let i = p; i < p + 10; i++){
+  for(let p = 0; p < cells.length; p += per){
+    html += '<div class="qr-sheet' + (paper === 'th' ? ' th' : '') + '">';
+    for(let i = p; i < p + per; i++){
       const loc = cells[i];
       if(!loc){ html += '<div class="qr-cell"></div>'; continue; }
       html += '<div class="qr-cell' + (cutLine ? ' cut' : '') + '">' + qrSvg(locQrEncode(loc)) +
@@ -5742,11 +5763,12 @@ async function qrPrint(){
     area.setAttribute('aria-hidden', 'true');
     document.body.appendChild(area);
   }
-  area.innerHTML = qrBuildSheets(list, start, document.getElementById('qrCutLine').checked);
+  const paper = qrPaper_();
+  area.innerHTML = qrBuildSheets(list, start, document.getElementById('qrCutLine').checked, paper);
   // 紙張設定只在印標籤的這一刻套用，印完就拿掉，不影響這個頁面其他地方的列印。
   const st = document.createElement('style');
   st.id = 'qrPageStyle';
-  st.textContent = '@page{ size:A4 portrait; margin:0; }';
+  st.textContent = paper === 'th' ? '@page{ size:100mm 100mm; margin:0; }' : '@page{ size:A4 portrait; margin:0; }';
   document.head.appendChild(st);
   document.body.classList.add('printing-qr');
   const cleanup = function(){
@@ -9486,6 +9508,7 @@ document.getElementById('qrAddGrid').addEventListener('click', qrAddGrid);
 document.getElementById('qrAddKnown').addEventListener('click', qrAddKnown);
 document.getElementById('qrList').addEventListener('input', qrUpdateStat);
 document.getElementById('qrStart').addEventListener('change', qrUpdateStat);
+document.getElementById('qrPaper').addEventListener('change', qrSyncPaper_);
 document.getElementById('qrClear').addEventListener('click', function(){ document.getElementById('qrList').value = ''; qrUpdateStat(); });
 document.getElementById('qrClose').addEventListener('click', function(){ document.getElementById('qrMask').classList.remove('show'); });
 document.getElementById('btnLabelGen').addEventListener('click', openLabelGen);

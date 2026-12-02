@@ -194,6 +194,38 @@ const outDir = process.argv[2] || null;
   r = await pg.evaluate(() => ({ cls: document.body.classList.contains('printing-qr'), st: !!document.getElementById('qrPageStyle'),
     html: document.getElementById('qrPrintArea').innerHTML.length }));
   ck('印完之後紙張設定與版面都收乾淨', !r.cls && !r.st && r.html === 0, r);
+
+  console.log('\n【熱感標籤機 10×10】一張印兩個儲位');
+  await pg.selectOption('#qrPaper', 'th');
+  r = await pg.evaluate(() => ({opts: document.getElementById('qrStart').options.length, stat: document.getElementById('qrStat').textContent, saved: localStorage.getItem('ssz_qr_paper')}));
+  ck('從第幾格變成 1～2（上半／下半）、6 個儲位要 3 張、記住選擇', r.opts === 2 && /3 張熱感標籤/.test(r.stat) && r.saved === 'th', r);
+  await pg.evaluate(() => { window.__printed = 0; });
+  await pg.click('#qrPrint');
+  await pg.waitForFunction(() => window.__printed === 1);
+  await pg.emulateMedia({ media: 'print' });
+  r = await pg.evaluate(() => {
+    const mm = v => +(v * 25.4 / 96).toFixed(1);
+    const sh = document.querySelectorAll('#qrPrintArea .qr-sheet.th'), c = document.querySelector('#qrPrintArea .qr-sheet.th .qr-cell').getBoundingClientRect();
+    const s = sh[0].getBoundingClientRect(), q = document.querySelector('#qrPrintArea .qr-sheet.th svg').getBoundingClientRect();
+    const over = Array.from(document.querySelectorAll('#qrPrintArea .qr-cell')).filter(el => el.scrollWidth > el.clientWidth + 1).length;
+    return {sheets: sh.length, cells: document.querySelectorAll('#qrPrintArea .qr-cell').length, sw: mm(s.width), shh: mm(s.height), cw: mm(c.width), ch: mm(c.height), qr: mm(q.width), over,
+      page: document.getElementById('qrPageStyle').textContent,
+      names: Array.from(document.querySelectorAll('#qrPrintArea .qr-name')).map(e => e.textContent)};
+  });
+  console.log('   熱感：整張', r.sw, '×', r.shh, 'mm，每個', r.cw, '×', r.ch, 'mm，QR', r.qr, 'mm');
+  ck('6 個儲位 → 3 張 10×10、每張上下兩個 100×50', r.sheets === 3 && r.cells === 6 && Math.abs(r.sw - 100) < 0.3 && Math.abs(r.shh - 100) < 0.3 && Math.abs(r.cw - 100) < 0.3 && Math.abs(r.ch - 50) < 0.3, r);
+  ck('頁面大小 100mm×100mm、名稱沒超出', /100mm 100mm/.test(r.page) && r.over === 0, r);
+  ck('順序照清單', r.names.join(',') === 'A01-1,A01-2,A04-3,門口棧板,C06-2上,ZZ99-9', r.names);
+  const pdf2 = await pg.pdf({ preferCSSPageSize: true, printBackground: true });
+  const t2 = pdf2.toString('latin1');
+  const pages2 = (t2.match(/\/Type\s*\/Page[^s]/g) || []).length;
+  const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/.exec(t2);
+  ck('PDF 3 頁、每頁 100×100mm', pages2 === 3 && box && Math.abs(Number(box[1]) - 283.46) < 1.5 && Math.abs(Number(box[2]) - 283.46) < 1.5, {pages2, box: box && box.slice(1)});
+  if(outDir) fs.writeFileSync(path.join(outDir, '儲位QR標籤_熱感半張.pdf'), pdf2);
+  await pg.emulateMedia({ media: 'screen' });
+  await pg.selectOption('#qrStart', '2');
+  ck('從下半開始：6 個要 4 張', /4 張熱感標籤/.test(await pg.textContent('#qrStat')), await pg.textContent('#qrStat'));
+  await pg.selectOption('#qrPaper', 'a4');
   await pg.click('#qrClose');
 
   console.log('\n【掃儲位標籤】清單有商品 → 帶入新儲位');
