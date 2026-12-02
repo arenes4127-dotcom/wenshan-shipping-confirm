@@ -146,6 +146,12 @@
   .pk-icon{flex:none;font-size:16px;padding:6px 10px;}
   .pk-chk{flex:none;display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);white-space:nowrap;}
   .pk-chk input{width:auto;margin:0;}
+  /* 已揀的卡片：反色（底色和字色對調）、排在最下面，一眼分得出揀了沒，也還點得回來 */
+  .card.pk-done{background:var(--text);border-color:var(--text);color:var(--bg);}
+  .card.pk-done .hint, .card.pk-done .spec-text, .card.pk-done b, .card.pk-done div{color:var(--bg);}
+  .card.pk-done .sku-badge{background:transparent;border-color:var(--bg);color:var(--bg);}
+  .card.pk-done .btn.gray{background:transparent;color:var(--bg);border-color:var(--bg);}
+  .pk-done-tag{font-size:13px;font-weight:800;margin-bottom:4px;}
   .pk-qty{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:4px 0;}
   .pk-qty .btn{min-width:38px;font-size:18px;padding:4px 8px;}
   .pk-qty b{font-size:16px;min-width:44px;text-align:center;}
@@ -1310,7 +1316,7 @@
         <div class="pk-row" style="margin-top:8px;">
           <button class="btn gray sm" id="btnPickShowDone" style="flex:1;">✅ 已揀完 <b id="pickDoneCount">0</b></button>
           <button class="btn gray sm" id="btnPickShowHold" style="flex:1;">⏸ 緩揀中 <b id="pickHoldCount">0</b></button>
-          <label class="pk-chk"><input type="checkbox" id="pickHideDone" checked> 隱藏已揀</label>
+          <label class="pk-chk" title="整張（整批）都揀齊後，清單收起來"><input type="checkbox" id="pickHideDone" checked> 揀完收起</label>
         </div>
         <div id="pickStatusList" style="display:none;margin-top:8px;"></div>
       </div>
@@ -1708,7 +1714,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.4';
+const FRONTEND_VERSION = '2026-12-02.5';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3301,7 +3307,10 @@ function renderPickList(){
   const zoneHidden = zoneAll - rows.length;
 
   const total = rows.length, done = rows.filter(r=>r.picked).length;
-  if(hideDone && !pickSortView) rows = rows.filter(r=>!r.picked);
+  // 揀好的不再藏起來：反色、排到最下面，還看得到、點得回來。
+  // 「揀完收起」打勾時，整張（整批）都揀齊了清單才收起來。
+  const allDone = total > 0 && done === total;
+  if(hideDone && !pickSortView && allDone) rows = [];
 
   const noteOrders = scope.filter(function(o){ return String(o.specialNote||'').trim(); });
   summary.textContent = (pickMode==='single'
@@ -3333,10 +3342,19 @@ function renderPickList(){
     return;
   }
 
-  rows.sort(function(a,b){ return locationSortKey(a.location) < locationSortKey(b.location) ? -1 : 1; });
-  let html = '', lastLoc = null;
+  rows.sort(function(a,b){
+    if(!!a.picked !== !!b.picked) return a.picked ? 1 : -1;   // 已揀的沉到最下面
+    return locationSortKey(a.location) < locationSortKey(b.location) ? -1 : 1;
+  });
+  let html = '', lastLoc = null, doneHead = false;
   rows.forEach(function(r){
-    if(r.location !== lastLoc){
+    if(r.picked && !doneHead){
+      doneHead = true; lastLoc = null;
+      html += '<div class="section-label" style="margin-top:20px;">✅ 已揀 ' + done + ' 項（點卡片可以改回沒揀）</div>';
+    }
+    if(r.picked){
+      // 已揀區不分儲位標題，儲位改成卡片上的小標
+    }else if(r.location !== lastLoc){
       lastLoc = r.location;
       // 同一件商品可能放在兩個地方（儲位欄用「、」串）。第一個是揀貨路線用的主位置，
       // 其餘的照樣列出來——架上沒貨時，知道「另一個地方也有」就不用整倉亂找。
@@ -3354,11 +3372,12 @@ function renderPickList(){
     const orderTag = pickMode==='batch' ? '　<b style="color:var(--blue);">' + escapeHtml(r.orderNo) + '</b>' : '';
     const partial = !r.picked && r.pq > 0;
     const qn = String(r.orderNo).replace(/'/g, "\\'"), qs = String(r.sku).replace(/'/g, "\\'");
-    html += '<div class="card" style="padding:12px;margin-bottom:8px;' + (r.picked?'opacity:.5;':'') + (partial ? 'border:2px solid var(--orange);' : '') + '"' +
+    html += '<div class="card' + (r.picked ? ' pk-done' : '') + '" style="padding:12px;margin-bottom:8px;' + (partial ? 'border:2px solid var(--orange);' : '') + '"' +
       ' onclick="togglePick(\'' + escapeHtml(r.orderNo) + '\',\'' + escapeHtml(r.sku) + '\')">' +
       '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">' +
         thumbHtml(r.sku, r.baseName) +
-        '<div style="flex:1;min-width:0;' + (r.picked?'text-decoration:line-through;':'') + '">' +
+        '<div style="flex:1;min-width:0;">' +
+          (r.picked ? '<div class="pk-done-tag">✅ 已揀' + (r.location ? '　' + escapeHtml(parseLocList(r.location).list[0] || r.location) : '') + '</div>' : '') +
           // 由上而下：貨號 → 規格 → 品名 → 賣場/訂單號。
           // 前兩項才是「拿對東西」要看的，品名長又常常好幾款共用開頭，擺在第三行。
           '<div class="sku-badge">' + escapeHtml(r.sku) + '</div>' +

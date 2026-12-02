@@ -166,6 +166,28 @@ const _srv = http.createServer((q, r) => {
   r = await pg.evaluate(() => orders['2612018MANY003']);
   ck('貨補到了按＋揀齊：自動完成、緩揀解除', !!r.pickDoneAt && !r.pickHold, {at: r.pickDoneAt, hold: r.pickHold});
 
+  console.log('\n【點選確認的不消失】反色排到最下面，整張揀完才收起來');
+  await pg.check('#pickHideDone');
+  await pg.evaluate(() => {
+    orders['2612019TAP0003'] = {orderNo: '2612019TAP0003', status: 'pending', store: 'F店', shipMethod: '宅配',
+      items: ['T1', 'T2', 'T3'].map((k, i) => ({sku: k, baseName: '品' + k, qty: 1, location: 'F0' + (i + 1) + '-1', stockWs: '3'}))};
+  });
+  await scanOrder('TAP0003');
+  await pg.click('#pickList .card:has-text("T1")');
+  await pg.waitForTimeout(150);
+  r = await pg.evaluate(() => { const cards = Array.from(document.querySelectorAll('#pickList .card[onclick*="togglePick"]'));
+    return {order: cards.map(c => c.querySelector('.sku-badge').textContent), done: cards.map(c => c.classList.contains('pk-done')),
+      tag: (document.querySelector('#pickList .pk-done .pk-done-tag') || {}).textContent, head: document.getElementById('pickList').innerText.indexOf('已揀 1 項') >= 0}; });
+  ck('點了 T1：沒消失，排到最下面、反色', JSON.stringify(r.order) === '["T2","T3","T1"]' && JSON.stringify(r.done) === '[false,false,true]', r);
+  ck('已揀區有標題、卡片標「✅ 已揀　F01-1」', r.head && r.tag === '✅ 已揀　F01-1', r);
+  await pg.click('#pickList .card.pk-done:has-text("T1")');
+  await pg.waitForTimeout(150);
+  ck('點反色的卡片：改回沒揀、回到原位', await pg.evaluate(() => !document.querySelector('#pickList .pk-done') && !orders['2612019TAP0003'].items[0].picked));
+  for(const k of ['T1', 'T2', 'T3']){ await pg.click('#pickList .card:not(.pk-done):has-text("' + k + '")'); await pg.waitForTimeout(120); }
+  await pg.waitForTimeout(150);
+  r = await pg.evaluate(() => ({cards: document.querySelectorAll('#pickList .card[onclick*="togglePick"]').length, txt: document.getElementById('pickList').innerText, at: orders['2612019TAP0003'].pickDoneAt}));
+  ck('三件都點完：自動完成、清單收起來', r.cards === 0 && /都揀完了/.test(r.txt) && !!r.at, r);
+
   console.log('\n【緩揀送不出去】退回原狀');
   await pg.evaluate(() => { window.rawApiPost = async (action) => { if(action === 'setPickHold') throw new Error('Failed to fetch'); return {ok: true}; }; });
   await scanOrder('2612016QQQ5678');
