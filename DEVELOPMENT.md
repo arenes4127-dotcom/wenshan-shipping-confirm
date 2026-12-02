@@ -68,6 +68,7 @@
 | 文山出貨確認系統-後端 | `1ogk_Yvg...` | 本系統的主資料庫，Apps Script 綁在這上面 | ✅ 完全擁有 |
 | 文山核對 工作區 | `1vCCJS_iHZDUnoFFjnqiT-ZySwCoKFxx4HXRwqrmtVmU` | 使用者原生業務表（文山出貨V2／國際碼） | ❌ **唯讀，使用者交代不可修改** |
 | 文山出貨 工作區 | `1wMrjppENakDhT354VJ6-W7txoG9FSwYR2OjMzPRl2KQ` | 「調撥驗收」鏡射目標 | ⚠️ 破例可寫，僅限該分頁 |
+| 文山出貨資料（舊揀貨系統） | `14pIz63eSCutMgmufNdpfWQHPfVbWCc5bxAFhA7YLt88` | 「出貨訂單資料」撿貨人回寫；「舊系統已揀」讀取 | ⚠️ 破例可寫，僅限該分頁 AA（撿貨人）、AB（撿貨時間）兩欄；預設關閉，後端選單「舊揀貨系統回寫」開關 |
 | 規格選項_圖片_貨號對應_四賣場總表 | `1DeqU2CnmM1XL-J3IudjDzc8OmMuv7Bqz` | ODM／蝦皮商品規格、價格、圖片來源 | ✅ |
 | 文山核對 資料夾 | `1quwo_65K5YQMZtuLD-vkheg-g97kYond` | 上述檔案所在；也放 `index.html` 離線備援副本 | ✅ |
 

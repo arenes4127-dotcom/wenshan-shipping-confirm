@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-02.228';
+const BACKEND_VERSION = '2026-12-02.229';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -337,6 +337,7 @@ const ONE_TIME_SETUP_FUNCTIONS = {
   autoSyncOrders_: () => autoSyncOrders_(),
   backupAndClearShippingLog_: () => backupAndClearShippingLog_(),
   installAutomationTriggers_: () => installAutomationTriggers_(),
+  legacyPickPreview_: () => legacyPickSyncAll_(true),
   setupOrderManualCloseDropdown_: () => setupOrderManualCloseDropdown_(),
   setupOrderSheetColors: () => setupOrderSheetColors(),
   setupDashboardSheet_: () => setupDashboardSheet_(),
@@ -975,6 +976,7 @@ function getState(opts){
   const lean = !!(opts && opts.lean);
   const orderRows = readOrderRows();
   const orders = {};
+  const legacySeen = legacySeenCached_();   // 舊揀貨系統已揀（只讀快取，見 legacyPickSyncAll_）
   orderRows.forEach(r=>{
     // 註：findItemBySku()（隨手從任何訂單找品名來顯示）因此找不到已出貨訂單的品項。
     // 那只影響顯示，而且它的呼叫端 findItemNameBySku 本來就寫著「都找不到就回空字串，
@@ -1022,6 +1024,10 @@ function getState(opts){
           else it.picked = true;
           it.pickedBy = hit.by || ''; it.pickedAt = hit.at || '';
         }
+      });
+      orders[r.orderNo].items.forEach(it=>{
+        const lp = legacySeen[legacyKey_(r.orderNo, it.sku)];
+        if(lp) it.legacyPicker = lp;
       });
       if(picked[PICK_HOLD_KEY]){
         const h = picked[PICK_HOLD_KEY];
@@ -3197,7 +3203,7 @@ function installAutomationTriggers_(){
   const handlerNames = ['autoSyncOrders_', 'backupAndClearShippingLog_', 'archiveShippedOrders_',
     'syncNativeOrderSheet_', 'hourlySync_', 'dailyMaintenance_', 'releaseStaleClaims_',
     'syncMissingLocationRowsDaily_', 'mirrorTransferScheduled_', 'importProductImages_',
-    'warmLocCaches_'];
+    'warmLocCaches_', 'legacyPickSyncScheduled_'];
   ScriptApp.getProjectTriggers().forEach(t=>{
     if(handlerNames.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
@@ -3240,6 +3246,8 @@ function installAutomationTriggers_(){
   // 儲位快取預熱：15 分鐘跑一次，快取時效 30 分鐘，使用者永遠踩不到冷的那次
   // （冷 2,887ms vs 熱 47ms）。這支不拿全域寫入鎖，只讀表寫快取。
   ScriptApp.newTrigger('warmLocCaches_').timeBased().everyMinutes(15).create();
+  // 舊揀貨系統回寫＋「舊系統已揀」快取：5 分鐘一輪（關閉回寫時只讀不寫）。不拿全域寫入鎖。
+  ScriptApp.newTrigger('legacyPickSyncScheduled_').timeBased().everyMinutes(5).create();
 
   // 商品主圖對照：使用者反映蝦皮商品每週都會有新品上架／規格變動，圖片對照原本
   // 完全沒有排程、只能靠人手動叫我重跑，現場才會發現「有些款式上錯顏色」都是
@@ -3440,7 +3448,351 @@ function markPickedBatch(ops){
     logSh.getRange(start, 1, logRows.length, PICKLOG_HEADER.length)
          .setValues(logRows.map(o=> PICKLOG_HEADER.map(h=> o[h])));
   }
+  // 舊揀貨系統回寫：放鎖之後才做（開外部試算表要半秒以上，不能讓別人等）。
+  // 只帶這一批動到的訂單，不整張掃；漏掉的由 5 分鐘一次的排程補。
+  if(applied && legacyPickMode_() === 'on'){
+    const batch = {};
+    Object.keys(touched).forEach(function(no){
+      batch[no] = {picked: touched[no], items: safeParse(byOrderNo[no].itemsJson, [])};
+    });
+    runAfterLock_(function(){ legacyPickSyncOrders_(batch); });
+  }
   return {ok:true, 處理筆數: applied, 找不到訂單: notFound};
+}
+
+// ---------------- 舊揀貨系統回寫（文山出貨資料 → 出貨訂單資料 的 AA／AB） ----------------
+// 舊系統（文山揀貨系統 v10.1，綁在「文山出貨資料」那本）判斷一件揀了沒，只看「出貨訂單資料」
+// 的 AA（撿貨人）有沒有名字；按的時候 AA 寫名字、AB 寫當下時間（Date）。V2 的 AA 也是用
+// 「訂單＋品號」從那一欄繞回來的，每天的「同步到撿貨系統」靠這一圈保住撿貨人。
+// 所以我們只要照它自己的寫法填這兩格，舊系統、V2、同步就都跟有人在舊系統按了一樣。
+//
+// 使用者同意的例外寫入，規則（每一條都是為了「不影響舊系統」）：
+//   1. 只寫 AA、AB 兩格。不碰其他欄、不碰公式、不新增／刪除列。
+//   2. 每次都用「訂單號＋品號」重新找列，不記列號（舊系統按同步會整片重寫，列會位移）。
+//   3. AA 已經有名字就不蓋（舊系統的人揀的優先）。
+//   4. 舊系統沒有數量概念：部分揀、緩揀都不寫，揀齊才寫。
+//   5. 取消揀貨時，只有 AA 還是「我們寫進去的那個名字」才清，靠「舊系統回寫紀錄」判斷。
+//   6. 預設關閉；後端試算表選單「舊揀貨系統」可以預覽（不寫）、開啟、關閉。
+// 反方向（只讀）：同一次讀到的 AA，扣掉我們自己寫的，存進快取給揀貨畫面顯示「舊系統已揀」。
+const LEGACY_PICK_SS_ID = '14pIz63eSCutMgmufNdpfWQHPfVbWCc5bxAFhA7YLt88';
+const LEGACY_PICK_TAB = '出貨訂單資料';
+const LEGACY_COL_ORDER = 5;    // E 訂單
+const LEGACY_COL_SKU = 8;      // H 品號
+const LEGACY_COL_PICKER = 27;  // AA 撿貨人（AB 撿貨時間緊接在後）
+const LEGACY_MODE_PROP = 'legacyPickMode';
+const SHEET_LEGACY_LEDGER = '舊系統回寫紀錄';
+const LEGACY_LEDGER_HEADER = ['key', 'orderNo', 'sku', 'name', 'at', 'state', 'updatedAt'];
+const SHEET_LEGACY_PREVIEW = '舊系統回寫預覽';
+const LEGACY_SEEN_CACHE_PREFIX = 'legacySeenV1_';
+const LEGACY_SEEN_CACHE_SHARDS = 4;
+const LEGACY_SEEN_CACHE_TTL_SEC = 900;
+const LEGACY_LEDGER_KEEP_DAYS = 3;
+
+function legacyPickMode_(){
+  try{ return PropertiesService.getScriptProperties().getProperty(LEGACY_MODE_PROP) === 'on' ? 'on' : 'off'; }
+  catch(err){ return 'off'; }
+}
+function legacyKey_(orderNo, sku){
+  return String(orderNo == null ? '' : orderNo).trim() + '|' + String(sku == null ? '' : sku).trim().toUpperCase();
+}
+
+// 我們系統裡「揀齊」的品項 → {key: {name, at}}。部分揀（n < 應揀）、緩揀標記都不算。
+function legacyDesiredFromOrders_(orderMap, staffNames){
+  const out = {};
+  Object.keys(orderMap).forEach(function(no){
+    const picked = orderMap[no].picked || {};
+    const qtyBySku = {};
+    (orderMap[no].items || []).forEach(function(it){
+      const s = String(it.sku || '').trim();
+      if(s) qtyBySku[s] = (qtyBySku[s] || 0) + (Number(it.qty) || 0);
+    });
+    Object.keys(picked).forEach(function(sku){
+      if(sku === PICK_HOLD_KEY) return;
+      const hit = picked[sku] || {};
+      const want = qtyBySku[String(sku).trim()] || 0;
+      if(hit.n !== undefined && hit.n !== null && want > 0 && Number(hit.n) < want) return;
+      const id = String(hit.by || '').trim();
+      out[legacyKey_(no, sku)] = {name: staffNames[id] || id || '新系統', at: String(hit.at || '')};
+    });
+  });
+  return out;
+}
+
+// 純邏輯：比對舊系統現況、我們要的狀態、回寫紀錄，算出要寫哪些格。不碰任何試算表，方便測試。
+//   rows:    [{row, key, aa}]          舊系統的列（scope 內的）
+//   desired: {key: {name, at}}         我們系統揀齊的
+//   ledger:  {key: {name, at, state}}  我們以前寫過什麼
+//   scope:   null＝整張都算；或 {orderNo: true}＝只處理這些訂單（揀貨當下的即時回寫）
+function legacyPickPlan_(rows, desired, ledger, scope){
+  const writes = [], clears = [], skipped = [], ledgerUpd = {};
+  rows.forEach(function(r){
+    const orderNo = r.key.split('|')[0];
+    if(scope && !scope[orderNo]) return;
+    const d = desired[r.key], L = ledger[r.key], aa = String(r.aa == null ? '' : r.aa).trim();
+    if(d){
+      if(aa === ''){
+        writes.push({row: r.row, key: r.key, name: d.name, at: d.at});
+        ledgerUpd[r.key] = {name: d.name, at: d.at, state: 'written'};
+      } else if(aa !== d.name){
+        skipped.push({row: r.row, key: r.key, aa: aa, name: d.name, why: '舊系統已有撿貨人，不覆蓋'});
+      }
+    } else if(L && L.state === 'written' && aa !== '' && aa === L.name){
+      clears.push({row: r.row, key: r.key, name: aa});
+      ledgerUpd[r.key] = {name: L.name, at: L.at, state: 'cleared'};
+    }
+  });
+  return {writes: writes, clears: clears, skipped: skipped, ledgerUpd: ledgerUpd};
+}
+
+// 舊系統 AA 有名字、而且不是我們寫的 → 揀貨畫面顯示「舊系統已揀：○○」
+function legacySeenMap_(rows, ledger){
+  const seen = {};
+  rows.forEach(function(r){
+    const aa = String(r.aa == null ? '' : r.aa).trim();
+    if(!aa) return;
+    const L = ledger[r.key];
+    if(L && L.state === 'written' && L.name === aa) return;
+    if(!seen[r.key]) seen[r.key] = aa;
+  });
+  return seen;
+}
+
+function legacyReadLedger_(){
+  const sh = getSheet(SHEET_LEGACY_LEDGER, LEGACY_LEDGER_HEADER);
+  const map = {};
+  const last = sh.getLastRow();
+  if(last >= 2){
+    sh.getRange(2, 1, last - 1, LEGACY_LEDGER_HEADER.length).getValues().forEach(function(v, i){
+      const k = String(v[0] || '').trim();
+      if(k) map[k] = {row: i + 2, name: String(v[3] || ''), at: String(v[4] || ''), state: String(v[5] || ''), updatedAt: String(v[6] || '')};
+    });
+  }
+  return {sh: sh, map: map, last: last};
+}
+
+function legacyWriteLedger_(led, upd){
+  const stamp = nowStamp_();
+  let next = Math.max(led.last, 1) + 1;
+  Object.keys(upd).forEach(function(k){
+    const u = upd[k], parts = k.split('|');
+    const vals = [[k, parts[0], parts[1] || '', u.name, u.at, u.state, stamp]];
+    const ex = led.map[k];
+    const row = ex ? ex.row : next++;
+    led.sh.getRange(row, 1, 1, 2).setNumberFormat('@');
+    led.sh.getRange(row, 1, 1, LEGACY_LEDGER_HEADER.length).setValues(vals);
+    led.map[k] = {row: row, name: u.name, at: u.at, state: u.state, updatedAt: stamp};
+  });
+  led.last = Math.max(led.last, next - 1);
+}
+
+// 揀貨時間字串 → Date（跟舊系統一樣寫 Date，它的畫面才會照原本的格式顯示）。
+// 前端送的是 toLocaleString('zh-TW')：「2026/12/2 下午3:05:09」；後端自己的是「2026/12/02 15:05:09」。
+// 兩種都要認得；認不出來就用現在時間（寫進去的是揀貨當下前後幾秒，差別不大）。
+function legacyAtToDate_(at){
+  const m = String(at || '').match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})[ T]*(上午|下午|AM|PM)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?/i);
+  if(!m) return new Date();
+  let h = +m[5];
+  const ap = String(m[4] || m[8] || '').toUpperCase();
+  if((ap === '下午' || ap === 'PM') && h < 12) h += 12;
+  if((ap === '上午' || ap === 'AM') && h === 12) h = 0;
+  return new Date(+m[1], +m[2] - 1, +m[3], h, +m[6], +(m[7] || 0));
+}
+
+function legacyOpenSheet_(){
+  const sh = openSheetMemo_(LEGACY_PICK_SS_ID).getSheetByName(LEGACY_PICK_TAB);
+  if(!sh) throw new Error('找不到「文山出貨資料」的「' + LEGACY_PICK_TAB + '」分頁');
+  return sh;
+}
+
+// 讀舊系統的列。onlyOrders 有給就用 TextFinder 只找那幾張單（揀貨當下用，快）；沒給就整張讀（排程用）。
+function legacyReadRows_(sh, onlyOrders){
+  const last = sh.getLastRow();
+  if(last < 2) return [];
+  const rowsWanted = [];
+  if(onlyOrders){
+    const seenRow = {};
+    Object.keys(onlyOrders).forEach(function(no){
+      sh.getRange(2, LEGACY_COL_ORDER, last - 1, 1).createTextFinder(no).matchEntireCell(true).findAll()
+        .forEach(function(c){ const r = c.getRow(); if(!seenRow[r]){ seenRow[r] = true; rowsWanted.push(r); } });
+    });
+    return rowsWanted.sort(function(a, b){ return a - b; }).map(function(r){
+      const v = sh.getRange(r, LEGACY_COL_ORDER, 1, LEGACY_COL_PICKER - LEGACY_COL_ORDER + 1).getDisplayValues()[0];
+      return {row: r, key: legacyKey_(v[0], v[LEGACY_COL_SKU - LEGACY_COL_ORDER]), aa: v[LEGACY_COL_PICKER - LEGACY_COL_ORDER]};
+    });
+  }
+  const ordSku = sh.getRange(2, LEGACY_COL_ORDER, last - 1, LEGACY_COL_SKU - LEGACY_COL_ORDER + 1).getDisplayValues();
+  const aaCol = sh.getRange(2, LEGACY_COL_PICKER, last - 1, 1).getDisplayValues();
+  const out = [];
+  ordSku.forEach(function(v, i){
+    if(!String(v[0] || '').trim()) return;
+    out.push({row: i + 2, key: legacyKey_(v[0], v[LEGACY_COL_SKU - LEGACY_COL_ORDER]), aa: aaCol[i][0]});
+  });
+  return out;
+}
+
+function legacyStaffNames_(){
+  const names = {};
+  try{ readRows(SHEET_STAFF, STAFF_HEADER).forEach(function(r){ names[String(r.id).trim()] = String(r.name || '').trim(); }); }catch(err){}
+  return names;
+}
+
+// 真的寫進舊系統。寫之前再讀一次那幾格：讀到寫之間舊系統剛好有人按了，就讓給它。
+function legacyApplyPlan_(sh, plan){
+  let wrote = 0, cleared = 0, raced = 0;
+  const done = {};
+  plan.writes.forEach(function(w){
+    const cur = String(sh.getRange(w.row, LEGACY_COL_PICKER).getDisplayValue() || '').trim();
+    if(cur !== ''){ raced++; return; }
+    sh.getRange(w.row, LEGACY_COL_PICKER, 1, 2).setValues([[w.name, legacyAtToDate_(w.at)]]);
+    wrote++; done[w.key] = true;
+  });
+  // 一格都沒寫成的（全部被舊系統搶先）就不要記成「我們寫的」，以後取消時才不會去清別人的
+  plan.writes.forEach(function(w){ if(!done[w.key]) delete plan.ledgerUpd[w.key]; });
+  plan.clears.forEach(function(c){
+    const cur = String(sh.getRange(c.row, LEGACY_COL_PICKER).getDisplayValue() || '').trim();
+    if(cur !== c.name){ raced++; return; }
+    sh.getRange(c.row, LEGACY_COL_PICKER, 1, 2).clearContent();
+    cleared++;
+  });
+  return {wrote: wrote, cleared: cleared, raced: raced};
+}
+
+// 同一時間只讓一支回寫在跑（揀貨當下的即時回寫和排程可能撞在一起）。
+// 用 UserLock 不用 ScriptLock：ScriptLock 是整個系統的寫入鎖，這裡拿它等於回頭擋住現場。
+function legacyWithLock_(fn){
+  const lock = LockService.getUserLock();
+  if(!lock.tryLock(8000)) return {ok:false, error:'另一支舊系統回寫正在跑，這次略過'};
+  try{ return fn(); } finally { try{ lock.releaseLock(); }catch(err){} }
+}
+
+function legacyPickSyncOrders_(batch){
+  return legacyWithLock_(function(){
+    if(legacyPickMode_() !== 'on') return {ok:true, skipped:'off'};
+    const sh = legacyOpenSheet_();
+    const scope = {};
+    Object.keys(batch).forEach(function(no){ scope[no] = true; });
+    const rows = legacyReadRows_(sh, scope);
+    const led = legacyReadLedger_();
+    const plan = legacyPickPlan_(rows, legacyDesiredFromOrders_(batch, legacyStaffNames_()), led.map, scope);
+    const res = legacyApplyPlan_(sh, plan);
+    legacyWriteLedger_(led, plan.ledgerUpd);
+    return {ok:true, 寫入: res.wrote, 清除: res.cleared, 讓給舊系統: res.raced, 略過: plan.skipped.length};
+  });
+}
+
+// 整張比對。dryRun：只算不寫，結果放在「舊系統回寫預覽」分頁。
+function legacyPickSyncAll_(dryRun){
+  return legacyWithLock_(function(){
+    const sh = legacyOpenSheet_();
+    const rows = legacyReadRows_(sh, null);
+    const led = legacyReadLedger_();
+    const mode = legacyPickMode_();
+    let res = {wrote:0, cleared:0, raced:0}, plan = {writes:[], clears:[], skipped:[], ledgerUpd:{}};
+    if(dryRun || mode === 'on'){
+      const orderMap = {};
+      readOrderRows().forEach(function(r){
+        const picked = safeParse(r.pickedJson, {});
+        if(Object.keys(picked).length) orderMap[String(r.orderNo).trim()] = {picked: picked, items: safeParse(r.itemsJson, [])};
+      });
+      plan = legacyPickPlan_(rows, legacyDesiredFromOrders_(orderMap, legacyStaffNames_()), led.map, null);
+    }
+    if(dryRun){
+      legacyWritePreview_(plan, rows.length);
+    } else if(mode === 'on'){
+      res = legacyApplyPlan_(sh, plan);
+      legacyWriteLedger_(led, plan.ledgerUpd);
+    }
+    // 反方向：舊系統已揀（扣掉我們寫的）給揀貨畫面看。關閉回寫時也照樣更新，這部分只讀。
+    try{ shardedCacheSet_(LEGACY_SEEN_CACHE_PREFIX, LEGACY_SEEN_CACHE_SHARDS, legacySeenMap_(rows, led.map), LEGACY_SEEN_CACHE_TTL_SEC); }catch(err){}
+    return {ok:true, 模式: mode, 預覽: !!dryRun, 舊系統列數: rows.length,
+      要寫入: plan.writes.length, 要清除: plan.clears.length, 略過: plan.skipped.length,
+      已寫入: res.wrote, 已清除: res.cleared, 讓給舊系統: res.raced};
+  });
+}
+
+function legacyWritePreview_(plan, total){
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_LEGACY_PREVIEW);
+  if(!sh) sh = ss.insertSheet(SHEET_LEGACY_PREVIEW);
+  sh.clearContents();
+  const out = [['動作', '訂單', '品號', '舊系統列號', '舊系統 AA 目前', '要寫入的撿貨人', '說明']];
+  plan.writes.forEach(function(w){ const p = w.key.split('|'); out.push(['寫入', p[0], p[1], w.row, '', w.name, '新系統已揀齊，舊系統還空著']); });
+  plan.clears.forEach(function(c){ const p = c.key.split('|'); out.push(['清除', p[0], p[1], c.row, c.name, '', '新系統已取消，而且這格是我們寫的']); });
+  plan.skipped.forEach(function(s){ const p = s.key.split('|'); out.push(['不動', p[0], p[1], s.row, s.aa, s.name, s.why]); });
+  sh.getRange(1, 1, out.length, out[0].length).setNumberFormat('@').setValues(out.map(function(r){ return r.map(String); }));
+  sh.getRange(1, 9).setValue('預覽時間 ' + nowStamp_() + '　舊系統共 ' + total + ' 列　（只是預覽，沒有寫進舊系統）');
+}
+
+// 排程：每 5 分鐘。只在 7:00–21:59 跑（20:30 舊系統會被同步清空重來，晚上沒人揀）。
+function legacyPickSyncScheduled_(){
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+  const h = Number(Utilities.formatDate(new Date(), tz, 'H'));
+  if(h < 7 || h > 21) return;
+  try{ legacyPickSyncAll_(false); }catch(err){ try{ appendSysLog_('舊系統回寫失敗', '', '', String(err)); }catch(e){} }
+  // 回寫紀錄只留最近幾天：每天早上清一次（快取記今天清過了，7 點那一小時不會重複清 12 次）
+  if(h === 7){
+    try{
+      const day = Utilities.formatDate(new Date(), tz, 'yyyyMMdd');
+      const cache = CacheService.getScriptCache();
+      if(!cache.get('legacyPruned_' + day)){
+        legacyWithLock_(function(){ legacyPruneLedger_(); return {ok:true}; });
+        cache.put('legacyPruned_' + day, '1', 21600);
+      }
+    }catch(err){}
+  }
+}
+
+function legacyPruneLedger_(){
+  const led = legacyReadLedger_();
+  if(led.last < 2) return;
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+  const cutoff = Utilities.formatDate(new Date(Date.now() - LEGACY_LEDGER_KEEP_DAYS * 86400000), tz, 'yyyy/MM/dd');
+  const keep = [];
+  Object.keys(led.map).forEach(function(k){
+    const e = led.map[k];
+    if(String(e.updatedAt).slice(0, 10) >= cutoff){ const p = k.split('|'); keep.push([k, p[0], p[1] || '', e.name, e.at, e.state, e.updatedAt]); }
+  });
+  led.sh.getRange(2, 1, led.last - 1, LEGACY_LEDGER_HEADER.length).clearContent();
+  if(keep.length){
+    led.sh.getRange(2, 1, keep.length, LEGACY_LEDGER_HEADER.length).setNumberFormat('@').setValues(keep);
+  }
+}
+
+function legacyEnsureTrigger_(){
+  const has = ScriptApp.getProjectTriggers().some(function(t){ return t.getHandlerFunction() === 'legacyPickSyncScheduled_'; });
+  if(!has) ScriptApp.newTrigger('legacyPickSyncScheduled_').timeBased().everyMinutes(5).create();
+}
+
+// getState 用：只讀快取，不在這裡開外部試算表（getState 每 20 秒一次，不能變慢）
+function legacySeenCached_(){
+  try{ return shardedCacheGet_(LEGACY_SEEN_CACHE_PREFIX, LEGACY_SEEN_CACHE_SHARDS) || {}; }catch(err){ return {}; }
+}
+
+// ---- 後端試算表選單「舊揀貨系統」 ----
+function menuLegacyPreview(){
+  const ui = SpreadsheetApp.getUi();
+  try{ legacyEnsureTrigger_(); }catch(err){}
+  let r;
+  try{ r = legacyPickSyncAll_(true); }catch(err){ ui.alert('預覽失敗：' + err + '\n\n請確認你的帳號可以編輯「文山出貨資料」。'); return; }
+  if(!r.ok){ ui.alert(r.error); return; }
+  ui.alert('舊系統回寫預覽（沒有寫入）',
+    '舊系統共 ' + r.舊系統列數 + ' 列\n會寫入：' + r.要寫入 + ' 格\n會清除：' + r.要清除 + ' 格\n不動（舊系統已有人）：' + r.略過 + ' 格\n\n'
+    + '明細在「' + SHEET_LEGACY_PREVIEW + '」分頁。\n目前模式：' + (r.模式 === 'on' ? '開啟' : '關閉'), ui.ButtonSet.OK);
+}
+function menuLegacyOn(){
+  const ui = SpreadsheetApp.getUi();
+  const ok = ui.alert('開啟舊系統回寫', '新系統揀齊的商品，會把撿貨人和時間寫進「文山出貨資料 → 出貨訂單資料」的 AA、AB。\n'
+    + '舊系統已經有名字的不會覆蓋。確定開啟？', ui.ButtonSet.OK_CANCEL);
+  if(ok !== ui.Button.OK) return;
+  PropertiesService.getScriptProperties().setProperty(LEGACY_MODE_PROP, 'on');
+  try{ legacyEnsureTrigger_(); }catch(err){}
+  let msg = '';
+  try{ const r = legacyPickSyncAll_(false); msg = r.ok ? '已寫入 ' + r.已寫入 + ' 格，清除 ' + r.已清除 + ' 格。' : r.error; }catch(err){ msg = '第一次同步失敗：' + err; }
+  ui.alert('已開啟。\n' + msg + '\n之後揀貨當下會即時回寫，另外每 5 分鐘補一輪。');
+}
+function menuLegacyOff(){
+  PropertiesService.getScriptProperties().setProperty(LEGACY_MODE_PROP, 'off');
+  SpreadsheetApp.getUi().alert('已關閉舊系統回寫。已經寫進去的不會被清掉；「舊系統已揀」的顯示照常。');
 }
 
 // ---------------- 特殊註記：把客服寫的缺貨／換貨備註帶到包貨人員眼前 ----------------
@@ -7636,6 +7988,11 @@ function onOpen(){
     .addItem('套用訂單修改', 'menuApplyAmend')
     .addSeparator()
     .addItem('🖨️ 列印條碼板（開啟列印頁）', 'menuOpenLabelPrint')
+    .addSeparator()
+    .addSubMenu(SpreadsheetApp.getUi().createMenu('舊揀貨系統回寫')
+      .addItem('預覽（不寫入）', 'menuLegacyPreview')
+      .addItem('開啟回寫', 'menuLegacyOn')
+      .addItem('關閉回寫', 'menuLegacyOff'))
     .addToUi();
   try{ labelQueueEnsureLink_(); }catch(e){}
   try{ priceWatchEnsureVisible_(); }catch(e){}

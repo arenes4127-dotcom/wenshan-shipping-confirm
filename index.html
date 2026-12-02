@@ -151,6 +151,7 @@
   .card.pk-done::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--bg);opacity:.25;pointer-events:none;}
   .card.pk-done .sku-badge{border-color:var(--muted2);background:transparent;}
   .pk-done-tag{font-size:13px;font-weight:800;margin-bottom:4px;color:var(--accent);}
+  .pk-legacy{display:block;width:fit-content;font-size:13px;font-weight:800;margin-bottom:4px;padding:1px 7px;border:1.5px solid var(--orange);border-radius:6px;color:var(--orange);background:var(--orange-dim);}
   .pk-showdone{display:block;width:100%;margin:14px 0 8px;}
   .pk-qty{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:4px 0;}
   .pk-qty .btn{min-width:38px;font-size:18px;padding:4px 8px;}
@@ -1794,7 +1795,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.16';
+const FRONTEND_VERSION = '2026-12-02.17';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3405,7 +3406,7 @@ function renderPickList(){
       const base = {orderNo:o.orderNo, store:o.store||'', shipMethod:o.shipMethod||'',
         sku:it.sku, baseName:it.baseName||it.name||'', spec:it.spec||'', qty:it.qty||0,
         location:it.location||'', stockWs:it.stockWs||'', stockMain:it.stockMain||'',
-        picked:!!it.picked, pq:itemPickedQty(it), alloc:a};
+        picked:!!it.picked, pq:itemPickedQty(it), alloc:a, legacyPicker:String(it.legacyPicker||'')};
       // 文山一件都揀不到的（全部要調撥）就不要放進走動路線，免得人員照著儲位去找空架
       if(a.pickQty > 0 || a.transferQty === 0) rows.push(base);
       if(a.transferQty > 0) transferRows.push(base);
@@ -3501,6 +3502,8 @@ function renderPickList(){
         thumbHtml(r.sku, r.baseName) +
         '<div style="flex:1;min-width:0;">' +
           (r.picked ? '<div class="pk-done-tag">✅ 已揀' + (r.location ? '　' + escapeHtml(parseLocList(r.location).list[0] || r.location) : '') + '</div>' : '') +
+          // 舊揀貨系統（文山揀貨系統 v10）那邊已經有人揀了：兩套並行期間別再揀一次
+          (!r.picked && r.legacyPicker ? '<div class="pk-legacy">⚠ 舊系統已揀：' + escapeHtml(r.legacyPicker) + '</div>' : '') +
           // 由上而下：貨號 → 規格 → 品名 → 賣場/訂單號。
           // 前兩項才是「拿對東西」要看的，品名長又常常好幾款共用開頭，擺在第三行。
           '<div class="sku-badge">' + escapeHtml(r.sku) + '</div>' +
