@@ -359,7 +359,10 @@
   /* 調撥驗收卡片：一列一個待驗收品項（同品號跨批次分開列，方便對到是哪張調撥單） */
   .tr-row{display:flex;gap:9px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--border);}
   .tr-row:last-child{border-bottom:none;}
-  .tr-row.done{opacity:.6;}
+  /* 已完成：跟揀貨頁的已揀一樣反灰薄霧、沉到清單最下面（還看得到，不會消失） */
+  .tr-row.done{filter:grayscale(1);opacity:.5;}
+  .tr-done-head{margin:14px 0 2px;padding-top:10px;border-top:2px solid var(--border);font-size:13px;font-weight:800;color:var(--accent);}
+  .tr-done-tag{font-size:12px;font-weight:800;color:var(--accent);margin-bottom:3px;}
   .tr-row .body{flex:1;min-width:0;}
   .tr-count{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;font-weight:800;margin-top:2px;}
   .tr-count .left{color:var(--danger);}
@@ -1324,11 +1327,9 @@
         </label>
       </div>
 
-      <div class="section-label">待驗收（<span id="transferPendingCount">0</span>）<span id="transferSyncHint" class="hint" style="font-weight:400;"></span></div>
-      <div class="card"><div id="transferPendingList"></div></div>
-
-      <div class="section-label">今天已完成</div>
-      <div class="card"><div id="transferDoneList"></div></div>
+      <div class="section-label">調撥商品清單　待驗收 <span id="transferPendingCount">0</span>　已完成 <span id="transferDoneCount">0</span><span id="transferSyncHint" class="hint" style="font-weight:400;"></span></div>
+      <!-- 一份清單：還沒收齊的在上面，今天已完成的反灰排在下面 -->
+      <div class="card"><div id="transferPendingList"></div><div id="transferDoneList"></div></div>
     </section>
 
     <!-- ============ 門市盤點 ============ -->
@@ -1797,7 +1798,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.19';
+const FRONTEND_VERSION = '2026-12-02.20';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -4814,6 +4815,8 @@ function renderTransferLists(){
   const pendingBox = document.getElementById('transferPendingList');
   const doneBox = document.getElementById('transferDoneList');
   document.getElementById('transferPendingCount').textContent = transferPending.length;
+  const doneCountEl = document.getElementById('transferDoneCount');
+  if(doneCountEl) doneCountEl.textContent = transferDone.length;
   // 畫面上的數字是本機先扣的樂觀值。還沒送到後端的那幾件要講出來，不然斷線時
   // 現場會以為已經同步好了——跟揀貨頁「N 筆待同步」同一個做法。
   const syncHint = document.getElementById('transferSyncHint');
@@ -4849,11 +4852,11 @@ function renderTransferLists(){
     pendingBox.innerHTML = list.map(function(it){ return transferRowHtml(it); }).join('');
   }
 
-  if(!transferDone.length){
-    doneBox.innerHTML = '<p class="hint" style="margin:0;">今天還沒有驗收完成的品項。</p>';
-  } else {
-    doneBox.innerHTML = transferDone.map(function(it){ return transferRowHtml(it, true); }).join('');
-  }
+  // 已完成的接在同一張卡片下面、反灰；沒有就整段不顯示（不用再多一行「今天還沒有…」）
+  doneBox.innerHTML = transferDone.length
+    ? '<div class="tr-done-head">✅ 今天已完成 ' + transferDone.length + ' 項</div>' +
+      transferDone.map(function(it){ return transferRowHtml(it, true); }).join('')
+    : '';
 }
 
 function transferRowHtml(it, isDone){
@@ -4861,6 +4864,7 @@ function transferRowHtml(it, isDone){
   const safeSku = String(it.sku).replace(/'/g, "\\'");
   return '<div class="tr-row' + (isDone ? ' done' : '') + '">' + thumbHtml(it.sku, it.baseName) +
     '<div class="body">' +
+      (isDone ? '<div class="tr-done-tag">✅ 已完成</div>' : '') +
       '<div class="sku-badge">' + escapeHtml(it.sku) + '</div>' +
       '<div style="font-weight:700;margin-top:3px;font-size:13px;">' + escapeHtml(it.baseName || '（無品名）') +
         (it.spec ? '　' + escapeHtml(it.spec) : '') + '</div>' +
