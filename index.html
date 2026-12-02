@@ -1714,7 +1714,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.8';
+const FRONTEND_VERSION = '2026-12-02.9';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -2145,6 +2145,7 @@ async function refreshFromBackend(silent, lean){
     const _tNet = (performance && performance.now ? performance.now() : Date.now());
     orders = data.orders || {};
     Object.values(orders).forEach(o=>{ o.date = normalizeDateField(o.date); });
+    applyPickOverlay_();   // 本機剛點的、還沒寫進後端的，不能被這份舊資料蓋掉
     if(data.version && data.version !== backendVersion){
       const wasOn = shipOutboxEnabled_();
       backendVersion = data.version; saveJSON(LS.backendVersion, backendVersion);
@@ -3119,6 +3120,41 @@ function zoneSortIndex(z){
 let pickQueue = [];
 let pickFlushTimer = null;
 const PICK_FLUSH_MS = 2500;
+// ---- 本機剛做的揀貨動作，蓋在後端資料上面 ----
+// 現場回報：點卡片確認後，有時又跳回未確認。原因：每 20 秒的背景刷新會用後端的訂單整份換掉本機的，
+// 而點的動作要等 2.5 秒才送、送出去到寫好又要幾秒——這段時間抓回來的後端資料還沒有這一下，畫面就被蓋回去。
+// 做法：本機做的每一個動作（點件、數量、揀貨完成、緩揀）先記在這裡；刷新後重新套上去，
+// 直到後端資料已經一樣了才拿掉。超過 2 分鐘還對不上、而且也不在待送佇列裡的，就以後端為準（可能別台改過）。
+const PICK_OVERLAY_MS = 120000;
+let pickOverlay = {};
+function pickOverlaySet_(key, val){ pickOverlay[key] = Object.assign({t: Date.now()}, val); }
+function applyPickOverlay_(){
+  const now = Date.now();
+  const queued = {};
+  pickQueue.forEach(function(op){ queued[op.orderNo + '|' + op.sku] = 1; });
+  Object.keys(pickOverlay).forEach(function(key){
+    const v = pickOverlay[key], parts = key.split('|'), kind = parts[0], o = orders[parts[1]];
+    if(!o || o.status !== 'pending'){ delete pickOverlay[key]; return; }
+    if(kind === 'i'){
+      const it = (o.items || []).find(function(i){ return i.sku === parts[2]; });
+      if(!it){ delete pickOverlay[key]; return; }
+      const same = !!it.picked === v.picked && (v.picked || (Number(it.pickedQty) || 0) === v.pq);
+      if(same){ if(!queued[parts[1] + '|' + parts[2]]) delete pickOverlay[key]; return; }
+      if(now - v.t > PICK_OVERLAY_MS && !queued[parts[1] + '|' + parts[2]]){ delete pickOverlay[key]; return; }
+      it.picked = v.picked; it.pickedQty = v.picked ? 0 : v.pq; it.pickedBy = v.by || it.pickedBy || '';
+    }else if(kind === 'd'){
+      if(String(o.pickDoneAt || '') === String(v.at || '')){ delete pickOverlay[key]; return; }
+      if(now - v.t > PICK_OVERLAY_MS){ delete pickOverlay[key]; return; }
+      o.pickDoneAt = v.at; o.pickDoneBy = v.by;
+      if(v.at) o.pickHold = null;
+    }else if(kind === 'h'){
+      const has = !!o.pickHold;
+      if(has === !!v.hold && (!v.hold || (o.pickHold.reason || '') === (v.hold.reason || ''))){ delete pickOverlay[key]; return; }
+      if(now - v.t > PICK_OVERLAY_MS){ delete pickOverlay[key]; return; }
+      o.pickHold = v.hold || null;
+    }
+  });
+}
 
 // 兩種模式對應現場兩種作業方式：
 //   single（預設）＝ 一次揀一張、揀完直接包。這是目前的實際做法，不需要分揀台。
@@ -6969,6 +7005,7 @@ async function pickSetHold(orderNo, hold){
   const time = new Date().toLocaleString('zh-TW');
   const prev = o.pickHold || null, prevBatch = pickBatch.slice();
   o.pickHold = hold ? {at: time, by: staffObj ? staffObj.name : pickerId, reason: reason} : null;
+  pickOverlaySet_('h|' + orderNo, {hold: o.pickHold});
   // 批次裡的單緩揀了就拿出這一批，這一批才收得了尾
   if(hold && pickBatch.indexOf(orderNo) >= 0){ pickBatch = pickBatch.filter(function(n){ return n !== orderNo; }); saveJSON('ssz_pick_batch', pickBatch); }
   saveOrdersCache_();
@@ -6981,6 +7018,7 @@ async function pickSetHold(orderNo, hold){
       pickerId: pickerId, pickerName: staffObj ? staffObj.name : '', time: time});
     if(res && res.ok === false) throw new Error(res.reason || res.error || '');
   }catch(err){
+    delete pickOverlay['h|' + orderNo];
     o.pickHold = prev; pickBatch = prevBatch; saveJSON('ssz_pick_batch', pickBatch);
     saveOrdersCache_();
     renderPickList();
@@ -7030,6 +7068,7 @@ async function markPickDone(orderNo, undo, opts){
   o.pickDoneAt = undo ? '' : time;
   o.pickDoneBy = undo ? '' : (staffObj ? staffObj.name : pickerId);
   if(!undo) o.pickHold = null;
+  pickOverlaySet_('d|' + orderNo, {at: o.pickDoneAt, by: o.pickDoneBy});
   saveOrdersCache_();
   okBeep();
   renderPickList();
@@ -7050,6 +7089,7 @@ async function markPickDone(orderNo, undo, opts){
       pickerId: pickerId, pickerName: staffObj ? staffObj.name : '', time: time,
       unpicked: unpickedCount(o), transferPending: transferPending});
   }catch(err){
+    delete pickOverlay['d|' + orderNo];
     o.pickDoneAt = prevAt; o.pickDoneBy = prevBy; o.pickHold = prevHold;
     saveOrdersCache_();
     renderPickList();
@@ -7174,6 +7214,7 @@ function setPickedQty(orderNo, sku, n){
   it.picked = n >= q;                     // 本機先反應，不等後端
   it.pickedQty = it.picked ? 0 : n;
   it.pickedBy = n ? pickerId : '';
+  pickOverlaySet_('i|' + orderNo + '|' + sku, {picked: it.picked, pq: it.picked ? 0 : n, by: it.pickedBy});
   saveOrdersCache_();
   okBeep();
 
@@ -9253,6 +9294,11 @@ window.addEventListener('beforeunload', function(e){
   e.preventDefault(); e.returnValue = '';
 });
 pickQueue = loadJSON(LS.pickQueue, []);
+// 上次沒送完的點件：重新蓋在畫面上（不然送完之前的第一次刷新又會把它們蓋回未確認）
+pickQueue.forEach(function(op){
+  const full = op.action !== 'unpick' && !(op.n > 0);
+  pickOverlaySet_('i|' + op.orderNo + '|' + op.sku, {picked: full, pq: full ? 0 : (op.action === 'unpick' ? 0 : op.n), by: op.pickerId || ''});
+});
 if(pickQueue.length) schedulePickFlush();   // 上次沒送完的，開起來就繼續送
 // ---- 門市盤點：接回上次沒做完的場次與沒送完的掃描 ----
 countSession = loadJSON(LS.countSession, null);
