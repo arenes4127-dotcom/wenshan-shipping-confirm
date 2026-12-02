@@ -146,12 +146,12 @@
   .pk-icon{flex:none;font-size:16px;padding:6px 10px;}
   .pk-chk{flex:none;display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);white-space:nowrap;}
   .pk-chk input{width:auto;margin:0;}
-  /* 已揀的卡片：反色（底色和字色對調）、排在最下面，一眼分得出揀了沒，也還點得回來 */
-  .card.pk-done{background:var(--text);border-color:var(--text);color:var(--bg);}
-  .card.pk-done .hint, .card.pk-done .spec-text, .card.pk-done b, .card.pk-done div{color:var(--bg);}
-  .card.pk-done .sku-badge{background:transparent;border-color:var(--bg);color:var(--bg);}
-  .card.pk-done .btn.gray{background:transparent;color:var(--bg);border-color:var(--bg);}
-  .pk-done-tag{font-size:13px;font-weight:800;margin-bottom:4px;}
+  /* 已揀的卡片：反灰、蒙一層薄霧，排在最下面；看得出揀過了，要改時點一下就回來 */
+  .card.pk-done{position:relative;background:var(--panel2);filter:grayscale(1);opacity:.5;}
+  .card.pk-done::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--bg);opacity:.25;pointer-events:none;}
+  .card.pk-done .sku-badge{border-color:var(--muted2);background:transparent;}
+  .pk-done-tag{font-size:13px;font-weight:800;margin-bottom:4px;color:var(--accent);}
+  .pk-showdone{display:block;width:100%;margin:14px 0 8px;}
   .pk-qty{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:4px 0;}
   .pk-qty .btn{min-width:38px;font-size:18px;padding:4px 8px;}
   .pk-qty b{font-size:16px;min-width:44px;text-align:center;}
@@ -1714,7 +1714,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.5';
+const FRONTEND_VERSION = '2026-12-02.6';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3310,7 +3310,12 @@ function renderPickList(){
   // 揀好的不再藏起來：反色、排到最下面，還看得到、點得回來。
   // 「揀完收起」打勾時，整張（整批）都揀齊了清單才收起來。
   const allDone = total > 0 && done === total;
-  if(hideDone && !pickSortView && allDone) rows = [];
+  const scopeKey = pickMode + ':' + scope.map(function(o){ return o.orderNo; }).join(',');
+  if(pickShowPickedKey !== scopeKey){ pickShowPickedKey = scopeKey; pickShowPicked = null; }   // 換單／換批次就回到預設
+  // 已揀區預設：揀貨中看得到（薄霧）；整張揀完收起來，按「查看已揀」再打開修改
+  const showPicked = pickShowPicked === null ? !(hideDone && allDone) : pickShowPicked;
+  const pickedRows = rows.filter(function(r){ return r.picked; });
+  if(!showPicked && !pickSortView) rows = rows.filter(function(r){ return !r.picked; });
 
   const noteOrders = scope.filter(function(o){ return String(o.specialNote||'').trim(); });
   summary.textContent = (pickMode==='single'
@@ -3337,6 +3342,7 @@ function renderPickList(){
     container.innerHTML = '<div class="card"><p class="hint">' +
       (total ? '文山的部分都揀完了 🎉' + (pickMode==='single' ? '' : '　可以按「分揀檢視」開始分裝') : '文山沒有要揀的品項') +
       '</p>' + (pickMode==='single' ? pickDoneBoxHtml(scope[0]) : '') + '</div>'
+      + (pickedRows.length ? '<button type="button" class="btn gray pk-showdone" onclick="pickTogglePicked(true)">🔍 查看已揀 ' + pickedRows.length + ' 項（修改揀貨單）</button>' : '')
       + renderTransferSection(transferRows, scope);
     container.innerHTML = noteHtml + container.innerHTML;
     return;
@@ -3350,7 +3356,8 @@ function renderPickList(){
   rows.forEach(function(r){
     if(r.picked && !doneHead){
       doneHead = true; lastLoc = null;
-      html += '<div class="section-label" style="margin-top:20px;">✅ 已揀 ' + done + ' 項（點卡片可以改回沒揀）</div>';
+      html += '<button type="button" class="btn gray pk-showdone" onclick="pickTogglePicked(false)">✅ 已揀 ' + done + ' 項　▲ 收起</button>' +
+        '<p class="hint" style="margin:0 2px 8px;">點卡片可以改回沒揀；數量用 −／＋ 調。</p>';
     }
     if(r.picked){
       // 已揀區不分儲位標題，儲位改成卡片上的小標
@@ -3398,10 +3405,15 @@ function renderPickList(){
         '</div>' +
       '</div></div>';
   });
+  if(!showPicked && pickedRows.length && !pickSortView)
+    html += '<button type="button" class="btn gray pk-showdone" onclick="pickTogglePicked(true)">🔍 查看已揀 ' + pickedRows.length + ' 項（修改揀貨單）</button>';
   container.innerHTML = noteHtml
     + (pickMode==='single' ? '<div class="card">' + pickDoneBoxHtml(scope[0]) + '</div>' : '')
     + html + renderTransferSection(transferRows, scope);
 }
+// 已揀區打開／收起（只對目前這張單或這一批有效，換單就回預設）
+let pickShowPicked = null, pickShowPickedKey = '';
+function pickTogglePicked(show){ pickShowPicked = !!show; renderPickList(); }
 
 // ============================================================
 // 儲位異動

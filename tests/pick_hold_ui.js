@@ -166,7 +166,7 @@ const _srv = http.createServer((q, r) => {
   r = await pg.evaluate(() => orders['2612018MANY003']);
   ck('貨補到了按＋揀齊：自動完成、緩揀解除', !!r.pickDoneAt && !r.pickHold, {at: r.pickDoneAt, hold: r.pickHold});
 
-  console.log('\n【點選確認的不消失】反色排到最下面，整張揀完才收起來');
+  console.log('\n【點選確認的不消失】反灰薄霧排到最下面，整張揀完才收起來，保留查看已揀');
   await pg.check('#pickHideDone');
   await pg.evaluate(() => {
     orders['2612019TAP0003'] = {orderNo: '2612019TAP0003', status: 'pending', store: 'F店', shipMethod: '宅配',
@@ -178,7 +178,7 @@ const _srv = http.createServer((q, r) => {
   r = await pg.evaluate(() => { const cards = Array.from(document.querySelectorAll('#pickList .card[onclick*="togglePick"]'));
     return {order: cards.map(c => c.querySelector('.sku-badge').textContent), done: cards.map(c => c.classList.contains('pk-done')),
       tag: (document.querySelector('#pickList .pk-done .pk-done-tag') || {}).textContent, head: document.getElementById('pickList').innerText.indexOf('已揀 1 項') >= 0}; });
-  ck('點了 T1：沒消失，排到最下面、反色', JSON.stringify(r.order) === '["T2","T3","T1"]' && JSON.stringify(r.done) === '[false,false,true]', r);
+  ck('點了 T1：沒消失，排到最下面、反灰', JSON.stringify(r.order) === '["T2","T3","T1"]' && JSON.stringify(r.done) === '[false,false,true]', r);
   ck('已揀區有標題、卡片標「✅ 已揀　F01-1」', r.head && r.tag === '✅ 已揀　F01-1', r);
   await pg.click('#pickList .card.pk-done:has-text("T1")');
   await pg.waitForTimeout(150);
@@ -187,6 +187,20 @@ const _srv = http.createServer((q, r) => {
   await pg.waitForTimeout(150);
   r = await pg.evaluate(() => ({cards: document.querySelectorAll('#pickList .card[onclick*="togglePick"]').length, txt: document.getElementById('pickList').innerText, at: orders['2612019TAP0003'].pickDoneAt}));
   ck('三件都點完：自動完成、清單收起來', r.cards === 0 && /都揀完了/.test(r.txt) && !!r.at, r);
+  ck('收起來後保留「🔍 查看已揀 3 項」鍵', /查看已揀 3 項/.test(r.txt), r.txt);
+  await pg.click('#pickList button:has-text("查看已揀")');
+  await pg.waitForTimeout(120);
+  r = await pg.evaluate(() => ({n: document.querySelectorAll('#pickList .card.pk-done').length,
+    mist: (() => { const c = document.querySelector('#pickList .card.pk-done'); const cs = getComputedStyle(c); return cs.filter.indexOf('grayscale') >= 0 && Number(cs.opacity) < 0.8; })()}));
+  ck('按查看已揀：3 張已揀卡片出來（反灰薄霧）', r.n === 3 && r.mist, r);
+  await pg.click('#pickList .card.pk-done:has-text("T2")');
+  await pg.waitForTimeout(200);
+  r = await pg.evaluate(() => ({t2: orders['2612019TAP0003'].items[1].picked, at: orders['2612019TAP0003'].pickDoneAt, top: document.querySelector('#pickList .card[onclick*="togglePick"] .sku-badge').textContent}));
+  ck('修改揀貨單：T2 改回沒揀、自動取消完成、T2 回到上面', r.t2 === false && r.at === '' && r.top === 'T2', r);
+  await pg.click('#pickList button:has-text("收起")');
+  await pg.waitForTimeout(120);
+  r = await pg.evaluate(() => ({done: document.querySelectorAll('#pickList .card.pk-done').length, txt: document.getElementById('pickList').innerText}));
+  ck('揀貨中也可以把已揀區收起來，留「查看已揀 2 項」', r.done === 0 && /查看已揀 2 項/.test(r.txt), r);
 
   console.log('\n【緩揀送不出去】退回原狀');
   await pg.evaluate(() => { window.rawApiPost = async (action) => { if(action === 'setPickHold') throw new Error('Failed to fetch'); return {ok: true}; }; });
