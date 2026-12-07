@@ -47,7 +47,7 @@
     --on-color:#000; --issue-bg:#3a0b0b;
   }
   /* 高對比：框線加粗、說明文字加粗，強光或暗處都看得清楚邊界 */
-  :root[data-theme^="hc"] .card, :root[data-theme^="hc"] input[type=text], :root[data-theme^="hc"] select,
+  :root[data-theme^="hc"] .card, :root[data-theme^="hc"] input[type=text], :root[data-theme^="hc"] input[type=number], :root[data-theme^="hc"] select,
   :root[data-theme^="hc"] textarea, :root[data-theme^="hc"] .btn.gray, :root[data-theme^="hc"] .btn.ghost,
   :root[data-theme^="hc"] header, :root[data-theme^="hc"] nav{ border-width:2px; }
   :root[data-theme^="hc"] .hint, :root[data-theme^="hc"] label.field span, :root[data-theme^="hc"] .section-label{ font-weight:700; }
@@ -86,11 +86,11 @@
   .section-label:first-child{margin-top:0;}
 
   /* ---- form controls ---- */
-  input[type=text],select,textarea{
+  input[type=text],input[type=number],select,textarea{
     background:var(--panel3);color:var(--text);border:1px solid var(--border);border-radius:var(--radius-sm);
     padding:11px 13px;font-size:15px;font-family:inherit;width:100%;
   }
-  input[type=text]:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue);}
+  input[type=text]:focus,input[type=number]:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue);}
   textarea{min-height:120px;font-family:ui-monospace,Consolas,monospace;font-size:13px;resize:vertical;}
   label.field{display:block;margin-bottom:12px;}
   label.field span{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;}
@@ -1637,9 +1637,13 @@
           <span>異動人員</span>
           <select id="locStaffSelect"></select>
         </label>
+        <label class="field" id="locQtyField">
+          <span>庫存數量（選填，這個位置實際有幾件）</span>
+          <input id="locQtyInput" type="number" inputmode="numeric" min="0" step="1" placeholder="例如：5">
+        </label>
         <label class="field">
-          <span>備註（選填）</span>
-          <input id="locNoteInput" type="text" placeholder="例如：整櫃移到走道底">
+          <span>人工備註（選填，會一起寫進文山地圖的「重要訊息 備註」）</span>
+          <input id="locNoteInput" type="text" placeholder="例如：整櫃移到走道底、外箱破損">
         </label>
         <button class="btn block" id="btnLocSubmit">確認變更儲位</button>
       </div>
@@ -1860,7 +1864,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-02.24';
+const FRONTEND_VERSION = '2026-12-07.25';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3227,7 +3231,9 @@ const SECONDARY_AISLE_ORDER = ['P','Q','R','T','U'];
 function parseLocation(loc){
   const s = String(loc||'').trim();
   if(!s) return null;
-  const first = s.split(/[、,，\s]/)[0];
+  // 有好幾個儲位時拿「揀貨儲位」（層數最低的，見 orderLocList_），揀貨路線才會走到真正要拿貨的那一格
+  const toks = s.split(/[、,，\/／]+/).map(function(x){ return x.trim(); }).filter(Boolean);
+  const first = (orderLocList_(toks)[0] || s).split(/\s/)[0];
   const m = first.match(/^([A-Za-z])\s*(\d{1,3})(?:\s*[-~～]\s*(\d{1,2}))?/);
   if(!m) return null;
   const aisle = m[1].toUpperCase();
@@ -3634,7 +3640,29 @@ let locSeq = 0;          // 佔位列的識別碼
 // 只用來顯示，不拿來重組資料——那些「pa 5」「R04-2 牌面」是人長年手寫的，
 // 我們沒有資格把看不懂的寫法默默改掉。
 const LOC_SPLIT_RE = /[、,，/／]+/;
-const LOC_TOKEN_RE = /^[A-Za-z]{1,2}\s*\d{1,3}(?:\s*-\s*\d{1,2})?$/;
+// 層後面可以帶「上／中／下」（B05-1下、C06-2上），跟後端 Code.gs 同一條
+const LOC_TOKEN_RE = /^[A-Za-z]{1,2}\s*\d{1,3}(?:\s*-\s*\d{1,2})?[上中下]?$/;
+// 一件商品有兩個以上儲位時的順序（現場規則）：
+//   層數最低的是「揀貨儲位」→ 排第一（揀貨路線、標籤、卡片都以它為主）
+//   M 開頭是「展售儲位」→ 排在揀貨儲位後面
+//   其他層數較高的是「備庫儲位」→ 排後面（層數由低到高）
+//   認不出來的寫法（2樓、待加工…）照原順序放最後
+// 同一層的「下」比「上」低（B05-1下 < B05-1 < B05-1上）。
+function locTierKey_(t){
+  const m = String(t || '').trim().match(/^([A-Za-z]{1,2})\s*(\d{1,3})(?:\s*-\s*(\d{1,2}))?\s*([上中下])?/);
+  if(!m) return null;
+  return {aisle: m[1].toUpperCase(), level: m[3] ? parseInt(m[3], 10) : 99, sub: m[4] === '下' ? 0 : (m[4] === '上' ? 2 : 1)};
+}
+function orderLocList_(list){
+  if(!list || list.length < 2) return (list || []).slice();
+  const info = list.map(function(t, i){ return {t: t, i: i, k: locTierKey_(t)}; });
+  const lv = function(x){ return x.k.level * 3 + x.k.sub; };
+  const pick = info.filter(function(x){ return x.k && x.k.aisle !== 'M'; })
+    .sort(function(a, b){ return lv(a) - lv(b) || a.i - b.i; });
+  const ms = info.filter(function(x){ return x.k && x.k.aisle === 'M'; });
+  const other = info.filter(function(x){ return !x.k; });
+  return pick.slice(0, 1).concat(ms, pick.slice(1), other).map(function(x){ return x.t; });
+}
 function parseLocList(cell){
   const raw = String(cell||'').trim();
   if(!raw) return {list: [], extra: ''};
@@ -3651,7 +3679,7 @@ function parseLocList(cell){
     } else extra.push(seg);
   });
   if(!list.length) return {list: [raw], extra: ''};
-  return {list: list, extra: extra.join(' ')};
+  return {list: orderLocList_(list), extra: extra.join(' ')};
 }
 function locChipsHtml(cell){
   const p = parseLocList(cell);
@@ -3903,6 +3931,9 @@ function renderLocModeUi(){
     n > 1 ? ('把這 ' + n + ' 件一併' + m.btn) : ('確認' + m.btn);
   // 移除是「從既有的裡面挑一個」，跟移動／新增要組一個新編號是相反的動作，
   // 所以換成另一組輸入元件，而不是共用同一個。
+  // 庫存數量是「這一件在這個位置有幾個」：多件一起搬時一個數字對不上每一件，只有一件時才顯示
+  const qtyF = document.getElementById('locQtyField');
+  if(qtyF) qtyF.style.display = n > 1 ? 'none' : '';
   document.getElementById('locBuildBox').style.display = mode === 'remove' ? 'none' : '';
   document.getElementById('locRemoveField').style.display = mode === 'remove' ? '' : 'none';
   if(mode === 'remove') renderLocRemoveOptions();
@@ -4014,6 +4045,9 @@ async function locSubmit(){
   const target = locTargetValue();
   const kind = document.getElementById('locKindSelect').value;
   const note = String(document.getElementById('locNoteInput').value||'').trim();
+  const qtyRaw = items.length === 1 ? String(document.getElementById('locQtyInput').value||'').trim() : '';
+  if(qtyRaw !== '' && !/^\d{1,6}$/.test(qtyRaw)){ errorBeep(); flash('err','庫存數量要是 0 以上的整數','',1800); return; }
+  const qty = qtyRaw === '' ? null : parseInt(qtyRaw, 10);
   const staffObj = staff.find(s=>s.id===document.getElementById('locStaffSelect').value);
   if(!target){ errorBeep(); flash('err','請選擇' + m.label,'',1600); return; }
   if(!staffObj){ errorBeep(); flash('err','請先選擇異動人員','',1600); return; }
@@ -4040,7 +4074,7 @@ async function locSubmit(){
     }),
     lines: [
       {text: m.btn + '：' + target, strong: true},
-      {text: '類型：' + kind + '　人員：' + staffObj.name + (note ? '　備註：' + note : '')}
+      {text: '類型：' + kind + '　人員：' + staffObj.name + (qty !== null ? '　數量：' + qty : '') + (note ? '　備註：' + note : '')}
     ],
     warn: '確定後會直接改掉「文山地圖」上的儲位，之後所有人的揀貨路線都照新的走。'
         + '請確認上面每一件都是真的要' + m.verb + '的，而且儲位沒有打錯。',
@@ -4051,6 +4085,7 @@ async function locSubmit(){
   items.forEach(function(it){ delete it.failNote; });
   const payload = {toLocation: target, kind: kind, mode: mode,
                    staffId: staffObj.id, staffName: staffObj.name, note: note};
+  if(qty !== null) payload.qty = qty;
   // 清單裡有新品才開建檔。平常不開，是為了讓「掃錯的貨號」還是走查無資料被擋下來，
   // 而不是默默在主檔生出一列。
   if(items.some(function(x){ return x.isNew; })) payload.createIfMissing = true;
@@ -4106,6 +4141,7 @@ async function locSubmit(){
   if(!locBatch.length){
     document.getElementById('locFreeInput').value = '';
     document.getElementById('locNoteInput').value = '';
+    document.getElementById('locQtyInput').value = '';
   }
   renderLocBatch();
   setTimeout(function(){ const el = document.getElementById('locSkuInput'); if(el) el.focus(); }, 60);
@@ -6149,7 +6185,7 @@ function lblQrSvg(code){
 }
 // 一個商品放好幾格時，來源是「C06-2上、C06-3下」這樣接在一起。條碼板上要一格一行、全部印出來。
 function lblLocList_(loc){
-  return String(loc || '').split(/[、,，;；\n]+/).map(function(t){ return t.trim(); }).filter(Boolean);
+  return orderLocList_(String(loc || '').split(/[、,，;；\n]+/).map(function(t){ return t.trim(); }).filter(Boolean));
 }
 function lblLocsHtml_(loc, cls){
   const l = lblLocList_(loc);

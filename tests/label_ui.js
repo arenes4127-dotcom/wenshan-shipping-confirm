@@ -306,7 +306,7 @@ const PREVIEW = process.argv[2] || '';
     }));
     return out;
   });
-  ck('六種樣式（含熱感）都拆成三格、一個都不少', Object.keys(r).every(k => r[k] === 'C06-2上|C06-3下|D01-1'), r);
+  ck('六種樣式（含熱感）都拆成三格、一個都不少，照揀貨順序（層數最低的 D01-1 在前）', Object.keys(r).every(k => r[k] === 'D01-1|C06-2上|C06-3下'), r);
 
   console.log('\n【品名價格要是新的】之前查不到的、太久沒查的，印之前重查');
   r = await pg.evaluate(async () => {

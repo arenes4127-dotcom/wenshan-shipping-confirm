@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-02.229';
+const BACKEND_VERSION = '2026-12-07.230';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -101,7 +101,7 @@ const HEADER_LABELS = {
   claimedBy:'認領人', claimedAt:'認領時間', updatedAt:'更新時間',
   orderDate:'訂單日期', waybill:'運單編號', staffId:'包貨人員工號', staffName:'包貨人員姓名',
   time:'完成時間', hadIssue:'曾觸發警示', hadManualEdit:'曾手動修改數量', importedExternal:'外部匯入',
-  shipMethod:'寄送方式', note:'備註', id:'工號', name:'姓名',
+  shipMethod:'寄送方式', note:'備註', stockCount:'庫存數量', id:'工號', name:'姓名',
   // 門市盤點。刻意不重用 store/staffId/qty 這些已經有別的語意的 key，
   // 撞名之後標題會在別的分頁上變成錯的字。
   sessionId:'場次編號', countStore:'門市', counterId:'盤點人工號', counterName:'盤點人姓名',
@@ -3974,7 +3974,8 @@ const LOCMAP_COL = {sku:1, name:2, location:3, updated:4, note:12};
 const SHEET_LOCLOG = '儲位異動紀錄';
 // staffId/staffName 在別的分頁已經是「包貨人員」的翻譯，這裡是儲位異動不是包貨，
 // 改用不撞名的代碼，跟調撥驗收紀錄的 checkerId/checkerName 同樣理由。
-const LOCLOG_HEADER = ['logTime','sku','baseName','fromLocation','toLocation','kind','moverId','moverName','note','writeBack','mode'];
+// stockCount 加在最後面：既有的列不用搬，舊紀錄這一欄就是空的
+const LOCLOG_HEADER = ['logTime','sku','baseName','fromLocation','toLocation','kind','moverId','moverName','note','writeBack','mode','stockCount'];
 // 異動類型。跟原因下拉同樣的理由：自由填寫的話同一件事會有十種寫法，之後統計不出東西。
 const LOC_CHANGE_KINDS = ['上架', '移櫃', '揀貨時發現', '盤點調整', '其他'];
 
@@ -4009,7 +4010,9 @@ function locUpdateStamp_(staffName){
 // 絕不把整格重新組裝**。重組等於把我們看不懂的寫法（「pa 5」「二樓」）默默改掉，
 // 那是在破壞別人維護了很久的資料。
 const LOC_SPLIT_RE = /[、,，/／]+/;
-const LOC_TOKEN_RE = /^[A-Za-z]{1,2}\s*\d{1,3}(?:\s*-\s*\d{1,2})?$/;
+// 層後面可以帶「上／中／下」（B05-1下、C06-2上）。以前不認得，「B03-4、B05-1下」只解析出 B03-4，
+// B05-1下 被當成註記，既不能單獨移除、揀貨也不會把它當儲位。
+const LOC_TOKEN_RE = /^[A-Za-z]{1,2}\s*\d{1,3}(?:\s*-\s*\d{1,2})?[上中下]?$/;
 
 function parseLocList_(cell){
   const raw = String(cell||'').trim();
@@ -6543,20 +6546,23 @@ function lookupLocations(body){
 
 // 我們寫進「重要訊息 備註」的那一段長這樣，之後要靠這個前綴認出「這是系統寫的」。
 const LOC_NOTE_PREFIX = '儲位異動：';
-function buildLocNote_(from, to, staffName){
+function buildLocNote_(from, to, staffName, qty){
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
   return LOC_NOTE_PREFIX + (from || '（原本沒有儲位）') + ' → ' + to
-    + '（' + Utilities.formatDate(new Date(), tz, 'yyyy/MM/dd') + ' ' + (staffName || '') + '）';
+    + '（' + Utilities.formatDate(new Date(), tz, 'yyyy/MM/dd') + ' ' + (staffName || '') + '）'
+    + (qty !== null && qty !== undefined && qty !== '' ? '數量 ' + qty : '');
 }
 // 再次移位時，只覆蓋我們自己寫的那一段，人原本寫的備註留著。
 // 整格覆蓋的話會把「有做記號，詢問康哥」「含兩組無收納袋」這種現場資訊洗掉——
 // 那些是人留給人的訊息，系統沒有資格清掉它。
-function mergeLocNote_(existing, mine){
+// manual：現場在「人工備註」打的字。它是人寫給人看的，所以跟原本人寫的備註一樣保留（不加系統前綴），
+// 下次系統再改儲位也不會被蓋掉；同一句已經在了就不重複加。
+function mergeLocNote_(existing, mine, manual){
   const old = String(existing||'').trim();
-  if(!old) return mine;
-  const parts = old.split('｜').map(function(x){ return x.trim(); })
-                   .filter(function(x){ return x && x.indexOf(LOC_NOTE_PREFIX) !== 0; });
-  return [mine].concat(parts).join('｜');
+  const man = String(manual||'').replace(/｜/g, '／').trim();
+  const parts = old ? old.split('｜').map(function(x){ return x.trim(); })
+                   .filter(function(x){ return x && x.indexOf(LOC_NOTE_PREFIX) !== 0 && x !== man; }) : [];
+  return [mine].concat(man ? [man] : [], parts).join('｜');
 }
 
 // 這個功能會寫進「文山地圖」——那是別人也在用的正式檔案，不能拿真資料亂試。
@@ -6764,7 +6770,7 @@ function applyLocChange_(sh, hit, opt){
     sh.getRange(hit.row, LOCMAP_COL.location).setValue(plan.next);
     sh.getRange(hit.row, LOCMAP_COL.updated).setValue(locUpdateStamp_(opt.staffName));
     sh.getRange(hit.row, LOCMAP_COL.note)
-      .setValue(mergeLocNote_(hit.note, buildLocNote_(from, plan.next, opt.staffName)));
+      .setValue(mergeLocNote_(hit.note, buildLocNote_(from, plan.next, opt.staffName, opt.qty), opt.note));
   }catch(err){
     return {ok:false, sku: hit.sku, error:'回寫文山地圖失敗：' + err};
   }
@@ -6781,7 +6787,8 @@ function locLogRows_(results, opt){
       logTime: nowStamp_(), sku: r.sku, baseName: r.baseName,
       fromLocation: r.from, toLocation: r.to, kind: opt.kind,
       moverId: opt.staffId, moverName: opt.staffName, note: opt.note,
-      writeBack: r.writeBack, mode: r.mode
+      writeBack: r.writeBack, mode: r.mode,
+      stockCount: (opt.qty === null || opt.qty === undefined) ? '' : opt.qty
     };
     rows.push(LOCLOG_HEADER.map(function(h){ return o[h]; }));
   });
@@ -6802,9 +6809,16 @@ function validateLocBody_(body){
   if(LOC_MODES.indexOf(mode) < 0) return {error:'模式必須是：' + LOC_MODES.join('／')};
   if(LOC_CHANGE_KINDS.indexOf(kind) < 0) return {error:'異動類型必須是：' + LOC_CHANGE_KINDS.join('／')};
   if(!staffName) return {error:'請先選擇人員'};
+  // 庫存數量（選填）：這個位置實際有幾件。只收 0 以上的整數，空的就是沒填。
+  let qty = null;
+  const qRaw = body ? body.qty : null;
+  if(qRaw !== undefined && qRaw !== null && String(qRaw).trim() !== ''){
+    if(!/^\d{1,6}$/.test(String(qRaw).trim())) return {error:'庫存數量要是 0 以上的整數'};
+    qty = parseInt(String(qRaw).trim(), 10);
+  }
   return {ok:true, kind: kind, staffName: staffName, mode: mode, target: target,
           staffId: String((body && body.staffId) || '').trim(),
-          note: String((body && body.note) || '').trim()};
+          note: String((body && body.note) || '').trim(), qty: qty};
 }
 
 // 新品建檔：在主檔尾巴補一列，然後照一般流程指派儲位。
