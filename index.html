@@ -1864,7 +1864,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-07.26';
+const FRONTEND_VERSION = '2026-12-07.27';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3232,7 +3232,7 @@ function parseLocation(loc){
   const s = String(loc||'').trim();
   if(!s) return null;
   // 有好幾個儲位時拿排第一的那個（M 展售，沒有 M 就是層數最低的揀貨儲位，見 orderLocList_）
-  const toks = s.split(/[、,，\/／]+/).map(function(x){ return x.trim(); }).filter(Boolean);
+  const toks = splitLocSegs_(s, /[、,，\/／]+/);
   const first = (orderLocList_(toks)[0] || s).split(/\s/)[0];
   const m = first.match(/^([A-Za-z])\s*(\d{1,3})(?:\s*[-~～]\s*(\d{1,2}))?/);
   if(!m) return null;
@@ -3652,6 +3652,20 @@ function locTierKey_(t){
   const m = String(t || '').trim().match(/^([A-Za-z]{1,2})\s*(\d{1,3})(?:\s*-\s*(\d{1,2}))?\s*([上中下])?/);
   if(!m) return null;
   return {aisle: m[1].toUpperCase(), level: m[3] ? parseInt(m[3], 10) : 99, sub: m[4] === '下' ? 0 : (m[4] === '上' ? 2 : 1)};
+}
+// 先用分隔符號切段；一段裡如果有「兩個以上」用空白隔開的儲位（「B03-4 B05-1下」），再拆成一個一個，
+// 才排得出揀貨順序。只有一個儲位加註記的（「R04-2 牌面」）維持原樣，不動別人的寫法。
+function splitLocSegs_(cell, sepRe){
+  const out = [];
+  String(cell || '').split(sepRe).map(function(t){ return t.trim(); }).filter(Boolean).forEach(function(seg){
+    const parts = seg.split(/\s+/);
+    const locs = parts.filter(function(x){ return LOC_TOKEN_RE.test(x); });
+    if(locs.length < 2){ out.push(seg); return; }
+    locs.forEach(function(x){ out.push(x); });
+    const rest = parts.filter(function(x){ return !LOC_TOKEN_RE.test(x); }).join(' ');
+    if(rest) out.push(rest);
+  });
+  return out;
 }
 function orderLocList_(list){
   if(!list || list.length < 2) return (list || []).slice();
@@ -6185,7 +6199,7 @@ function lblQrSvg(code){
 }
 // 一個商品放好幾格時，來源是「C06-2上、C06-3下」這樣接在一起。條碼板上要一格一行、全部印出來。
 function lblLocList_(loc){
-  return orderLocList_(String(loc || '').split(/[、,，;；\n]+/).map(function(t){ return t.trim(); }).filter(Boolean));
+  return orderLocList_(splitLocSegs_(loc, /[、,，;；\n]+/));
 }
 function lblLocsHtml_(loc, cls){
   const l = lblLocList_(loc);

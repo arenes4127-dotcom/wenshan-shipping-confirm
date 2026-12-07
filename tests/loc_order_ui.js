@@ -31,6 +31,10 @@ const _srv = http.createServer((q, r) => {
   ck('M 原本寫在後面也一樣排到最前', r.c.join('、') === 'M45-3、B03-4', r.c);
   ck('同一層「下」比「上」低；認不得的（2樓）放最後', r.d.join('、') === 'B02-2下、B02-2上、B03-4、2樓', r.d);
   ck('只有 M：照原順序；只有一個：不動', r.e.join('、') === 'M45-3、M10-1' && r.f.join('') === 'C04-1', [r.e, r.f]);
+  r = await pg.evaluate(() => ({route: parseLocation('B03-4 B05-1下').level, lbl: lblLocList_('B03-4 B05-1下').join('、'),
+    card: parseLocList('B03-4 B05-1下').list.join('、'), note: lblLocList_('R04-2 牌面').join('、')}));
+  ck('用空白隔開（B03-4 B05-1下）也一樣：卡片、路線、條碼板都是 B05-1下 在前', r.card === 'B05-1下、B03-4' && r.route === 1 && r.lbl === 'B05-1下、B03-4', r);
+  ck('一個儲位加註記（R04-2 牌面）維持原樣', r.note === 'R04-2 牌面', r);
 
   console.log('\n【揀貨畫面】');
   await pg.evaluate(() => {
