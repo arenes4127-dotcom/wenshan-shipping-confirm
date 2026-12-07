@@ -49,7 +49,7 @@ const path = require('path');
   await pg.locator('#qResult .q-item').nth(4).click();
   r = await pg.evaluate(() => locBatch.filter(x=>x.ok).map(x=>x.sku));
   ck('再點兩件，共三件', r.length === 3 && r.indexOf('ZERO1') >= 0, r);
-  ck('多個儲位的商品，原本的儲位清單有帶全', (await pg.evaluate(() => locBatch.find(x=>x.sku==='ZERO1').locations.join(','))) === 'B11-3,M2-2');
+  ck('多個儲位的商品，原本的儲位清單有帶全（M 展售排前面）', (await pg.evaluate(() => locBatch.find(x=>x.sku==='ZERO1').locations.join(','))) === 'M2-2,B11-3');
 
   console.log('\n【再點一次拿掉】');
   await pg.locator('#qResult .q-item').nth(1).click();

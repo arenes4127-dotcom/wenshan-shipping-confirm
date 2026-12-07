@@ -1,4 +1,4 @@
-// 多儲位排序（揀貨儲位＝層數最低在前、M 展售其次、備庫在後）＋改儲位帶庫存數量／人工備註
+// 多儲位排序（M 展售最前、揀貨儲位＝層數最低其次、備庫在後）＋改儲位帶庫存數量／人工備註
 // 用法：node tests/loc_order_ui.js [截圖路徑]
 const { chromium } = require('playwright');
 const path = require('path'), fs = require('fs'), http = require('http');
@@ -27,8 +27,8 @@ const _srv = http.createServer((q, r) => {
     a: orderLocList_(['B03-4', 'B05-1下']), b: orderLocList_(['B03-4', 'M45-3', 'B05-1下']), c: orderLocList_(['M45-3', 'B03-4']),
     d: orderLocList_(['2樓', 'B03-4', 'B02-2上', 'B02-2下']), e: orderLocList_(['M45-3', 'M10-1']), f: orderLocList_(['C04-1'])}));
   ck('B03-4、B05-1下 → 層數低的 B05-1下 是揀貨儲位，排第一', r.a.join('、') === 'B05-1下、B03-4', r.a);
-  ck('有 M：揀貨儲位 → M 展售 → 備庫', r.b.join('、') === 'B05-1下、M45-3、B03-4', r.b);
-  ck('M 原本寫在前面也一樣：揀貨儲位先、M 其次', r.c.join('、') === 'B03-4、M45-3', r.c);
+  ck('有 M：M 展售 → 揀貨儲位 → 備庫', r.b.join('、') === 'M45-3、B05-1下、B03-4', r.b);
+  ck('M 原本寫在後面也一樣排到最前', r.c.join('、') === 'M45-3、B03-4', r.c);
   ck('同一層「下」比「上」低；認不得的（2樓）放最後', r.d.join('、') === 'B02-2下、B02-2上、B03-4、2樓', r.d);
   ck('只有 M：照原順序；只有一個：不動', r.e.join('、') === 'M45-3、M10-1' && r.f.join('') === 'C04-1', [r.e, r.f]);
 
@@ -46,9 +46,9 @@ const _srv = http.createServer((q, r) => {
     return {heads, also: s1 ? s1.parentNode.textContent : '', route: Array.from(document.querySelectorAll('#pickList .sku-badge')).map(e => e.textContent)};
   });
   ck('S1 的儲位標題是 B05-1下（揀貨儲位），旁邊寫另存於 B03-4', r.heads.indexOf('B05-1下') >= 0 && /另存於 B03-4/.test(r.also), r);
-  ck('S3（B03-3、M45-3）標題是 B03-3（揀貨儲位在 M 前面）', r.heads.indexOf('B03-3') >= 0 && r.heads.indexOf('M45-3') < 0, r.heads);
-  ck('揀貨路線照揀貨儲位排（B03-3 → B04-2 → B05-1下）', r.route.join(',') === 'S3,S2,S1', r.route);
-  ck('條碼板也照這個順序印', await pg.evaluate(() => lblLocList_('B03-4、M45-3、B05-1下').join('、')) === 'B05-1下、M45-3、B03-4');
+  ck('S3（B03-3、M45-3）標題是 M45-3（M 展售排最前）', r.heads.indexOf('M45-3') >= 0 && r.heads.indexOf('B03-3') < 0, r.heads);
+  ck('揀貨路線照第一個儲位排（M 區先走：M45-3 → B04-2 → B05-1下）', r.route.join(',') === 'S3,S2,S1', r.route);
+  ck('條碼板也照這個順序印', await pg.evaluate(() => lblLocList_('B03-4、M45-3、B05-1下').join('、')) === 'M45-3、B05-1下、B03-4');
 
   console.log('\n【改儲位：庫存數量＋人工備註】');
   r = await pg.evaluate(async () => {
