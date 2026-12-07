@@ -97,7 +97,9 @@
 | 調撥單匯入 | `SHEET_TRANSFER_STAGE` | — | 人工貼上的暫存區 |
 | 調撥單 | `SHEET_TRANSFER` | 15 | 主檔 |
 | 調撥驗收紀錄 | `SHEET_TRANSFERLOG` | 8 | 累加 |
-| 儲位異動紀錄 | `SHEET_LOCLOG` | 11 | 累加 |
+| 儲位異動紀錄 | `SHEET_LOCLOG` | 12 | 累加（第 12 欄「庫存數量」2026-12 加，舊列空白） |
+| 舊系統回寫紀錄 | `SHEET_LEGACY_LEDGER` | 7 | 我們寫進舊揀貨系統 AA 的紀錄，只留 3 天 |
+| 舊系統回寫預覽 | `SHEET_LEGACY_PREVIEW` | — | 選單「預覽」時重建，只給人看 |
 | 每日統計 | `SHEET_DAILY_STATS` | 49 | 每天 20:00 寫一列 |
 | KPI統計 | `SHEET_KPI` | — | 從每日統計彙總 |
 | 儀表板 | `SHEET_DASHBOARD` | — | 純公式 |
@@ -260,6 +262,15 @@ wireScanInput(priceSkuInput,     priceScan);           // 查詢售價
 wireScanInput(auditScanInput,    auditScan);           // 紀錄儲位商品
 ```
 
+**多行模式（運單號）：** `wireScanInput(inputFinalWaybill, finalizeShipment, {multiline: true, idleMs: 400})`。
+四大超商運單 QR 好幾行，掃描器每行送一次 Enter。一般模式收到第一個 Enter 就送出，剩下的行會打進
+「訂單號」框、每行都被當成訂單去後端補抓（每次數秒）——現場「掃超商 QR 確認出貨卡很久」就是這個。
+多行模式收到 Enter 先等 0.4 秒，整串收完（多行以空白接起）才送出。測試：`tests/waybill_qr_ui.js`。
+
+**自動送出：** 沒有 Enter 的藍牙掃描器靠「4 個字在 135ms 內進來、或一次進來 4 個字以上」判定是掃描器，
+停 `SCAN_IDLE_MS`（150ms）沒有新字就自動送出；人手打字不會觸發，要按「確認」。
+設定頁「掃描器模式」開著時掃描框 `inputmode="none"`，手機不跳鍵盤（⌨ 鈕臨時叫出）。
+
 **為什麼要這一層：** Point Mobile PM85 盤點機的 Wedge 設定送不出真正的 Enter 鍵，
 而是把「`\`」「`n`」兩個**字面字元**打進輸入框。瀏覽器收不到 `keydown` 的 Enter，畫面就沒反應。
 
@@ -289,6 +300,9 @@ wireScanInput(auditScanInput,    auditScan);           // 紀錄儲位商品
        後端：寫訂單狀態 + shipStartAt/shipDoneAt + appendLogRow
 ```
 
+**運單 QR 殘留防護**：完成出貨後 1.5 秒內，訂單號框收到「本機查不到」的東西當成上一個 QR 的尾巴丟掉
+（查得到的訂單照常處理）；訂單號框收到不像訂單號的內容（`looksLikeOrderNo_`：有空白／符號、太長）不去後端補抓。
+
 **認領機制**：`claimedBy` / `claimedAt`。`releaseStaleClaims_` 每 15 分鐘釋放逾時認領
 （設定 30 分鐘，實際最壞 45 分鐘）。
 
@@ -299,6 +313,16 @@ wireScanInput(auditScanInput,    auditScan);           // 紀錄儲位商品
 - **batch**：一趟收多張訂單的貨，回分揀台再依訂單分裝
 
 打勾走 `pickQueue` → 2.5 秒去抖動 → `markPickedBatch` 批次送出。**樂觀更新**：點下去畫面立刻反應。
+
+**部分揀／緩揀**：數量多的品項可以只揀一部分（`{by, at, n}`）；找不到貨、等調撥時按「緩揀」
+（存在 `pickedJson.__hold`，不改表結構）。全部揀齊自動標記完成。
+
+**舊揀貨系統回寫**（2026-12，預設關閉）：新系統揀齊的品項，把撿貨人／時間寫進
+「文山出貨資料 → 出貨訂單資料」的 AA／AB（舊系統 v10 判斷「揀了沒」只看 AA）。
+只寫這兩格、每次用「訂單＋品號」重找列、舊系統已有名字不蓋、部分揀／緩揀不寫、取消只清自己寫的
+（`舊系統回寫紀錄`）。揀貨當下放鎖後即時寫＋每 5 分鐘補一輪；開關在後端試算表選單「舊揀貨系統回寫」。
+反方向只讀：舊系統 AA 有人（扣掉我們寫的）→ 揀貨卡標「⚠ 舊系統已揀：○○」（快取，不拖慢 getState）。
+測試：`tests/legacy_pick_harness.js`、`tests/legacy_pick_ui.js`。
 
 `kind` 欄位（文山／調撥）要在前端判斷再送：後端只看得到品項快照，
 分不出這件是「在文山貨架上揀到」還是「等別的門店送來才確認調入」，而那兩件事的效率要分開看。
@@ -330,8 +354,41 @@ wireScanInput(auditScanInput,    auditScan);           // 紀錄儲位商品
 
 `add` / `remove` / `move` 三種模式，`last_one` 安全鎖避免商品變成沒有儲位。
 
+**多儲位順序**（`orderLocList_`，前端）：層數最低的＝揀貨儲位排第一 → M 展售 → 其他（備庫，層數由低到高）
+→ 認不得的寫法最後；同一層「下」<「上」。揀貨卡標題、揀貨路線（`parseLocation` 取揀貨儲位）、條碼板都照這個順序。
+儲位格式認得層後面帶「上／中／下」（`B05-1下`，前後端 `LOC_TOKEN_RE` 同一條）。
+
+**庫存數量＋人工備註**（2026-12）：單件改儲位可填「庫存數量」（0 以上整數）。回寫文山倉儲位 L 欄「重要訊息 備註」：
+系統那段（`儲位異動：A → B（日期 人）數量 N`）每次換成最新；人工備註當成人寫的備註保留（不加前綴、不重複、
+下次改儲位不蓋掉）。儲位異動紀錄多一欄「庫存數量」。測試：`tests/loc_change_harness.js`、`tests/loc_order_ui.js`。
+
 ⚠️ M3架下這類**文字層級後綴**：地圖上很多位置的「層」不是數字，是「架上／架下」。
 後端 `parseLocToken_` 的 level 是純數字 regex，**不能自己組字串**，一律先用查詢結果反推真正存在的位置。
+
+
+### 條碼板（儲位頁 →「列印商品條碼板」）
+
+清單存在本機（`lblItems`），也可以從後端「條碼板待印」分頁帶入（後端選單「列印條碼板」開 `?print=labels`）。
+樣式（`#lblSize`，畫面上是縮圖選單 `LBL_STYLE_THUMBS`）：
+
+| 代碼 | 樣式 | 紙張 |
+|---|---|---|
+| L／S／X | 大卡／小卡／迷你卡 | A4 10／21／30 格 |
+| T／T2 | 條碼表／條碼表（精簡，兩欄） | A4 |
+| H／HL | 熱感商品卡／**大字版** | 10×10 |
+| BX／BXL | 整理箱一規格一張／**大字版**（款號拉高 1.4 倍） | 10×10 |
+| BG／BGL | 整理箱同款多色／**大字版**（字級算到塞滿） | 10×10 |
+| HB／HB1 | 分類袋（10×10 印兩個／10×5 捲紙） | 10×10、10×5 |
+
+- 熱感紙尺寸都在 `LBL_PAGE_MM`：`@page`、PDF 頁面、**預覽頁寬**都從這裡取。新增樣式只要加進這張表，
+  不要另外在 CSS 列一份（曾經漏列，預覽變 A4 寬、標籤只佔半頁）。
+- 整理箱／分類袋（`LBL_BOX_SIZES`）固定黑白、不印價格，價格／條碼內容／碼的種類選項會藏起來。
+- 規格欄「26-2A3601A-05 落日」由 `lblSpecParse_` 拆成年份／款號／變體／顏色；整理箱 QR 是 `STY:款號`，
+  儲位頁、條碼板掃到會模糊查同款。
+- 同款多色（`lblBoxGroups_`，BG／BGL 共用）：查無規格的貨號用同批貨號開頭推回同款、同貨號只留一筆、
+  照變體排序、儲位合併只印一次。「每張幾個規格」（`#lblPer`）可固定每張 4～30 個。
+- 條碼表分組（`lblGroupKey_`）：品名結尾是規格欄裡的顏色就拿掉當組名（四個字以上的顏色也行）；格子文字不截斷，放不下換行。
+- 驗證：轉 PDF 後用 ZXing（條碼）／jsQR（QR）逐頁解碼，熱感紙頁寬要用 100mm 換算。測試：`tests/label_ui.js`、`tests/qr_ui.js`。
 
 ---
 
@@ -345,7 +402,9 @@ wireScanInput(auditScanInput,    auditScan);           // 紀錄儲位商品
 | 09:00 / 09:15 / 14:05 / 14:15 | `autoSyncOrders_` | 從鏡像同步訂單 |
 | 每小時 | `hourlySync_` | 同步回舊的「文山核對 工作區－訂單」核對表 |
 | 每 15 分 | `releaseStaleClaims_` | 釋放逾時認領 |
-| 每 15 分 | `mirrorTransferScheduled_` | 調撥驗收鏡射保底 |
+| 每 30 分 | `mirrorTransferScheduled_` | 調撥驗收鏡射保底 |
+| 每 15 分 | `warmLocCaches_` | 儲位快取預熱 |
+| 每 5 分（7:00–21:59） | `legacyPickSyncScheduled_` | 舊揀貨系統回寫＋「舊系統已揀」快取（回寫關閉時只讀）；7 點清 3 天前的回寫紀錄 |
 | 19:30 每日 | `dailyMaintenance_` | 歸檔已出貨訂單（**要在 20:30 來源被清空前跑**） |
 | 20:00 每日 | `backupAndClearShippingLog_` | 備份出貨紀錄＋稽核表後清空 |
 | 週一 06:00 | `importProductImages_` | 重抓蝦皮商品圖 |
