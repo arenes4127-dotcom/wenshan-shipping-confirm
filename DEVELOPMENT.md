@@ -339,6 +339,12 @@ wireScanInput(auditScanInput,    auditScan);           // 紀錄儲位商品
 四個欄位都是 0 的舊訂單一律當「文山全揀」處理。
 文山一件都揀不到的品項不放進走動路線，免得人員照著儲位去找空架。
 
+**匯入哪些訂單狀態**（`isHandledRoutingStatus_`／前端 `HANDLED_STATUS_MODES['文山+調撥']`，兩邊要一致）：
+文山、缺貨、調*、**中華宅配**、空白。只擋山物出跟其他狀態（1、2、3…）。
+中華宅配是 2026/12/8 起加進來的：實際流程是中華把貨調到文山、由文山寄（例：2612079J10NKM9 新竹物流），
+靠中華分配欄自動顯示成「調中華」。每日收尾的 `batchCloseOtherWarehouseOrders_` 也只自動結案山物出。
+測試：`tests/routing_status_harness.js`。
+
 ### 調撥驗收（view-transfer）
 
 ```

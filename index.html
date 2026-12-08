@@ -1271,8 +1271,8 @@
           <div class="note warn">含前期未出</div></div>
         <div class="stat-tile"><div class="num" id="statSanwu">-</div><div class="lbl">山物出貨</div>
           <div class="note">來源當日資料，非本倉出貨</div></div>
-        <div class="stat-tile"><div class="num" id="statZhonghua">-</div><div class="lbl">中華出貨</div>
-          <div class="note">來源當日資料，非本倉出貨</div></div>
+        <div class="stat-tile"><div class="num" id="statZhonghua">-</div><div class="lbl">中華宅配</div>
+          <div class="note">來源當日資料，中華調到文山再寄</div></div>
         <div class="stat-tile"><div class="num" id="statTransferBy">-</div><div class="lbl">調撥來源</div>
           <div class="note" id="statTransferByNote">待同步</div></div>
       </div>
@@ -1726,7 +1726,7 @@
             <option value="文山">只有文山</option>
             <option value="全部">全部匯入（不篩選）</option>
           </select>
-          <span class="hint">調撥中的訂單（調中華／調OM／調山物…）最後還是會回到文山出貨，預設一併匯入。其餘狀態（山物出、1、2、3 等）不屬於本倉，不會匯入。</span>
+          <span class="hint">調撥中的訂單（調中華／調OM／調山物…）跟中華宅配（中華調到文山再寄）最後都由文山出貨，預設一併匯入。其餘狀態（山物出、1、2、3 等）不屬於本倉，不會匯入。</span>
         </label>
       </div>
 
@@ -1864,7 +1864,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-07.27';
+const FRONTEND_VERSION = '2026-12-08.28';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -1962,7 +1962,8 @@ if(settings.barcodeSheetUrl === OLD_DEFAULT_BARCODE_URL) settings.barcodeSheetUr
 // 這裡的判斷要跟 Code.gs 的 isHandledRoutingStatus_ 一致，
 // 不然手動按同步跟自動排程同步會匯進不一樣的訂單。
 const HANDLED_STATUS_MODES = {
-  '文山+調撥': s => s === '文山' || s === '缺貨' || s.indexOf('調') === 0,
+  // 中華宅配＝中華調到文山、文山寄出（2026/12/8 確認），跟調撥一起匯入
+  '文山+調撥': s => s === '文山' || s === '缺貨' || s === '中華宅配' || s.indexOf('調') === 0,
   '文山': s => s === '文山',
   '全部': () => true
 };
@@ -9487,7 +9488,7 @@ async function homeGotoPick_(tab){
   renderPickList();
 }
 function renderHomeBreakdown(pending){
-  const isTransfer = o => String(o.routingStatus||'').trim().indexOf('調') === 0;
+  const isTransfer = o => { const s = String(o.routingStatus||'').trim(); return s.indexOf('調') === 0 || s === '中華宅配'; };
   const set = (id, v) => { const el = document.getElementById(id); if(el) el.textContent = v; };
   set('statWenshan',  pending.filter(o=>String(o.routingStatus||'').trim()==='文山').length);
   set('statTransfer', pending.filter(isTransfer).length);
