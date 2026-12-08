@@ -1569,7 +1569,7 @@
       <div class="card" id="locQuickBar" style="display:none;">
         <div class="row" style="justify-content:space-between;align-items:center;gap:10px;">
           <div><b style="font-size:17px;">改儲位</b>
-            <div class="hint" style="margin:2px 0 0;">選好新儲位按確認，改完自動回到揀貨</div></div>
+            <div class="hint" style="margin:2px 0 0;">掃貨架上的儲位 QR（或用選單選），按確認後自動回到揀貨</div></div>
           <button class="btn gray" id="btnLocQuickBack">← 返回揀貨</button>
         </div>
       </div>
@@ -1610,6 +1610,13 @@
             <option value="add">新增存放點（原本的位置還是有貨）</option>
             <option value="remove">移除存放點（清空其中一個位置）</option>
           </select>
+        </label>
+        <label class="field" id="locTargetScanField" style="margin-bottom:10px;">
+          <span>掃儲位 QR 標籤（或用下面的選單選）</span>
+          <div class="scan-row">
+            <input id="locTargetScanInput" class="scan-input" type="text" placeholder="掃貨架上的儲位 QR" autocomplete="off">
+            <button type="button" class="btn-camera" onclick="openCameraScan(locTargetScan_)" title="用相機掃描">📷</button>
+          </div>
         </label>
         <div id="locBuildBox">
           <label class="field" style="margin-bottom:8px;">
@@ -1879,7 +1886,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-08.30';
+const FRONTEND_VERSION = '2026-12-08.31';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -5749,6 +5756,33 @@ async function cScanLoc(code){
 // 在儲位頁掃到儲位標籤：
 //   清單裡有商品 → 這就是「要搬去哪」，直接帶進新儲位。先掃商品、再掃貨架，手不用碰螢幕。
 //   清單是空的   → 人站在貨架前想知道這格有什麼，打開貨架查詢。
+// 改儲位表單上的「掃儲位 QR」：掃貨架標籤直接帶進新儲位（移除模式＝帶進要移除的位置）。
+// 也收手打的儲位（例如 B05-1），但手打的只能帶進選單，帶不進就擋——
+// 不能退到自行輸入，不然掃錯成商品條碼會變成一個奇怪的儲位名稱。
+// 從揀貨進來的簡易模式也看得到這一格（商品掃描框在那裡是收起來的）。
+async function locTargetScan_(code){
+  const el = document.getElementById('locTargetScanInput');
+  if(el) el.value = '';
+  const r = readLocScan_(code);
+  if(!r){ if(String(code||'').trim()) locScanReject_('locTargetScanInput', code); return; }
+  if(!locBatch.some(function(x){ return x.ok; })){
+    errorBeep(); flash('err', '先掃商品', '清單裡還沒有要改儲位的商品', 2000); return;
+  }
+  // 儲位字彙還沒載到（剛開頁面、網路慢）時區選單是空的，連「其他（自行輸入）」都沒有，
+  // 標籤就帶不進去——先把選單補起來
+  const zs = document.getElementById('locZoneSelect');
+  if(zs && !zs.options.length) renderLocZoneOptions();
+  if(r.fromLabel){ await handleLocQrScan(r.loc); return; }
+  if(locMode() === 'remove'){ await handleLocQrScan(r.loc); return; }
+  await loadLocVocab();
+  if(!presetLocPicker_({zone:'locZoneSelect', slot:'locSlotSelect', level:'locLevelSelect', free:'locFreeInput'},
+      renderLocSlotOptions, r.loc, false)){
+    locScanReject_('locTargetScanInput', code); return;
+  }
+  updateLocPreview();
+  okBeep(); flash('ok', '新儲位：' + locTargetValue(), '確認後按送出', 2000);
+}
+
 async function handleLocQrScan(loc){
   const ready = locBatch.filter(function(x){ return x.ok; });
   if(ready.length){
@@ -7454,6 +7488,8 @@ async function locFromPick(sku){
   locQuickApply_();
   document.getElementById('locSkuInput').value = '';
   await locScan(sku);
+  // 人就站在貨架前：游標放進「掃儲位 QR」，直接掃貨架標籤就好
+  setTimeout(function(){ const el = document.getElementById('locTargetScanInput'); if(el && locQuick) el.focus(); }, 80);
 }
 function locQuickApply_(){
   const v = document.getElementById('view-loc');
@@ -10116,6 +10152,7 @@ async function confirmLeaveOrder(){
 }
 
 wireScanInput(document.getElementById('locSkuInput'), locScan);
+wireScanInput(document.getElementById('locTargetScanInput'), locTargetScan_);
 document.getElementById('locFreeInput').addEventListener('keydown', e=>{
   if(e.key === 'Enter') locSubmit();
 });

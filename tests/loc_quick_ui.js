@@ -75,6 +75,23 @@ const _srv = http.createServer((q, r) => {
   await pg.evaluate(() => gotoView('home'));
   ck('原清單放回、簡易模式關掉', await pg.evaluate(() => locBatch[0].sku === 'OLD1' && !locQuick && !document.getElementById('view-loc').classList.contains('loc-quick')));
 
+  console.log('\n【掃儲位 QR 帶進新儲位】');
+  await pg.evaluate(() => locFromPick('S1'));
+  await pg.waitForTimeout(150);
+  ck('簡易模式看得到「掃儲位 QR」，游標就在裡面', await vis('locTargetScanInput') && await pg.evaluate(() => document.activeElement.id === 'locTargetScanInput'));
+  await pg.fill('#locTargetScanInput', 'LOC:' + encodeURIComponent('B05-1下'));
+  await pg.press('#locTargetScanInput', 'Enter');
+  await pg.waitForTimeout(150);
+  r = await pg.evaluate(() => ({t: locTargetValue(), box: document.getElementById('locTargetScanInput').value}));
+  ck('掃標籤 → 新儲位是 B05-1下（含「下」），掃描框清空', r.t === 'B05-1下' && r.box === '', r);
+  await pg.evaluate(() => locTargetScan_('2076212T16027I'));
+  ck('掃到商品條碼：擋掉，新儲位不變', await pg.evaluate(() => locTargetValue()) === 'B05-1下' && /認不得/.test(await pg.evaluate(() => document.getElementById('flash').textContent)));
+  await pg.evaluate(() => { document.getElementById('locModeSelect').value = 'remove'; renderLocModeUi(); });
+  await pg.evaluate(() => locTargetScan_('LOC:B03-4'));
+  ck('移除模式：掃標籤帶進「要移除的儲位」', await pg.evaluate(() => document.getElementById('locRemoveSelect').value) === 'B03-4');
+  await pg.click('#btnLocQuickBack');
+  await pg.waitForTimeout(100);
+
   console.log('\n【真的改：改完自動回揀貨】');
   await pg.evaluate(() => locFromPick('S1'));
   await pg.waitForTimeout(100);
@@ -102,6 +119,10 @@ const _srv = http.createServer((q, r) => {
   ck('類型、人員、備註、工具都在', Object.values(r).every(v => v), r);
   ck('沒有「返回揀貨」', !(await vis('btnLocQuickBack')));
   ck('有「取消，不變更」', await vis('btnLocCancel'));
+  ck('完整版也有「掃儲位 QR」', await pg.evaluate(() => !!document.getElementById('locTargetScanInput')));
+  await pg.evaluate(() => { locBatch = []; renderLocBatch(); locTargetScan_('LOC:A01-1'); });
+  ck('清單是空的時掃：提示先掃商品', /先掃商品/.test(await pg.evaluate(() => document.getElementById('flash').textContent)));
+  await pg.evaluate(() => { locBatch = [{uid: 1, sku: 'S2', ok: true, baseName: '品S2', location: 'B04-2'}]; renderLocBatch(); });
   await pg.click('#btnLocCancel');
   ck('按了清單清空、表單收起來', await pg.evaluate(() => locBatch.length === 0) && !(await vis('locFormBox')));
 
