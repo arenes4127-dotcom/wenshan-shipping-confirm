@@ -408,6 +408,11 @@
     border-bottom:1px solid var(--border);}
   .loc-row:last-child{border-bottom:none;}
   .loc-row .body{flex:1;min-width:0;}
+  /* 從揀貨進來改儲位：只留「選新儲位→確認」，其他工具、類型、數量、備註都收起來 */
+  #view-loc.loc-quick #locTitleLabel, #view-loc.loc-quick #locToolsCard, #view-loc.loc-quick #locKindField, #view-loc.loc-quick #locNoteField,
+  #view-loc.loc-quick #locQtyField, #view-loc.loc-quick #locHistoryWrap, #view-loc.loc-quick #btnLocClear,
+  #view-loc.loc-quick #locBatchList .loc-row > div:last-child{display:none !important;}
+  #view-loc.loc-quick.loc-quick-staff #locStaffField{display:none;}
   .loc-row.pending{opacity:.55;}
   .loc-row.bad{border-left:3px solid var(--danger);padding-left:8px;}
   .loc-chip{display:inline-block;font-family:ui-monospace,Menlo,Consolas,monospace;
@@ -1561,8 +1566,15 @@
 
     <!-- ============ 儲位異動 ============ -->
     <section id="view-loc" class="view">
-      <div class="section-label">儲位異動</div>
-      <div class="card">
+      <div class="card" id="locQuickBar" style="display:none;">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:10px;">
+          <div><b style="font-size:17px;">改儲位</b>
+            <div class="hint" style="margin:2px 0 0;">選好新儲位按確認，改完自動回到揀貨</div></div>
+          <button class="btn gray" id="btnLocQuickBack">← 返回揀貨</button>
+        </div>
+      </div>
+      <div class="section-label" id="locTitleLabel">儲位異動</div>
+      <div class="card" id="locToolsCard">
         <p class="hint" style="margin-top:0;">上架、移櫃、盤點調整，或揀貨時發現東西不在標示的位置，都用這裡改。
           送出後會直接更新「文山地圖」的文山倉儲位，並在後端留一筆異動紀錄。<br>
           <b>同一批要一起搬的（同商品多顏色、多尺寸）可以連續掃，最後一次送出。</b></p>
@@ -1629,11 +1641,11 @@
           <span>要移除的儲位</span>
           <select id="locRemoveSelect"></select>
         </label>
-        <label class="field">
+        <label class="field" id="locKindField">
           <span>異動類型</span>
           <select id="locKindSelect"></select>
         </label>
-        <label class="field">
+        <label class="field" id="locStaffField">
           <span>異動人員</span>
           <select id="locStaffSelect"></select>
         </label>
@@ -1641,15 +1653,18 @@
           <span>庫存數量（選填，這個位置實際有幾件）</span>
           <input id="locQtyInput" type="number" inputmode="numeric" min="0" step="1" placeholder="例如：5">
         </label>
-        <label class="field">
+        <label class="field" id="locNoteField">
           <span>人工備註（選填，會一起寫進文山地圖的「重要訊息 備註」）</span>
           <input id="locNoteInput" type="text" placeholder="例如：整櫃移到走道底、外箱破損">
         </label>
         <button class="btn block" id="btnLocSubmit">確認變更儲位</button>
+        <button class="btn gray block" id="btnLocCancel" style="margin-top:8px;">取消，不變更</button>
       </div>
 
-      <div class="section-label">這次已變更</div>
-      <div class="card"><div id="locHistory"></div></div>
+      <div id="locHistoryWrap">
+        <div class="section-label">這次已變更</div>
+        <div class="card"><div id="locHistory"></div></div>
+      </div>
     </section>
 
     <!-- ============ 出貨紀錄 ============ -->
@@ -1864,7 +1879,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-08.29';
+const FRONTEND_VERSION = '2026-12-08.30';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -2351,6 +2366,8 @@ function isScanStationActive_(){
 }
 
 async function gotoView(name){
+  // 從揀貨進來改儲位、沒改就點別的分頁離開：把儲位頁原本的清單放回去
+  if(locQuick && name !== 'loc') locQuickEnd_();
   // 離開掃描頁 → 立刻補一次刷新（掃描期間輪詢是停的，資料可能已經舊了）
   const prev = document.querySelector('.view.active');
   if(prev && prev.id === 'view-scan' && name !== 'scan' && hasBackend()){
@@ -4153,12 +4170,20 @@ async function locSubmit(){
     const bad = badList.find(function(r){ return r.sku === x.sku; });
     if(bad) x.failNote = bad.error || '沒有改到';
   });
+  // 本機訂單上的儲位也跟著改，揀貨卡片馬上看到新位置（不用等來源鏡像重算）
+  okList.forEach(function(r){
+    if(!r.to) return;
+    Object.values(orders).forEach(function(o){
+      (o.items || []).forEach(function(it){ if(it.sku === r.sku) it.location = r.to; });
+    });
+  });
   if(!locBatch.length){
     document.getElementById('locFreeInput').value = '';
     document.getElementById('locNoteInput').value = '';
     document.getElementById('locQtyInput').value = '';
   }
   renderLocBatch();
+  if(locQuick && !locBatch.length){ locQuickBack_(); return; }
   setTimeout(function(){ const el = document.getElementById('locSkuInput'); if(el) el.focus(); }, 60);
 }
 
@@ -7415,10 +7440,52 @@ async function lblExportPdf(){
 
 // 揀貨卡片上的「改儲位」：人就站在貨架前，這時候改最準。
 // 要是得先記在紙上、回辦公室再補，多半就不會補了。
+//
+// 從揀貨進來是「簡易模式」：揀貨的人只需要「這件其實在哪」，不需要異動類型、數量、備註、
+// 一堆工具按鈕——那些在儲位頁本身還是完整的。類型固定記「揀貨時發現」、人員用目前的揀貨人員
+// （還沒選人才顯示人員欄）。上方有「返回揀貨」，表單下方有「取消，不變更」，改完自動回揀貨。
+// 儲位頁原本累積到一半的清單先收起來，回去時原封不動放回，不會被這一趟洗掉。
+let locQuick = null;   // {sku, stash}
 async function locFromPick(sku){
+  const stash = locQuick ? locQuick.stash : locBatch;
+  locQuick = {sku: sku, stash: stash};
+  locBatch = [];
   await gotoView('loc');
+  locQuickApply_();
   document.getElementById('locSkuInput').value = '';
   await locScan(sku);
+}
+function locQuickApply_(){
+  const v = document.getElementById('view-loc');
+  v.classList.toggle('loc-quick', !!locQuick);
+  document.getElementById('locQuickBar').style.display = locQuick ? '' : 'none';
+  if(!locQuick){ v.classList.remove('loc-quick-staff'); return; }
+  const kind = document.getElementById('locKindSelect');
+  if(kind) kind.value = '揀貨時發現';
+  document.getElementById('locModeSelect').value = 'replace';
+  document.getElementById('locNoteInput').value = '';
+  document.getElementById('locQtyInput').value = '';
+  renderLocModeUi();
+  const st = document.getElementById('locStaffSelect');
+  v.classList.toggle('loc-quick-staff', !!(st && staff.find(function(x){ return x.id === st.value; })));
+}
+// 結束簡易模式（不切頁）：把儲位頁原本的清單放回去
+function locQuickEnd_(){
+  if(!locQuick) return;
+  locBatch = locQuick.stash || [];
+  locQuick = null;
+  locQuickApply_();
+  renderLocBatch();
+}
+async function locQuickBack_(){
+  locQuickEnd_();
+  await gotoView('pick');
+  focusPickScan();
+}
+function locCancel_(){
+  if(locQuick){ locQuickBack_(); return; }
+  locClear();
+  window.scrollTo(0, 0);
 }
 
 // 「這張揀好了」的區塊。已完成時改成顯示時間與人，並留一個取消的出口——
@@ -10236,6 +10303,9 @@ document.getElementById('sibNone').addEventListener('click', function(){
   renderSibList();
 });
 document.getElementById('btnLocSubmit').addEventListener('click', locSubmit);
+document.getElementById('btnLocCancel').addEventListener('click', locCancel_);
+document.getElementById('btnLocQuickBack').addEventListener('click', locQuickBack_);
+document.getElementById('locStaffSelect').addEventListener('change', function(){ if(locQuick) locQuickApply_(); });
 
 const pickBarcodeInput = document.getElementById('pickBarcodeInput');
 wireScanInput(pickBarcodeInput, handlePickScan);
