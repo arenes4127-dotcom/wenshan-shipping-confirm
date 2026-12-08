@@ -75,6 +75,25 @@ const _srv = http.createServer((q, r) => {
   await pg.keyboard.type('AB12', {delay: 140});
   await pg.click('#tRow .btn-scan-ok');
   ck('打完送出後回到不跳鍵盤', await pg.evaluate(() => document.getElementById('tIn').getAttribute('inputmode')) === 'none');
+
+  // iPhone 的情況：點按鈕不會把游標從輸入框拿走（桌機 Chromium 會），所以 ⌨ 自己的 blur()
+  // 會打到 blur 監聽。以前那裡把空框的 _kbdOn 關掉、inputmode 改回 none——剛打開就被關掉。
+  // 而且 iOS 要在點擊當下同步 focus 才跳鍵盤，所以點完「立刻」就要是對的狀態，不能等。
+  console.log('\n【iPhone：游標已在框裡，按 ⌨（按鈕不搶焦點）】');
+  for(const id of ['tIn', 'pickOrderInput']){
+    r = await pg.evaluate(i => {
+      const el = document.getElementById(i);
+      el.value = ''; el._kbdOn = false; el.setAttribute('inputmode', 'none');
+      const v = el.closest('.view'); if(v && !v.classList.contains('active')) gotoView(v.id.replace('view-', ''));
+      el.focus();
+      el.parentNode.querySelector('.btn-scan-kbd').click();   // 同步呼叫，不經過 mousedown 搶焦點
+      return {im: el.getAttribute('inputmode'), focus: document.activeElement.id, on: !!el._kbdOn};
+    }, id);
+    ck(id + '：點完當下就可以跳鍵盤、游標在框裡（沒有被 blur 關回去）', r.im === null && r.focus === id && r.on, r);
+  }
+  await pg.evaluate(() => { const el = document.getElementById('pickOrderInput'); el.blur(); });
+  ck('打開後沒打字就離開：回到不跳鍵盤', await pg.evaluate(() => document.getElementById('pickOrderInput').getAttribute('inputmode')) === 'none');
+  await pg.evaluate(() => gotoView('home'));
   await pg.evaluate(() => gotoView('settings'));
   await pg.click('#setScanNoKbd');
   r = await pg.evaluate(() => ({im: document.getElementById('pickOrderInput').getAttribute('inputmode'), saved: localStorage.getItem('ssz_scan_nokbd'),

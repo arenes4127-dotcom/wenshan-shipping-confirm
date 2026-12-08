@@ -1886,7 +1886,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-08.31';
+const FRONTEND_VERSION = '2026-12-08.32';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -2762,9 +2762,16 @@ function wireScanInput(el, handler, opts){
     });
     const kb = document.createElement('button');
     kb.type = 'button'; kb.className = 'btn-scan-kbd'; kb.textContent = '⌨'; kb.title = '叫出手機鍵盤打字';
+    // 2026/12/8 iPhone 實測按了沒反應，兩個原因：
+    //  1. blur() 會觸發下面的 blur 監聽——框是空的就把 _kbdOn 關掉、inputmode 改回 none，
+    //     等於剛打開就被自己關掉。切換時跳過那段。
+    //  2. iOS Safari 只有在「點擊當下同步呼叫」focus() 才會跳鍵盤，放進 setTimeout 就不算
+    //     使用者操作，鍵盤不會出來。所以 blur→focus 要在同一個 click 裡同步做完。
+    //     （先 blur 再 focus 是因為已經在框裡時，只改 inputmode 手機不會重新叫鍵盤。）
     kb.addEventListener('click', function(){
       el._kbdOn = true; el.removeAttribute('inputmode');
-      el.blur(); setTimeout(function(){ el.focus(); }, 30);
+      el._kbdSwitching = true;
+      try{ el.blur(); el.focus(); }finally{ el._kbdSwitching = false; }
     });
     el.insertAdjacentElement('afterend', kb);
     el.insertAdjacentElement('afterend', ok);
@@ -2811,6 +2818,7 @@ function wireScanInput(el, handler, opts){
     }
   });
   el.addEventListener('blur', function(){
+    if(el._kbdSwitching) return;   // ⌨ 正在切換（見上面），不是人離開
     // 手打完離開了，下次點進來又回到「不跳鍵盤」
     if(el._kbdOn && !el.value){ el._kbdOn = false; if(scanNoKbd_()) el.setAttribute('inputmode', 'none'); }
   });
