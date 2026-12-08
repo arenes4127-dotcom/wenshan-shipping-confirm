@@ -1864,7 +1864,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-08.28';
+const FRONTEND_VERSION = '2026-12-08.29';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -10263,7 +10263,17 @@ async function scanPickOrder(code){
   let o = orders[code];
   if(!o || o.status !== 'pending' || isManuallyClosed(o)){
     // 有些手機相機讀不出訂單條碼：打後幾碼（至少 3 碼）也找得到。只找待出貨的單。
-    const hits = (o && o.status === 'shipped') ? [] : pickFindOrders_(code);
+    let hits = (o && o.status === 'shipped') ? [] : pickFindOrders_(code);
+    // 本機清單可能還沒有剛同步進來的單（2026/12/8：2612079J10NKM9 在後端改規則匯入後，
+    // 揀貨頁照樣說「不在清單內」）。比照出貨掃描：查不到先跟後端補抓一次再找，
+    // 只有真的查不到才會走到這裡，不影響平常速度。
+    if(!hits.length && !(o && (o.status === 'shipped' || isManuallyClosed(o))) && hasBackend() && code.length >= 3){
+      flash('', '查詢中…', '本機清單沒有這張，正在跟後端確認', 1500);
+      await refreshFromBackend(true, true);
+      o = orders[code];
+      hits = (o && (o.status === 'shipped' || isManuallyClosed(o))) ? []
+        : (o && o.status === 'pending') ? [o] : pickFindOrders_(code);
+    }
     if(hits.length > 1){
       const chosen = await pickChooseOrder_(code, hits);
       if(!chosen) return;
@@ -10272,8 +10282,10 @@ async function scanPickOrder(code){
       o = hits[0];
     }else{
       errorBeep();
-      flash('err', o && o.status === 'shipped' ? '此訂單已出貨' : '找不到此訂單',
-        `「${code}」不在待出貨清單中` + (code.length < 3 ? '（模糊查詢至少打 3 碼）' : ''), 1800);
+      if(o && o.status === 'shipped') flash('err', '此訂單已出貨', `「${code}」已經出貨了`, 1800);
+      else if(o && isManuallyClosed(o)) flash('err', '此訂單已人工結案', `「${code}」已結案：${String(o.manualClose).trim()}`, 2200);
+      else flash('err', '找不到此訂單',
+        `「${code}」不在待出貨清單中` + (code.length < 3 ? '（模糊查詢至少打 3 碼）' : '（山物出的單不由文山出，不會匯入）'), 2200);
       return;
     }
     code = o.orderNo;

@@ -345,6 +345,9 @@ wireScanInput(auditScanInput,    auditScan);           // 紀錄儲位商品
 靠中華分配欄自動顯示成「調中華」。每日收尾的 `batchCloseOtherWarehouseOrders_` 也只自動結案山物出。
 測試：`tests/routing_status_harness.js`。
 
+揀貨頁掃訂單號（含打後幾碼）本機查不到時，會先跟後端補抓一次再找（比照出貨掃描的 `scanOrder`），
+找不到才報錯；已出貨／人工結案的單直接說明原因、不打後端。測試：`tests/pick_miss_refresh_ui.js`。
+
 ### 調撥驗收（view-transfer）
 
 ```
