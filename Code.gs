@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-08.231';
+const BACKEND_VERSION = '2026-12-09.232';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -4560,6 +4560,20 @@ function importTransferStage_(sh, staffName){
   });
   if(!items.length) return '⚠️ 沒有解析到任何品項，請確認貼上的內容裡「品號」欄有資料';
 
+  // 2026/12/8 同一張調撥單被匯入兩次：第二份的列永遠收不滿（掃描都先扣第一份），變成掛單。
+  // 跟最近匯入過、還沒全部放棄的某一批一模一樣，就先擋下來（暫存區不清，資料還在）。
+  // 真的是另一張內容相同的調撥單，勾 B3「允許重複匯入」再送一次。
+  const allowDup = sh.getRange(TRANSFER_ALLOW_DUP_CELL).getValue() === true;
+  if(!allowDup){
+    const same = transferFindSameRun_(items);
+    if(same){
+      transferEnsureAllowDupBox_(sh);
+      return '⚠️ 沒有匯入：這份內容跟 ' + same.batchId + '（' + same.importedAt + '　' + (same.importedBy || '') + ' 匯入，'
+        + same.rows.length + ' 項）一模一樣，看起來是重複匯入。'
+        + '如果真的是另一張內容相同的調撥單，勾 B3「允許重複匯入」後再勾一次確認匯入。';
+    }
+  }
+
   const dst = getSheet(SHEET_TRANSFER, TRANSFER_HEADER);
   const start = dst.getLastRow() + 1;
   dst.getRange(start, colOf(TRANSFER_HEADER, 'batchId'), items.length, 1).setNumberFormat('@');
@@ -4570,9 +4584,168 @@ function importTransferStage_(sh, staffName){
 
   // 清空暫存區準備下一批（只清貼上的範圍，說明／勾選框那幾列不動）
   sh.getRange(headerRow, 1, lastRow - headerRow + 1, lastCol).clearContent();
+  if(allowDup) sh.getRange(TRANSFER_ALLOW_DUP_CELL).setValue(false);   // 只放行這一次
 
   try{ mirrorTransferToWorkspace_(); }catch(err){ /* 鏡射失敗不影響匯入本身已經成功寫進我們後端 */ }
   return '✅ 已匯入 ' + items.length + ' 個品項，批次編號 ' + batchId;
+}
+
+// ---- 調撥單重複匯入：預防＋清理 ----
+const TRANSFER_ALLOW_DUP_CELL = 'B3';
+const TRANSFER_DUP_WINDOW_DAYS = 14;   // 跟這麼多天內匯入過的比對；更早的同內容當成另一張單
+function transferEnsureAllowDupBox_(sh){
+  try{
+    if(String(sh.getRange('A3').getValue()) !== '允許重複匯入'){
+      sh.getRange('A3').setValue('允許重複匯入').setFontWeight('bold').setFontColor('#b45309');
+      sh.getRange(TRANSFER_ALLOW_DUP_CELL).insertCheckboxes().setValue(false);
+      sh.getRange('C3').setValue('← 只有真的是另一張內容相同的調撥單才勾；匯入後自動取消勾選').setFontColor('#666666');
+    }
+  }catch(e){}
+}
+// 一列的「內容」：品號、數量、規格、其他欄位。批次編號、時間、人員、掃描進度不算。
+function transferRowKey_(r){
+  return [String(r.sku||'').trim(), Number(r.qty)||0, String(r.spec||'').trim(), String(r.extraNote||'').trim()].join('\u0001');
+}
+function transferRunKey_(rows){ return rows.map(transferRowKey_).sort().join('\u0002'); }
+// 把調撥單切成一次一次的匯入。同一秒內被觸發兩次的話，兩次會拿到同一個批次編號，
+// 那一批會是「同一串內容接著再來一遍」——拆成兩次看。
+function transferRuns_(rows){
+  const byBatch = {}, order = [];
+  rows.forEach(function(r){
+    const b = String(r.batchId||'');
+    if(!byBatch[b]){ byBatch[b] = []; order.push(b); }
+    byBatch[b].push(r);
+  });
+  const runs = [];
+  const split = function(list){
+    const n = list.length;
+    if(n >= 2 && n % 2 === 0){
+      const a = list.slice(0, n/2), b = list.slice(n/2);
+      if(a.map(transferRowKey_).join('\u0002') === b.map(transferRowKey_).join('\u0002')){ split(a); split(b); return; }
+    }
+    runs.push({batchId: String(list[0].batchId||''), importedAt: cellToText(list[0].importedAt, true),
+               importedBy: list[0].importedBy || '', rows: list, key: transferRunKey_(list)});
+  };
+  order.forEach(function(b){ split(byBatch[b].slice().sort(function(x, y){ return x._row - y._row; })); });
+  return runs;
+}
+function transferRunAlive_(run){ return run.rows.some(function(r){ return String(r.status||'').trim() !== 'cancelled'; }); }
+function transferStampMs_(t){
+  const m = /^(\d{4})\/(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(String(t||''));
+  return m ? new Date(+m[1], +m[2]-1, +m[3], +(m[4]||0), +(m[5]||0), +(m[6]||0)).getTime() : 0;
+}
+function transferFindSameRun_(items){
+  const key = transferRunKey_(items);
+  const since = Date.now() - TRANSFER_DUP_WINDOW_DAYS * 86400000;
+  const runs = transferRuns_(readRows(SHEET_TRANSFER, TRANSFER_HEADER));
+  for(let i = runs.length - 1; i >= 0; i--){
+    const r = runs[i];
+    if(r.key !== key || !transferRunAlive_(r)) continue;
+    const t = transferStampMs_(r.importedAt);
+    if(t && t < since) continue;
+    return r;
+  }
+  return null;
+}
+
+// 清理已經重複匯入的：內容一模一樣的幾次匯入，保留最早那次，後面的併進去再放棄。
+// 掃描是照品號先扣最早那一批，所以後面那份通常一件都沒掃；萬一有掃到（貨真的多到一份以上），
+// 先把掃描數補進最早那份補滿，補不完的才留在後面那份、不放棄——那代表貨真的多來了。
+// dryRun=true 只回報會做什麼，不寫入。
+function transferDedupe_(dryRun){
+  const work = function(){
+    const sh = getSheet(SHEET_TRANSFER, TRANSFER_HEADER);
+    const rows = readRows(SHEET_TRANSFER, TRANSFER_HEADER);
+    const runs = transferRuns_(rows).filter(transferRunAlive_);
+    const groups = {};
+    runs.forEach(function(r){ (groups[r.key] = groups[r.key] || []).push(r); });
+    const now = nowStamp_();
+    const actions = [], logs = [], touched = {};
+    Object.keys(groups).forEach(function(k){
+      const g = groups[k];
+      if(g.length < 2) return;
+      g.sort(function(a, b){ return (transferStampMs_(a.importedAt) - transferStampMs_(b.importedAt)) || (a.rows[0]._row - b.rows[0]._row); });
+      const keep = g[0];
+      for(let gi = 1; gi < g.length; gi++){
+        const dup = g[gi];
+        const used = {};
+        dup.rows.forEach(function(d){
+          const st = String(d.status||'').trim();
+          if(st === 'cancelled') return;
+          const k2 = transferRowKey_(d);
+          const kr = keep.rows.find(function(x){ return !used[x._row] && transferRowKey_(x) === k2; });
+          if(!kr) return;
+          used[kr._row] = true;
+          const kq = Number(kr.qty)||0, ks = Number(kr.scannedQty)||0, ds = Number(d.scannedQty)||0;
+          const total = ks + ds, newK = Math.min(kq, total), left = total - newK;
+          const act = {sku: String(d.sku), baseName: d.baseName, 保留: keep.batchId + ' 第' + kr._row + '列',
+                       重複: dup.batchId + ' 第' + d._row + '列', 應收: kq, 原已掃: ks, 重複那份已掃: ds};
+          if(newK !== ks){
+            kr.scannedQty = newK;
+            if(newK >= kq && String(kr.status) !== 'done'){ kr.status = 'done'; kr.doneAt = now; }
+            touched[kr._row] = kr;
+          }
+          if(left === 0){
+            d.scannedQty = 0; d.status = 'cancelled'; d.doneAt = now; touched[d._row] = d;
+            act.處理 = '重複那份放棄' + (ds ? '（' + ds + ' 件掃描併入保留那份）' : '');
+            logs.push([now, dup.batchId, d.sku, d.baseName, '', '系統', 'cancelled', '重複匯入，併入 ' + keep.batchId]);
+          }else{
+            if(left !== ds){ d.scannedQty = left; d.status = left >= (Number(d.qty)||0) ? 'done' : 'open'; if(d.status === 'done' && !d.doneAt) d.doneAt = now; touched[d._row] = d; }
+            act.處理 = '貨比一份多（多 ' + left + ' 件），重複那份保留給人判斷';
+          }
+          actions.push(act);
+        });
+      }
+    });
+    if(!dryRun){
+      const cS = colOf(TRANSFER_HEADER, 'scannedQty'), cD = colOf(TRANSFER_HEADER, 'doneAt');
+      Object.keys(touched).forEach(function(row){
+        const r = touched[row];
+        sh.getRange(+row, cS, 1, 2).setValues([[Number(r.scannedQty)||0, r.status]]);
+        sh.getRange(+row, cD).setNumberFormat('@').setValue(cellToText(r.doneAt, true) || '');
+      });
+      if(logs.length){
+        const logSh = getSheet(SHEET_TRANSFERLOG, TRANSFERLOG_HEADER);
+        const start = logSh.getLastRow() + 1;
+        logSh.getRange(start, 1, logs.length, 1).setNumberFormat('@');
+        logSh.getRange(start, 1, logs.length, TRANSFERLOG_HEADER.length).setValues(logs);
+        appendSysLog_('調撥單重複匯入清理', '', '', '放棄 ' + logs.length + ' 列：'
+          + actions.slice(0, 30).map(function(a){ return a.sku + '(' + a.重複 + ')'; }).join('、'));
+      }
+    }
+    const dupRuns = Object.keys(groups).filter(function(k){ return groups[k].length > 1; })
+      .map(function(k){ return groups[k].map(function(r){ return r.batchId + '（' + r.importedAt + ' ' + r.importedBy + '，' + r.rows.length + ' 項）'; }).join(' ＝ '); });
+    return {ok:true, dryRun: !!dryRun, 重複的匯入: dupRuns, 會放棄: actions.filter(function(a){ return /放棄/.test(a.處理); }).length,
+            要人判斷: actions.filter(function(a){ return !/放棄/.test(a.處理); }).length, 明細: actions};
+  };
+  const res = dryRun ? work() : withScriptLock_('transferDedupe_', work);
+  if(!dryRun && res.明細.length) runAfterLock_(function(){ try{ mirrorTransferToWorkspace_(); }catch(e){} });
+  return res;
+}
+function transferDedupeText_(r){
+  if(!r.重複的匯入.length) return '沒有找到重複匯入的調撥單。';
+  const lines = ['重複的匯入（＝ 前面是保留的那次）：'].concat(r.重複的匯入.map(function(x){ return '・' + x; }));
+  lines.push('', (r.dryRun ? '會' : '已') + '放棄 ' + r.會放棄 + ' 列' + (r.要人判斷 ? '；' + r.要人判斷 + ' 列貨比一份多，保留給人判斷' : '') + '。');
+  r.明細.slice(0, 25).forEach(function(a){
+    lines.push(a.sku + ' ' + String(a.baseName||'').slice(0, 14) + '：應收' + a.應收 + ' 已掃' + a.原已掃 + '＋' + a.重複那份已掃 + ' → ' + a.處理);
+  });
+  if(r.明細.length > 25) lines.push('…其餘 ' + (r.明細.length - 25) + ' 列略');
+  return lines.join('\n');
+}
+function menuTransferDedupePreview(){
+  const ui = SpreadsheetApp.getUi();
+  let r;
+  try{ r = transferDedupe_(true); }catch(err){ ui.alert('預覽失敗：' + err); return; }
+  ui.alert('調撥單重複匯入：預覽（沒有寫入）', transferDedupeText_(r), ui.ButtonSet.OK);
+}
+function menuTransferDedupeApply(){
+  const ui = SpreadsheetApp.getUi();
+  let r;
+  try{ r = transferDedupe_(true); }catch(err){ ui.alert('讀取失敗：' + err); return; }
+  if(!r.明細.length){ ui.alert(transferDedupeText_(r)); return; }
+  if(ui.alert('清除重複匯入', transferDedupeText_(r) + '\n\n確定執行？', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  try{ r = transferDedupe_(false); }catch(err){ ui.alert('清除失敗：' + err); return; }
+  ui.alert('完成', transferDedupeText_(r), ui.ButtonSet.OK);
 }
 
 // 目前待驗收清單。以「開放中」的列為主，另外附上今天已完成的，
@@ -8014,6 +8187,9 @@ function onOpen(){
       .addItem('預覽（不寫入）', 'menuLegacyPreview')
       .addItem('開啟回寫', 'menuLegacyOn')
       .addItem('關閉回寫', 'menuLegacyOff'))
+    .addSubMenu(SpreadsheetApp.getUi().createMenu('調撥單重複匯入')
+      .addItem('預覽（不寫入）', 'menuTransferDedupePreview')
+      .addItem('清除重複（併入最早那次）', 'menuTransferDedupeApply'))
     .addToUi();
   try{ labelQueueEnsureLink_(); }catch(e){}
   try{ priceWatchEnsureVisible_(); }catch(e){}
@@ -8067,12 +8243,25 @@ function onEdit(e){
     if(sh.getName() === SHEET_TRANSFER_STAGE){
       if(e.range.getA1Notation() !== 'E2') return;
       if(e.range.getValue() !== true) return;
-      const staffName = String(sh.getRange('B2').getValue() || '').trim();
-      let msg;
-      try{ msg = importTransferStage_(sh, staffName); }
-      catch(err){ msg = '❌ 匯入失敗：' + err; }
-      sh.getRange('E2').setValue(false);
-      sh.getRange('F2').setValue(msg);
+      // 包鎖：勾選框連點（勾→取消→再勾）會觸發兩次 onEdit，兩次同時讀到還沒清掉的暫存區，
+      // 就變成同一張調撥單匯入兩次（2026/12/8 實際發生）。拿到鎖之後再看一次勾選框：
+      // 前一次已經做完並把它彈回 false 的話，這一次什麼都不做（也不要蓋掉前一次的結果訊息）。
+      let msg = null;
+      try{
+        msg = withScriptLock_('importTransferStage_', function(){
+          if(sh.getRange('E2').getValue() !== true) return null;
+          const staffName = String(sh.getRange('B2').getValue() || '').trim();
+          let m;
+          try{ m = importTransferStage_(sh, staffName); }
+          catch(err){ m = '❌ 匯入失敗：' + err; }
+          sh.getRange('E2').setValue(false);
+          sh.getRange('F2').setValue(m);
+          return m;
+        }, 25000);
+      }catch(err){
+        sh.getRange('E2').setValue(false);
+        sh.getRange('F2').setValue('❌ ' + (err && err.message || err) + '。請再勾一次。');
+      }
       return;
     }
     if(sh.getName() === SHEET_SHOPEE_STAGE){
