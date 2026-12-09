@@ -88,9 +88,9 @@ console.log('\n【順序不同、內容一樣 → 也擋】');
 paste([DOC[2], DOC[0], DOC[1]]);
 ck(/沒有匯入/.test(sandbox.importTransferStage_(stage, '陳')), '照擋');
 
-console.log('\n【內容不一樣 → 正常匯入】');
-paste([['A1', '襪子', '紅', 2], ['B2', '帽子', '', 1], ['C3', '傘', '黑', 4]]);
-ck(/已匯入 3/.test(sandbox.importTransferStage_(stage, '陳')), '數量不同就是另一張，照常匯入');
+console.log('\n【品號都不一樣 → 正常匯入】');
+paste([['D1', '手套', '', 2], ['E2', '圍巾', '', 1], ['F3', '水壺', '', 4]]);
+ck(/已匯入 3/.test(sandbox.importTransferStage_(stage, '陳')), '另一批貨，照常匯入');
 ck(TR().length === 6, '調撥單 6 列');
 
 console.log('\n【勾「允許重複匯入」→ 放行一次】');
@@ -153,6 +153,50 @@ const rows2 = sandbox.readRows('調撥單', H), at2 = n => rows2.find(x => x._ro
 ck(r.會放棄 === 2, '認得出同一批裡重複了一遍，放棄後半', r);
 ck(at2(3).status === 'done' && Number(at2(3).scannedQty) === 2, 'E5：後半掃到的 1 件併進前半，前半收滿', at2(3));
 ck(at2(4).status === 'cancelled' && at2(5).status === 'cancelled', '後半兩列放棄');
+
+console.log('\n【12/7 實際狀況：同一批貨，一份依訂單、一份 ERP 調撥單（格式不同）】');
+delete SHEETS['調撥單']; delete SHEETS['調撥驗收紀錄'];
+const tr3 = makeSheet('調撥單', [H]); SHEETS['調撥單'] = tr3;
+const put3 = (batch, at, by, sku, name, qty, scanned, status, note) => tr3.appendRow(row(Object.assign({}, base,
+  {batchId: batch, importedAt: at, importedBy: by, sku, baseName: name, qty, scannedQty: scanned, status, extraNote: note || ''})));
+// 依訂單那份（先匯入，掃描都扣在這裡）
+put3('TR1643', '2026/12/07 16:43:21', '蔡', 'CL', '[Collonil] 德國', 1, 1, 'done', '訂單:O1');
+put3('TR1643', '2026/12/07 16:43:21', '蔡', 'CL', '[Collonil] 德國', 1, 0, 'open', '訂單:O2');
+put3('TR1643', '2026/12/07 16:43:21', '蔡', 'CL', '[Collonil] 德國', 1, 0, 'open', '訂單:O3');
+put3('TR1643', '2026/12/07 16:43:21', '蔡', 'SV', '[mont-bell] Ke', 3, 3, 'done', '訂單:O4');
+put3('TR1643', '2026/12/07 16:43:21', '蔡', 'AE', '[秀山莊] 男款', 2, 0, 'open', '訂單:O5');
+// ERP 調撥單那份（後匯入，品名不同、數量合併、沒有訂單號）
+put3('TR1649', '2026/12/07 16:49:42', '黃', 'CL', '德國Collonil 碳', 2, 0, 'open');
+put3('TR1649', '2026/12/07 16:49:42', '黃', 'SV', 'mont-bell Key', 2, 0, 'open');
+put3('TR1649', '2026/12/07 16:49:42', '黃', 'AE', '優品 男超厚', 1, 0, 'open');
+put3('TR1649', '2026/12/07 16:49:42', '黃', 'NEW', '防盜證件包', 1, 0, 'open');   // 只在 ERP 這份有
+// 隔天另一張，同品號但超過 24 小時：不算重複
+put3('TR1208', '2026/12/08 17:00:00', '黃', 'SV', 'mont-bell Key', 1, 0, 'open');
+// 同一天、依訂單、但是是別的訂單：不算重複
+put3('TR1700', '2026/12/07 17:00:00', '蔡', 'AE', '[秀山莊] 男款', 1, 0, 'open', '訂單:O9');
+r = sandbox.transferDedupe_(true);
+ck(r.會放棄 === 3 && r.明細.every(a => /TR1649/.test(a.重複)), '預覽：ERP 那份的 CL、SV、AE 三列是重複', r.明細.map(a => a.sku + a.重複));
+sandbox.transferDedupe_(false);
+const rows3 = sandbox.readRows('調撥單', H), st3 = n => rows3.find(x => x._row === n).status;
+ck(st3(7) === 'cancelled' && st3(8) === 'cancelled' && st3(9) === 'cancelled', 'ERP 那份三列放棄');
+ck(st3(10) === 'open', '只在 ERP 那份的品項（NEW）留著');
+ck(st3(11) === 'open', '超過 24 小時的同品號留著');
+ck(st3(12) === 'open', '別的訂單的同品號留著');
+ck(st3(3) === 'open' && st3(4) === 'open' && st3(6) === 'open', '依訂單那份還沒收的照舊等貨');
+
+console.log('\n【匯入時就擋：格式不同、但一半以上品項 24 小時內匯過】');
+for(const k in SHEETS) if(k === '調撥單') delete SHEETS[k];
+clock = new Date(2026, 11, 7, 16, 43, 21).getTime();
+stage.getRange(6, 1, 1, 5).setValues([['品號', '品名', '規格', '數量', '訂單']]);
+stage.getRange(7, 1, 3, 5).setValues([['CL', '[Collonil] 德國', '', 1, 'O1'], ['CL', '[Collonil] 德國', '', 1, 'O2'], ['SV', '[mont-bell] Ke', '', 3, 'O4']]);
+ck(/已匯入 3/.test(sandbox.importTransferStage_(stage, '蔡')), '依訂單那份匯入');
+clock += 6 * 60e3;
+stage.getRange(6, 1, 1, 5).setValues([['品號', '品名', '規格', '數量', '']]);
+stage.getRange(7, 1, 3, 5).setValues([['CL', '德國Collonil 碳', '', 2, ''], ['SV', 'mont-bell Key', '', 2, ''], ['X1', '防盜證件包', '', 1, '']]);
+msg = sandbox.importTransferStage_(stage, '黃');
+ck(/沒有匯入/.test(msg) && /24 小時內已經匯入過/.test(msg) && /3 項裡有 2 項/.test(msg), 'ERP 那份被擋（3 項裡 2 項重複）', msg);
+stage.getRange(7, 1, 3, 5).setValues([['Q1', '毛毯', '', 1, ''], ['Q2', '床包', '', 1, ''], ['SV', 'mont-bell Key', '', 1, '']]);
+ck(/已匯入 3/.test(sandbox.importTransferStage_(stage, '黃')), '只有少數重疊（3 項裡 1 項）：照常匯入');
 
 console.log(fail ? '\n失敗 ' + fail + ' 項' : '\n全部通過');
 process.exit(fail ? 1 : 0);
