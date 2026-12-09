@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-09.233';
+const BACKEND_VERSION = '2026-12-09.234';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -4783,6 +4783,80 @@ function transferDedupeText_(r){
   if(r.明細.length > 30) lines.push('…其餘 ' + (r.明細.length - 30) + ' 列略');
   return lines.join('\n');
 }
+// 整天放棄：某一天匯入、到現在還沒收完的調撥品項全部放棄（12/9：12/7 那批貨不會再來了，
+// 待驗收清單裡 54 項要一項一項按放棄太慢也容易漏）。只動 open 的；已完成、已放棄的不碰。
+// ymd 接受 2026/12/07、2026/12/7、2026-12-07、12/7（今年）。
+function transferParseYmd_(txt){
+  const t = String(txt||'').trim().replace(/-/g, '/');
+  let m = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(t);
+  if(m) return {y: +m[1], m: +m[2], d: +m[3]};
+  m = /^(\d{1,2})\/(\d{1,2})$/.exec(t);
+  if(m) return {y: new Date().getFullYear(), m: +m[1], d: +m[2]};
+  return null;
+}
+function transferCancelByDate_(ymdText, dryRun, who){
+  const ymd = transferParseYmd_(ymdText);
+  if(!ymd) return {ok:false, error:'日期看不懂：「' + ymdText + '」，請輸入像 2026/12/07 這樣的日期'};
+  const label = ymd.y + '/' + ('0' + ymd.m).slice(-2) + '/' + ('0' + ymd.d).slice(-2);
+  const work = function(){
+    const rows = readRows(SHEET_TRANSFER, TRANSFER_HEADER);
+    const hits = rows.filter(function(r){
+      if(String(r.status||'').trim() !== 'open') return false;
+      const t = transferStampMs_(cellToText(r.importedAt, true));
+      if(!t) return false;
+      const d = new Date(t);
+      return d.getFullYear() === ymd.y && d.getMonth() + 1 === ymd.m && d.getDate() === ymd.d;
+    });
+    const byBatch = {};
+    hits.forEach(function(r){ const k = r.batchId + '（' + (r.importedBy||'') + '）'; byBatch[k] = (byBatch[k]||0) + 1; });
+    if(!dryRun && hits.length){
+      const sh = getSheet(SHEET_TRANSFER, TRANSFER_HEADER);
+      const now = nowStamp_();
+      const cS = colOf(TRANSFER_HEADER, 'status'), cD = colOf(TRANSFER_HEADER, 'doneAt');
+      hits.forEach(function(r){
+        sh.getRange(r._row, cS).setValue('cancelled');
+        sh.getRange(r._row, cD).setNumberFormat('@').setValue(now);
+      });
+      const logs = hits.map(function(r){
+        return [now, r.batchId, r.sku, r.baseName, '', who || '後端選單', 'cancelled',
+                label + ' 匯入的整批放棄（已收 ' + (Number(r.scannedQty)||0) + '／應收 ' + (Number(r.qty)||0) + '）'];
+      });
+      const logSh = getSheet(SHEET_TRANSFERLOG, TRANSFERLOG_HEADER);
+      const start = logSh.getLastRow() + 1;
+      logSh.getRange(start, 1, logs.length, 1).setNumberFormat('@');
+      logSh.getRange(start, 1, logs.length, TRANSFERLOG_HEADER.length).setValues(logs);
+      appendSysLog_('調撥單整天放棄', '', '', label + ' 匯入、未收完的 ' + hits.length + ' 列：'
+        + Object.keys(byBatch).map(function(k){ return k + ' ' + byBatch[k] + ' 列'; }).join('、'));
+    }
+    return {ok:true, dryRun: !!dryRun, 日期: label, 列數: hits.length, 依批次: byBatch,
+            明細: hits.map(function(r){ return {row: r._row, sku: r.sku, baseName: r.baseName, qty: Number(r.qty)||0, scanned: Number(r.scannedQty)||0, batchId: r.batchId}; })};
+  };
+  const res = dryRun ? work() : withScriptLock_('transferCancelByDate_', work);
+  if(!dryRun && res.ok && res.列數) runAfterLock_(function(){ try{ mirrorTransferToWorkspace_(); }catch(e){} });
+  return res;
+}
+function transferCancelByDateText_(r){
+  if(!r.列數) return r.日期 + ' 匯入的調撥品項都已經收完或放棄了，沒有要放棄的。';
+  const lines = [r.日期 + ' 匯入、還沒收完的：' + r.列數 + ' 列'];
+  Object.keys(r.依批次).forEach(function(k){ lines.push('・' + k + '：' + r.依批次[k] + ' 列'); });
+  lines.push('');
+  r.明細.slice(0, 25).forEach(function(a){ lines.push(a.sku + ' ' + String(a.baseName||'').slice(0, 14) + '　應收' + a.qty + ' 已掃' + a.scanned); });
+  if(r.明細.length > 25) lines.push('…其餘 ' + (r.明細.length - 25) + ' 列略');
+  return lines.join('\n');
+}
+function menuTransferCancelByDate(){
+  const ui = SpreadsheetApp.getUi();
+  const ask = ui.prompt('整天放棄未收完的調撥品項', '輸入匯入日期（例如 2026/12/07）。\n只會放棄那一天匯入、還沒收完的；已完成的不動。下一步會先列出來給你確認。', ui.ButtonSet.OK_CANCEL);
+  if(ask.getSelectedButton() !== ui.Button.OK) return;
+  let r;
+  try{ r = transferCancelByDate_(ask.getResponseText(), true); }catch(err){ ui.alert('讀取失敗：' + err); return; }
+  if(!r.ok){ ui.alert(r.error); return; }
+  if(!r.列數){ ui.alert(transferCancelByDateText_(r)); return; }
+  if(ui.alert('確定放棄這些？', transferCancelByDateText_(r) + '\n\n放棄後就不會出現在 APP 的待驗收清單。確定？', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  try{ r = transferCancelByDate_(ask.getResponseText(), false, '後端選單'); }catch(err){ ui.alert('放棄失敗：' + err); return; }
+  ui.alert('完成', '已放棄 ' + r.列數 + ' 列（' + r.日期 + ' 匯入）。\n每一列都寫進了「調撥驗收紀錄」和「系統紀錄」。', ui.ButtonSet.OK);
+}
+
 function menuTransferDedupePreview(){
   const ui = SpreadsheetApp.getUi();
   let r;
@@ -8240,7 +8314,9 @@ function onOpen(){
       .addItem('關閉回寫', 'menuLegacyOff'))
     .addSubMenu(SpreadsheetApp.getUi().createMenu('調撥單重複匯入')
       .addItem('預覽（不寫入）', 'menuTransferDedupePreview')
-      .addItem('清除重複（併入最早那次）', 'menuTransferDedupeApply'))
+      .addItem('清除重複（併入最早那次）', 'menuTransferDedupeApply')
+      .addSeparator()
+      .addItem('整天放棄未收完的（輸入日期）', 'menuTransferCancelByDate'))
     .addToUi();
   try{ labelQueueEnsureLink_(); }catch(e){}
   try{ priceWatchEnsureVisible_(); }catch(e){}

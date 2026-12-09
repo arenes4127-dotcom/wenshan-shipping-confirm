@@ -198,5 +198,29 @@ ck(/沒有匯入/.test(msg) && /24 小時內已經匯入過/.test(msg) && /3 項
 stage.getRange(7, 1, 3, 5).setValues([['Q1', '毛毯', '', 1, ''], ['Q2', '床包', '', 1, ''], ['SV', 'mont-bell Key', '', 1, '']]);
 ck(/已匯入 3/.test(sandbox.importTransferStage_(stage, '黃')), '只有少數重疊（3 項裡 1 項）：照常匯入');
 
+console.log('\n【整天放棄：某天匯入、還沒收完的全部放棄】');
+delete SHEETS['調撥單']; delete SHEETS['調撥驗收紀錄'];
+const tr4 = makeSheet('調撥單', [H]); SHEETS['調撥單'] = tr4;
+const put4 = (batch, at, sku, qty, scanned, status) => tr4.appendRow(row(Object.assign({}, base,
+  {batchId: batch, importedAt: at, sku, qty, scannedQty: scanned, status})));
+put4('TR7a', '2026/12/07 16:43:21', 'A', 2, 0, 'open');
+put4('TR7a', '2026/12/07 16:43:21', 'B', 1, 1, 'done');
+put4('TR7b', '2026/12/07 16:50:16', 'C', 2, 1, 'open');
+put4('TR7b', '2026/12/07 16:50:16', 'D', 1, 0, 'cancelled');
+put4('TR8',  '2026/12/08 15:16:07', 'E', 1, 0, 'open');
+const before4 = JSON.stringify(tr4._rows);
+r = sandbox.transferCancelByDate_('12/7', true);
+ck(r.ok && r.列數 === 2 && r.日期 === '2026/12/07', '預覽：12/7 有 2 列沒收完（A、C）', r);
+ck(JSON.stringify(tr4._rows) === before4, '預覽沒有寫入');
+ck(sandbox.transferCancelByDate_('abc', true).ok === false, '看不懂的日期：回錯誤');
+r = sandbox.transferCancelByDate_('2026-12-07', false, '後端選單');
+const rows4 = sandbox.readRows('調撥單', H), st4 = n => rows4.find(x => x._row === n).status;
+ck(st4(2) === 'cancelled' && st4(4) === 'cancelled', 'A、C 放棄');
+ck(st4(3) === 'done' && st4(5) === 'cancelled' && st4(6) === 'open', '已完成、已放棄、別天的都沒動');
+ck(Number(rows4.find(x => x._row === 4).scannedQty) === 1, '已掃數量保留（C 已掃 1）');
+const logs4 = sandbox.readRows('調撥驗收紀錄', sandbox.TRANSFERLOG_HEADER);
+ck(logs4.length === 2 && logs4.every(l => l.checkResult === 'cancelled' && /2026\/12\/07 匯入的整批放棄/.test(l.note)), '驗收紀錄 2 筆', logs4);
+ck(sandbox.transferCancelByDate_('12/7', true).列數 === 0, '再跑一次：沒有要放棄的');
+
 console.log(fail ? '\n失敗 ' + fail + ' 項' : '\n全部通過');
 process.exit(fail ? 1 : 0);
