@@ -50,8 +50,9 @@ const _srv = http.createServer((q, r) => {
   ck('上方有「返回揀貨」', await vis('btnLocQuickBack'));
   ck('有「取消，不變更」', await vis('btnLocCancel'));
   let r = {};
-  for(const id of ['locToolsCard', 'locKindField', 'locNoteField', 'locQtyField', 'locHistoryWrap', 'locStaffField', 'btnLocClear']) r[id] = await vis(id);
-  ck('工具按鈕、類型、備註、數量、人員、已變更清單都收起來', Object.values(r).every(v => !v), r);
+  for(const id of ['locToolsCard', 'locKindField', 'locHistoryWrap', 'locStaffField', 'btnLocClear']) r[id] = await vis(id);
+  ck('工具按鈕、類型、人員、已變更清單都收起來', Object.values(r).every(v => !v), r);
+  ck('庫存數量、人工備註看得到', await vis('locQtyField') && await vis('locNoteField'));
   ck('清單只有這一件（S1），儲位頁原本的不在畫面上', await pg.evaluate(() => locBatch.length === 1 && locBatch[0].sku === 'S1'));
   ck('看得到新儲位選單和確認鍵', await vis('locZoneSelect') && await vis('btnLocSubmit'));
 
@@ -96,10 +97,12 @@ const _srv = http.createServer((q, r) => {
   await pg.evaluate(() => locFromPick('S1'));
   await pg.waitForTimeout(100);
   if(process.argv[2]){ await pg.screenshot({path: process.argv[2]}); }
-  await pg.evaluate(async () => { window.locTargetValue = () => 'B05-1下'; __calls = []; await locSubmit(); });
+  await pg.evaluate(async () => { window.locTargetValue = () => 'B05-1下'; __calls = [];
+    document.getElementById('locQtyInput').value = '7'; document.getElementById('locNoteInput').value = '傘架底層';
+    await locSubmit(); });
   await pg.waitForTimeout(150);
   const call = await pg.evaluate(() => __calls.find(c => c[0] === 'changeLocation'));
-  ck('送出：類型「揀貨時發現」、人員是目前揀貨人員、沒有數量和備註', call && call[1].kind === '揀貨時發現' && call[1].staffId === 'S09' && call[1].qty === undefined && call[1].note === '', call);
+  ck('送出：類型「揀貨時發現」、人員是目前揀貨人員、數量 7、備註 傘架底層', call && call[1].kind === '揀貨時發現' && call[1].staffId === 'S09' && call[1].qty === 7 && call[1].note === '傘架底層', call);
   ck('自動回到揀貨', await view() === 'view-pick');
   ck('揀貨卡片上 S1 的儲位馬上變成 B05-1下', await pg.evaluate(() => orders['2612080QK0001'].items[0].location === 'B05-1下'));
   ck('儲位頁原本的清單還在', await pg.evaluate(() => locBatch.length === 1 && locBatch[0].sku === 'OLD1'));

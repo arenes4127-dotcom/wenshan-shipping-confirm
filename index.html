@@ -408,9 +408,9 @@
     border-bottom:1px solid var(--border);}
   .loc-row:last-child{border-bottom:none;}
   .loc-row .body{flex:1;min-width:0;}
-  /* 從揀貨進來改儲位：只留「選新儲位→確認」，其他工具、類型、數量、備註都收起來 */
-  #view-loc.loc-quick #locTitleLabel, #view-loc.loc-quick #locToolsCard, #view-loc.loc-quick #locKindField, #view-loc.loc-quick #locNoteField,
-  #view-loc.loc-quick #locQtyField, #view-loc.loc-quick #locHistoryWrap, #view-loc.loc-quick #btnLocClear,
+  /* 從揀貨進來改儲位：收起工具、類型、已變更清單；庫存數量、人工備註要留著（12/9 現場要求） */
+  #view-loc.loc-quick #locTitleLabel, #view-loc.loc-quick #locToolsCard, #view-loc.loc-quick #locKindField,
+  #view-loc.loc-quick #locHistoryWrap, #view-loc.loc-quick #btnLocClear,
   #view-loc.loc-quick #locBatchList .loc-row > div:last-child{display:none !important;}
   #view-loc.loc-quick.loc-quick-staff #locStaffField{display:none;}
   .loc-row.pending{opacity:.55;}
@@ -1886,7 +1886,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-08.32';
+const FRONTEND_VERSION = '2026-12-09.33';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -7483,9 +7483,9 @@ async function lblExportPdf(){
 // 揀貨卡片上的「改儲位」：人就站在貨架前，這時候改最準。
 // 要是得先記在紙上、回辦公室再補，多半就不會補了。
 //
-// 從揀貨進來是「簡易模式」：揀貨的人只需要「這件其實在哪」，不需要異動類型、數量、備註、
-// 一堆工具按鈕——那些在儲位頁本身還是完整的。類型固定記「揀貨時發現」、人員用目前的揀貨人員
-// （還沒選人才顯示人員欄）。上方有「返回揀貨」，表單下方有「取消，不變更」，改完自動回揀貨。
+// 從揀貨進來是「簡易模式」：收起異動類型、一堆工具按鈕、已變更清單——那些在儲位頁本身還是完整的。
+// 庫存數量、人工備註留著（2026/12/9 現場要求：人站在貨架前正好點得到數量）。
+// 類型固定記「揀貨時發現」、人員用目前的揀貨人員（還沒選人才顯示人員欄）。上方有「返回揀貨」，表單下方有「取消，不變更」，改完自動回揀貨。
 // 儲位頁原本累積到一半的清單先收起來，回去時原封不動放回，不會被這一趟洗掉。
 let locQuick = null;   // {sku, stash}
 async function locFromPick(sku){
