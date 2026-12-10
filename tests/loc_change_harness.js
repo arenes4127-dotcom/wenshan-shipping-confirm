@@ -15,7 +15,7 @@ function makeSheet(name, rows){
         getValues(){ const o = []; for(let i = 0; i < nr; i++){ const row = sh._rows[r - 1 + i] || []; const t = []; for(let j = 0; j < nc; j++) t.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]); o.push(t); } return o; },
         setValues(v){ for(let i = 0; i < v.length; i++){ while(sh._rows.length < r + i) sh._rows.push([]); const row = sh._rows[r - 1 + i]; for(let j = 0; j < v[i].length; j++) row[c - 1 + j] = v[i][j]; } return api; },
         setValue(v){ return api.setValues([[v]]); }, getValue(){ return api.getValues()[0][0]; },
-        setNumberFormat(){ return api; }, setNote(){ return api; }, setFontWeight(){ return api; },
+        setNumberFormat(){ return api; }, clearFormat(){ return api; }, setNote(){ return api; }, setFontWeight(){ return api; },
       };
       return api;
     },

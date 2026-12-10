@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.236';
+const BACKEND_VERSION = '2026-12-10.237';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -1065,7 +1065,9 @@ function getState(opts){
       logGroups[key].items.push({sku: r.sku, name: displayName, baseName: r.baseName, spec: r.spec, qty: r.qty, scanned: r.scanned});
     }
   });
-  const log = logKeyOrder.map(k=>logGroups[k]).reverse(); // 最新的在前面
+  // 最新的在前面：分頁切換成「新的在最上面」之後本來就是新到舊，不用再倒
+  const log = logKeyOrder.map(k=>logGroups[k]);
+  if(!logNewestTop_()) log.reverse();
   const staffRows = readRows(SHEET_STAFF, STAFF_HEADER);
   const staff = staffRows.map(r=>({id:r.id, name:r.name}));
   // lean 時不回 log 這個鍵（而不是回空陣列）——前端才分得出「這次沒要」跟
@@ -1640,6 +1642,7 @@ function computeDailyKpi_(){
     const d = parseTwDateTime_(r.logTime);
     return d && Utilities.formatDate(d, tz, 'yyyy/MM/dd') === today;
   });
+  if(logNewestTop_()) pickRows.reverse();   // 照時間先後走：同一張單按了兩次「揀貨完成」以最後那次為準
   const pickers = {}, doneOrders = {};
   let pickWs = 0, pickTr = 0, cancel = 0;
   const firstPickAt = {};
@@ -2047,7 +2050,15 @@ function backupAndClearShippingLogLocked_(){
   folder.addFile(backupFile);
   DriveApp.getRootFolder().removeFile(backupFile); // 只留在指定資料夾，不要同時出現在雲端硬碟根目錄
 
-  sh.getRange(2, 1, lastRow - 1, lastCol).clearContent(); // 只清內容，條件式格式規則不會被清掉，明天新資料一樣自動套色
+  if(logNewestTop_()){
+    // 新的在最上面是「插入列」寫進來的：只清內容的話，空白列每天多一天的量、永遠不會被用回來，
+    // 分頁會一直長大。整段刪掉；至少留一列空白（不能把凍結列以外的列全刪光，會出錯）。
+    // 顏色規則從第 1 列框起，刪列只會讓框縮回來，規則本身還在。
+    if(sh.getMaxRows() <= lastRow) sh.insertRowsAfter(lastRow, 1);
+    sh.deleteRows(2, lastRow - 1);
+  } else {
+    sh.getRange(2, 1, lastRow - 1, lastCol).clearContent(); // 只清內容，條件式格式規則不會被清掉，明天新資料一樣自動套色
+  }
   Logger.log('已備份 '+(allValues.length-1)+' 列出貨紀錄到「'+fileName+'」，並清空出貨紀錄分頁準備明天使用。');
 }
 
@@ -2719,11 +2730,11 @@ function setupDashboardSheet_(){
   // 標題要寫清楚，不然早上看到一片0會以為是壞掉了。
   sectionTitle('G4:H4', '✅ 本日出貨品質');
   const qualityStats = [
-    ['完成 🟢', `=COUNTIFS(${G}!$R$2:$R,">0",${G}!$U$2:$U,"完成*")`],
-    ['錯誤 🔴', `=COUNTIFS(${G}!$R$2:$R,">0",${G}!$U$2:$U,"錯誤*")`],
-    ['待核對 🔵', `=COUNTIFS(${G}!$R$2:$R,">0",${G}!$U$2:$U,"待核對*")`],
-    ['人工修正數量', `=COUNTIFS(${G}!$R$2:$R,">0",${G}!$P$2:$P,"是*")`],
-    ['出貨總張數', `=COUNTIF(${G}!$R$2:$R,">0")`]
+    ['完成 🟢', `=COUNTIFS(${G}!$R:$R,">0",${G}!$U:$U,"完成*")`],
+    ['錯誤 🔴', `=COUNTIFS(${G}!$R:$R,">0",${G}!$U:$U,"錯誤*")`],
+    ['待核對 🔵', `=COUNTIFS(${G}!$R:$R,">0",${G}!$U:$U,"待核對*")`],
+    ['人工修正數量', `=COUNTIFS(${G}!$R:$R,">0",${G}!$P:$P,"是*")`],
+    ['出貨總張數', `=COUNTIF(${G}!$R:$R,">0")`]
   ];
   qualityStats.forEach((r, i)=>{
     sh.getRange(5+i, 7).setValue(r[0]);
@@ -2735,14 +2746,14 @@ function setupDashboardSheet_(){
   // 揀貨紀錄是累積的（不像出貨紀錄每晚清空），所以每一條都要自己篩今天。
   // 日期比對用 LEFT(...,10) 會踩到「2026/8/13」不補零的問題，改用 TEXT(DATEVALUE(...)) 正規化。
   const PL = "'" + SHEET_PICKLOG + "'";
-  const plToday = `(IFERROR(INT(DATEVALUE(LEFT(${PL}!$A$2:$A,10)))=TODAY(),0))`;
-  const plDone = `(${PL}!$I$2:$I="揀貨完成")`;
+  const plToday = `(IFERROR(INT(DATEVALUE(LEFT(${PL}!$A:$A,10)))=TODAY(),0))`;
+  const plDone = `(${PL}!$I:$I="揀貨完成")`;
   sectionTitle('G11:H11', '🧺 本日揀貨品質');
   const pickStats = [
-    ['完成 🟢', `=SUMPRODUCT(${plToday}*${plDone}*(LEFT(${PL}!$K$2:$K,2)="完成")*(ISERROR(SEARCH("修正",${PL}!$K$2:$K))))`],
-    ['過程有修正 🟠', `=SUMPRODUCT(${plToday}*${plDone}*(ISNUMBER(SEARCH("修正",${PL}!$K$2:$K))))`],
-    ['待調入 🟠', `=SUMPRODUCT(${plToday}*${plDone}*(LEFT(${PL}!$K$2:$K,3)="待調入"))`],
-    ['漏點完成 🔴', `=SUMPRODUCT(${plToday}*${plDone}*(LEFT(${PL}!$K$2:$K,4)="漏點完成"))`],
+    ['完成 🟢', `=SUMPRODUCT(${plToday}*${plDone}*(LEFT(${PL}!$K:$K,2)="完成")*(ISERROR(SEARCH("修正",${PL}!$K:$K))))`],
+    ['過程有修正 🟠', `=SUMPRODUCT(${plToday}*${plDone}*(ISNUMBER(SEARCH("修正",${PL}!$K:$K))))`],
+    ['待調入 🟠', `=SUMPRODUCT(${plToday}*${plDone}*(LEFT(${PL}!$K:$K,3)="待調入"))`],
+    ['漏點完成 🔴', `=SUMPRODUCT(${plToday}*${plDone}*(LEFT(${PL}!$K:$K,4)="漏點完成"))`],
     ['揀貨完成張數', `=SUMPRODUCT(${plToday}*${plDone})`]
   ];
   pickStats.forEach(function(r, i){
@@ -2759,12 +2770,12 @@ function setupDashboardSheet_(){
   sh.getRange(5, V, 1, 4).setValues([['訂單號','揀貨人','揀貨結果','差異明細']])
     .setFontWeight('bold').setBackground('#f3f3f3');
   sh.getRange(6, V).setFormula(
-    `=IFERROR(FILTER({${PL}!$B$2:$B,${PL}!$H$2:$H,${PL}!$K$2:$K,${PL}!$L$2:$L},`
-    + `${PL}!$I$2:$I="揀貨完成",` + plToday.slice(1, -1) + `,`
+    `=IFERROR(FILTER({${PL}!$B:$B,${PL}!$H:$H,${PL}!$K:$K,${PL}!$L:$L},`
+    + `${PL}!$I:$I="揀貨完成",` + plToday.slice(1, -1) + `,`
     // 結果欄空白的是這個功能上線前留下的舊紀錄，不是「有問題」——
     // 不排除的話它們會因為「開頭不是完成」而全部被當成需注意，把真正要看的淹掉。
-    + `${PL}!$K$2:$K<>"",`
-    + `(LEFT(${PL}!$K$2:$K,2)<>"完成")+(ISNUMBER(SEARCH("修正",${PL}!$K$2:$K)))),"目前沒有需要注意的揀貨紀錄")`
+    + `${PL}!$K:$K<>"",`
+    + `(LEFT(${PL}!$K:$K,2)<>"完成")+(ISNUMBER(SEARCH("修正",${PL}!$K:$K)))),"目前沒有需要注意的揀貨紀錄")`
   );
   sh.setColumnWidth(21, 24);                       // U：跟左邊的區塊隔開
   sh.setColumnWidth(22, 105); sh.setColumnWidth(23, 85);
@@ -2878,13 +2889,13 @@ function setupDashboardSheet_(){
     ['今日已出貨（張）',
       `=SUMPRODUCT((LEFT(${O}!$G$2:$G,3)="已出貨")*(${O}!$M$2:$M="")*(IFERROR(INT(DATEVALUE(LEFT(${O}!$J$2:$J,10))`
       + `+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)=TODAY(),0)))`],
-    ['今日出貨（件）', `=SUM(${G}!$J$2:$J)`],
-    ['今日掃描品項列數', `=COUNTA(${G}!$B$2:$B)`],
+    ['今日出貨（件）', `=SUM(${G}!$J:$J)`],
+    ['今日掃描品項列數', `=MAX(0,COUNTA(${G}!$B:$B)-1)`],   // 整欄含表頭那一格，扣掉
     ['今日已進物流籃',
       `=SUMPRODUCT((LEFT(${O}!$N$2:$N,5)="已進物流籃")*(${O}!$M$2:$M="")*(IFERROR(INT(DATEVALUE(LEFT(${O}!$J$2:$J,10))`
       + `+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)=TODAY(),0)))`],
     ['今日未進物流籃', '=MAX(0,$E$6-$E$9)'],
-    ['今日換貨待補正', `=COUNTIFS(${G}!$R$2:$R,">0",${G}!$U$2:$U,"換貨出貨*")`],
+    ['今日換貨待補正', `=COUNTIFS(${G}!$R:$R,">0",${G}!$U:$U,"換貨出貨*")`],
     // 今天該由我們出的訂單數：從鏡像算（來源每晚重置，整份就是當日的量）。
     // 不能再引用上面概況區的格子——那一區已經改成「現在的待處理」，不是「今天應出」。
     ['今日應出（單）',
@@ -2945,13 +2956,13 @@ function setupDashboardSheet_(){
   sh.getRange('G37:H37').setValues([['包貨人員','出貨張數']])
     .setFontWeight('bold').setBackground('#f3f3f3');
   sh.getRange('G38').setFormula(
-    `=IFERROR(UNIQUE(FILTER(${G}!$L$2:$L,${G}!$R$2:$R>0)),"（尚無出貨）")`
+    `=IFERROR(UNIQUE(FILTER(${G}!$L:$L,ISNUMBER(${G}!$R:$R),${G}!$R:$R>0)),"（尚無出貨）")`
   );
   // 這裡的 G26:G41 一定要跟上面 G26 的清單起點對齊。先前把整個下半部往下移4列時
   // 漏改這一行（還停在 G22:G37），結果姓名在26列起、張數卻從28列起，
   // 每個人被配到別人的數字——而且看起來完全正常，不會有任何錯誤訊息。
   sh.getRange('H38').setFormula(
-    `=ARRAYFORMULA(IF(G38:G53="","",COUNTIFS(${G}!$L$2:$L,G38:G53,${G}!$R$2:$R,">0")))`
+    `=ARRAYFORMULA(IF(G38:G53="","",COUNTIFS(${G}!$L:$L,G38:G53,${G}!$R:$R,">0")))`
   );
 
   // ---- 6. 需要注意的出貨紀錄（J13 起，往下長）----
@@ -2960,8 +2971,8 @@ function setupDashboardSheet_(){
   // 這一區只有12列的高度可用（第6~17列，第22列就是各賣場區塊，長過頭會直接蓋掉它），
   // 但出貨異常多的那天不只12筆。與其叫人自己去翻「出貨紀錄」分頁，不如往右邊接著排：
   // 第13~24筆放在 Q~T 欄，同樣12列。想看的人往右捲就好，不用切分頁、不用自己再篩一次。
-  const flagged = `FILTER({${G}!$B$2:$B,${G}!$L$2:$L,${G}!$U$2:$U,${G}!$W$2:$W},${G}!$R$2:$R>0,`
-    + `ISNUMBER(SEARCH("🔴",${G}!$U$2:$U))+ISNUMBER(SEARCH("🟠",${G}!$U$2:$U)))`;
+  const flagged = `FILTER({${G}!$B:$B,${G}!$L:$L,${G}!$U:$U,${G}!$W:$W},ISNUMBER(${G}!$R:$R),${G}!$R:$R>0,`
+    + `ISNUMBER(SEARCH("🔴",${G}!$U:$U))+ISNUMBER(SEARCH("🟠",${G}!$U:$U)))`;
   const flaggedHeader = [['訂單號','包貨人員','核對結果','差異明細']];
   sectionTitle('J4:O4', '⚠️ 本日需注意的出貨紀錄（紅燈／橘燈）　1~12 筆');
   sh.getRange('J5:M5').setValues(flaggedHeader).setFontWeight('bold').setBackground('#f3f3f3');
@@ -3093,6 +3104,9 @@ function buildNativeStatusMap_(){
   });
   // 2) 再用出貨紀錄覆蓋：有當日明細的，換成完整的核對結果
   const logRows = readRows(SHEET_LOG, LOG_HEADER);
+  // 同一張單出過兩次（退回重出）以最新那次為準：舊排法最新在最下面（後面蓋前面），
+  // 新的在最上面時倒過來讀，一樣是最新那次最後寫進去
+  if(logNewestTop_()) logRows.reverse();
   logRows.forEach(r=>{
     if(!(Number(r.requiredCount) > 0)) return; // 只取每張訂單的第一列（需求件數只填在第一列）
     const no = String(r.orderNo||'').trim();
@@ -3452,10 +3466,9 @@ function markPickedBatch(ops){
 
   if(logRows.length){
     const logSh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
-    const start = logSh.getLastRow() + 1;
-    logSh.getRange(start, colOf(PICKLOG_HEADER,'logTime'), logRows.length, 1).setNumberFormat('@');
-    logSh.getRange(start, 1, logRows.length, PICKLOG_HEADER.length)
-         .setValues(logRows.map(o=> PICKLOG_HEADER.map(h=> o[h])));
+    // 一件一列、各是一個事件：新的在最上面時，這一批裡最後揀的那件也要排最上面
+    const vals = logRows.map(o=> PICKLOG_HEADER.map(h=> o[h]));
+    logWriteRows_(logSh, logNewestTop_() ? vals.reverse() : vals, [colOf(PICKLOG_HEADER,'logTime')]);
   }
   // 舊揀貨系統回寫：放鎖之後才做（開外部試算表要半秒以上，不能讓別人等）。
   // 只帶這一批動到的訂單，不整張掃；漏掉的由 5 分鐘一次的排程補。
@@ -3571,27 +3584,55 @@ function legacyReadLedger_(){
   const map = {};
   const last = sh.getLastRow();
   if(last >= 2){
+    // 以前只有前兩欄鎖成文字，時間欄寫進去會被試算表自動轉成日期，讀回來 String() 變成
+    // 「Thu Dec 10 2026 …」——排序跟「只留 3 天」的比對都會錯。日期型別一律轉回 yyyy/MM/dd HH:mm:ss。
+    const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+    const txt = function(x){
+      if(Object.prototype.toString.call(x) === '[object Date]') return isNaN(x.getTime()) ? '' : Utilities.formatDate(x, tz, 'yyyy/MM/dd HH:mm:ss');
+      return String(x == null ? '' : x);
+    };
     sh.getRange(2, 1, last - 1, LEGACY_LEDGER_HEADER.length).getValues().forEach(function(v, i){
       const k = String(v[0] || '').trim();
-      if(k) map[k] = {row: i + 2, name: String(v[3] || ''), at: String(v[4] || ''), state: String(v[5] || ''), updatedAt: String(v[6] || '')};
+      if(k) map[k] = {row: i + 2, name: String(v[3] || ''), at: txt(v[4]), state: String(v[5] || ''), updatedAt: txt(v[6])};
     });
   }
   return {sh: sh, map: map, last: last};
 }
 
-function legacyWriteLedger_(led, upd){
+// 寫回紀錄。這張是「一個訂單＋品號一列」的對照表，有改到就整張依更新時間重排、新的在最上面
+// （只留最近 3 天，通常一兩千列，一次 setValues 寫完，比原本一格一格改還快）。
+// upd 是空的就什麼都不寫——除非 force（切換排序那一次要整張重排）。
+function legacyWriteLedger_(led, upd, force){
+  const keys = Object.keys(upd || {});
+  if(!keys.length && !force) return;
   const stamp = nowStamp_();
-  let next = Math.max(led.last, 1) + 1;
-  Object.keys(upd).forEach(function(k){
-    const u = upd[k], parts = k.split('|');
-    const vals = [[k, parts[0], parts[1] || '', u.name, u.at, u.state, stamp]];
-    const ex = led.map[k];
-    const row = ex ? ex.row : next++;
-    led.sh.getRange(row, 1, 1, 2).setNumberFormat('@');
-    led.sh.getRange(row, 1, 1, LEGACY_LEDGER_HEADER.length).setValues(vals);
-    led.map[k] = {row: row, name: u.name, at: u.at, state: u.state, updatedAt: stamp};
+  keys.forEach(function(k, i){
+    const u = upd[k];
+    // 列號給負數：同一秒裡剛寫的排在原本那些前面，彼此之間照這次寫入的先後
+    led.map[k] = {row: i - keys.length, name: u.name, at: u.at, state: u.state, updatedAt: stamp};
   });
-  led.last = Math.max(led.last, next - 1);
+  const out = legacyLedgerSorted_(led.map);
+  const oldN = Math.max(led.last - 1, 0);
+  if(out.length){
+    const rng = led.sh.getRange(2, 1, out.length, LEGACY_LEDGER_HEADER.length);
+    rng.setNumberFormat('@');
+    rng.setValues(out.map(function(e){ return e.vals; }));
+  }
+  if(oldN > out.length) led.sh.getRange(2 + out.length, 1, oldN - out.length, LEGACY_LEDGER_HEADER.length).clearContent();
+  out.forEach(function(e, i){ led.map[e.key].row = i + 2; });
+  led.last = out.length + 1;
+}
+// 純邏輯：更新時間新到舊；同一時間的照原本的列序（剛寫的排在同一秒的最前面）
+function legacyLedgerSorted_(map){
+  return Object.keys(map).map(function(k, i){
+    const e = map[k], p = k.split('|');
+    return {key: k, t: String(e.updatedAt || ''), r: Number(e.row) || 0, i: i,
+            vals: [k, p[0], p[1] || '', e.name, e.at, e.state, e.updatedAt]};
+  }).sort(function(x, y){
+    if(x.t !== y.t) return x.t < y.t ? 1 : -1;
+    if(x.r !== y.r) return x.r - y.r;
+    return x.i - y.i;
+  });
 }
 
 // 揀貨時間字串 → Date（跟舊系統一樣寫 Date，它的畫面才會照原本的格式顯示）。
@@ -3734,6 +3775,8 @@ function legacyWritePreview_(plan, total){
 
 // 排程：每 5 分鐘。只在 7:00–21:59 跑（20:30 舊系統會被同步清空重來，晚上沒人揀）。
 function legacyPickSyncScheduled_(){
+  // 部署後第一次跑到這裡：紀錄分頁切換成「新的在最上面」（做過就直接回，見 logNewestTopMigrate_）
+  logNewestTopScheduled_();
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
   const h = Number(Utilities.formatDate(new Date(), tz, 'H'));
   if(h < 7 || h > 21) return;
@@ -3756,11 +3799,11 @@ function legacyPruneLedger_(){
   if(led.last < 2) return;
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
   const cutoff = Utilities.formatDate(new Date(Date.now() - LEGACY_LEDGER_KEEP_DAYS * 86400000), tz, 'yyyy/MM/dd');
-  const keep = [];
+  const kept = {};
   Object.keys(led.map).forEach(function(k){
-    const e = led.map[k];
-    if(String(e.updatedAt).slice(0, 10) >= cutoff){ const p = k.split('|'); keep.push([k, p[0], p[1] || '', e.name, e.at, e.state, e.updatedAt]); }
+    if(String(led.map[k].updatedAt).slice(0, 10) >= cutoff) kept[k] = led.map[k];
   });
+  const keep = legacyLedgerSorted_(kept).map(function(e){ return e.vals; });   // 新的在最上面
   led.sh.getRange(2, 1, led.last - 1, LEGACY_LEDGER_HEADER.length).clearContent();
   if(keep.length){
     led.sh.getRange(2, 1, keep.length, LEGACY_LEDGER_HEADER.length).setNumberFormat('@').setValues(keep);
@@ -7123,6 +7166,7 @@ function locRecentLog_(results, opt){
             opt.staffName || '', qty, opt.kind || ''];
   });
   sh.insertRowsAfter(1, rows.length);
+  sh.getRange(2, 1, rows.length, LOCMAP_RECENT_HEADER.length).clearFormat();   // 插在表頭下面會沿用表頭的粗體
   sh.getRange(2, 1, rows.length, 2).setNumberFormat('@');   // 時間、品號鎖成文字（品號不能變科學記號）
   sh.getRange(2, 1, rows.length, LOCMAP_RECENT_HEADER.length).setValues(rows);
   const last = sh.getLastRow();
@@ -8405,6 +8449,8 @@ function onOpen(){
       .addItem('清除重複（併入最早那次）', 'menuTransferDedupeApply')
       .addSeparator()
       .addItem('整天放棄未收完的（輸入日期）', 'menuTransferCancelByDate'))
+    .addSeparator()
+    .addItem('紀錄改成新的在最上面（只需一次）', 'menuLogNewestTop')
     .addToUi();
   try{ labelQueueEnsureLink_(); }catch(e){}
   try{ priceWatchEnsureVisible_(); }catch(e){}
@@ -8645,9 +8691,7 @@ function markPickDone(body){
     result: undo ? '' : classifyPickResult_(detail),
     differenceDetails: undo ? '' : buildPickDifference_(detail)
   };
-  const start = logSh.getLastRow() + 1;
-  logSh.getRange(start, 1, 1, PICKLOG_HEADER.length)
-       .setValues([PICKLOG_HEADER.map(function(h){ return o[h]; })]);
+  logWriteRows_(logSh, [PICKLOG_HEADER.map(function(h){ return o[h]; })]);
   return {ok:true, orderNo: orderNo, pickDoneAt: time, pickDoneBy: who, holdCleared: holdCleared,
           揀貨結果: o.result, 差異明細: o.differenceDetails};
 }
@@ -8681,8 +8725,7 @@ function setPickHold(body){
     action: hold ? '緩揀' : '取消緩揀', kind: '整單', result: '',
     differenceDetails: hold ? reason : ''
   };
-  logSh.getRange(logSh.getLastRow() + 1, 1, 1, PICKLOG_HEADER.length)
-       .setValues([PICKLOG_HEADER.map(function(h){ return o[h]; })]);
+  logWriteRows_(logSh, [PICKLOG_HEADER.map(function(h){ return o[h]; })]);
   return {ok:true, orderNo: orderNo, pickHold: hold ? picked[PICK_HOLD_KEY] : null};
 }
 
@@ -8701,9 +8744,7 @@ function logPickScanMiss(body){
     pickerName: String((body && body.pickerName) || ''),
     action: '掃描不符', kind: '', result: '', differenceDetails: ''
   };
-  const start = sh.getLastRow() + 1;
-  sh.getRange(start, 1, 1, PICKLOG_HEADER.length)
-    .setValues([PICKLOG_HEADER.map(function(h){ return o[h]; })]);
+  logWriteRows_(sh, [PICKLOG_HEADER.map(function(h){ return o[h]; })]);
   return {ok:true};
 }
 
@@ -9399,6 +9440,108 @@ function releaseOrder(orderNo){
   return {ok:true};
 }
 
+// ---------------- 紀錄分頁「新的在最上面」（2026-12-10 使用者要求） ----------------
+// 揀貨紀錄、出貨紀錄原本一律往下接，最新的在最底下，要一直捲到最後才看得到剛剛那筆。
+// 改成新資料插在表頭下面（第 2 列），舊的往下推。
+// 只改寫入是不夠的，切換前要先做好三件事，不然會壞得很安靜：
+//   1. 儀表板公式原本寫 '揀貨紀錄'!$A$2:$A —— 在第 2 列插入時試算表會自動把它改成 $A$3:$A，
+//      剛寫進去的那筆就永遠算不到。改成整欄 $A:$A（表頭那一列本來就不會符合條件）。
+//   2. 出貨紀錄的顏色規則改從第 1 列框起（見 setupLogSheetColors）。
+//   3. 既有資料倒過來（出貨紀錄同一次出貨的幾列品項維持原本先後，整組一起搬）。
+// 1、2 在舊的「往下接」也一樣能用，所以先做；3 跟開關在同一把鎖裡一起做，
+// 開關打開之前一律照舊往下接，不會出現一半新的在上、一半新的在下。
+// 舊系統回寫紀錄是「一個訂單＋品號一列」的對照表，不是流水帳：每次寫完整張依更新時間重排（見 legacyWriteLedger_）。
+// 價格異動紀錄本來就是一天一個區塊、最新的一天在最上面（見 writePriceLogDay_）。
+const LOG_NEWEST_TOP_PROP = 'logNewestTopV1';
+let _logNewestTop_ = null;
+function logNewestTop_(){
+  if(_logNewestTop_ === null){
+    try{ _logNewestTop_ = PropertiesService.getScriptProperties().getProperty(LOG_NEWEST_TOP_PROP) === '1'; }
+    catch(err){ _logNewestTop_ = false; }
+  }
+  return _logNewestTop_;
+}
+
+// 寫一批紀錄列。rows 照事件本身的先後（同一次出貨的品項 1、2、3），整批一起放到最上面。
+// textCols：要先鎖成純文字的欄（1 起算），日期字串才不會被自動轉成日期。
+// 呼叫端都在寫入鎖裡（doPost 的動作都要鎖），不會兩個人同時插在第 2 列互相蓋掉。
+function logWriteRows_(sh, rows, textCols){
+  if(!rows || !rows.length) return 0;
+  const n = rows.length, w = rows[0].length;
+  let start;
+  if(logNewestTop_()){
+    start = 2;
+    sh.insertRowsBefore(2, n);
+    // 插在表頭正下方的列會沿用表頭的格式（粗體、底色），清成一般格式。條件式格式規則不受影響。
+    sh.getRange(2, 1, n, w).clearFormat();
+  } else {
+    start = sh.getLastRow() + 1;
+  }
+  (textCols || []).forEach(function(c){ sh.getRange(start, c, n, 1).setNumberFormat('@'); });
+  sh.getRange(start, 1, n, w).setValues(rows);
+  return start;
+}
+
+// 既有資料倒過來。keyFn 有給：相鄰而且 key 一樣的列算同一組，組內順序不動（同一次出貨的品項）。
+function logReverseRuns_(values, keyFn){
+  if(!keyFn) return values.slice().reverse();
+  const runs = [];
+  values.forEach(function(v){
+    const k = keyFn(v);
+    const last = runs[runs.length - 1];
+    if(last && last.k === k) last.rows.push(v); else runs.push({k: k, rows: [v]});
+  });
+  const out = [];
+  for(let i = runs.length - 1; i >= 0; i--) Array.prototype.push.apply(out, runs[i].rows);
+  return out;
+}
+function logReverseSheet_(sh, keyFn){
+  const last = sh.getLastRow();
+  if(last < 3) return Math.max(last - 1, 0);
+  const rng = sh.getRange(2, 1, last - 1, sh.getLastColumn());
+  const vals = rng.getValues();
+  rng.setValues(logReverseRuns_(vals, keyFn));
+  return vals.length;
+}
+
+// 切換成「新的在最上面」。只做一次（做過就直接回）。
+// 排程（每 15 分鐘的 releaseStaleClaims_）會自己呼叫；選單「出貨系統 → 紀錄改成新的在最上面」可以馬上做。
+function logNewestTopMigrate_(){
+  const props = PropertiesService.getScriptProperties();
+  if(props.getProperty(LOG_NEWEST_TOP_PROP) === '1'){ _logNewestTop_ = true; return {ok:true, already:true}; }
+  // 1、2：不碰紀錄資料，不用拿鎖（儀表板重建要好幾秒，不能讓包貨的人等）
+  setupDashboardSheet_();
+  setupLogSheetColors();
+  // 3 ＋ 開關：一起在鎖裡
+  return withScriptLock_('logNewestTopMigrate_', function(){
+    if(props.getProperty(LOG_NEWEST_TOP_PROP) === '1'){ _logNewestTop_ = true; return {ok:true, already:true}; }
+    const oc = colOf(LOG_HEADER, 'orderNo') - 1, tc = colOf(LOG_HEADER, 'time') - 1;
+    const nShip = logReverseSheet_(getSheet(SHEET_LOG, LOG_HEADER), function(v){ return String(v[oc]) + '||' + String(v[tc]); });
+    const nPick = logReverseSheet_(getSheet(SHEET_PICKLOG, PICKLOG_HEADER), null);
+    let nLedger = 0;
+    try{ const led = legacyReadLedger_(); legacyWriteLedger_(led, {}, true); nLedger = Object.keys(led.map).length; }catch(err){}
+    props.setProperty(LOG_NEWEST_TOP_PROP, '1');
+    _logNewestTop_ = true;
+    const res = {ok:true, 出貨紀錄: nShip, 揀貨紀錄: nPick, 舊系統回寫紀錄: nLedger};
+    try{ appendSysLog_('紀錄改成新的在最上面', '', '', JSON.stringify(res)); }catch(e){}
+    return res;
+  }, 60000);
+}
+function logNewestTopScheduled_(){
+  try{
+    if(PropertiesService.getScriptProperties().getProperty(LOG_NEWEST_TOP_PROP) === '1') return;
+    logNewestTopMigrate_();
+  }catch(err){ try{ appendSysLog_('紀錄改成新的在最上面失敗', '', '', String(err)); }catch(e){} }
+}
+function menuLogNewestTop(){
+  const ui = SpreadsheetApp.getUi();
+  try{
+    const r = logNewestTopMigrate_();
+    ui.alert(r.already ? '已經是「新的在最上面」了，不用再做。'
+      : '完成：出貨紀錄 ' + r.出貨紀錄 + ' 列、揀貨紀錄 ' + r.揀貨紀錄 + ' 列已倒過來，之後新資料都會放在第 2 列。\n儀表板公式與出貨紀錄顏色規則也一起更新了。');
+  }catch(err){ ui.alert('失敗：' + err); }
+}
+
 // ---------------- 完成出貨：標記已出貨＋寫入紀錄 ----------------
 // 出貨紀錄裡是否已經有這一筆（同訂單號＋同完成時間）。只讀訂單號、完成時間兩欄。
 function isLoggedShipment_(entry){
@@ -9565,12 +9708,6 @@ function buildCheckResult_(entry, verifyStatus){
 function appendLogRow(entry){
   const logSh = getSheet(SHEET_LOG, LOG_HEADER);
   const items = (entry.items && entry.items.length) ? entry.items : [{}]; // 萬一沒有品項資料，至少留一列基本記錄，不整筆遺失
-  const startRow = logSh.getLastRow()+1;
-  // orderDate跟time跟startTime都長得像日期/時間字串，強制設純文字格式再寫，
-  // 避免 Google試算表自動轉成日期型別（讀回來會變UTC ISO字串，顯示會跑掉）
-  logSh.getRange(startRow, colOf(LOG_HEADER,'orderDate'), items.length, 1).setNumberFormat('@');
-  logSh.getRange(startRow, colOf(LOG_HEADER,'time'), items.length, 1).setNumberFormat('@');
-  logSh.getRange(startRow, colOf(LOG_HEADER,'startTime'), items.length, 1).setNumberFormat('@');
   // 核對結果是整張訂單層級的判斷（核對狀態＋人工介入註記＋燈號），每個品項列都一樣，
   // 只需要算一次，不用放進.map()裡每個品項都重算一次。
   // 各品項標記的缺貨量加總，用來判斷「短少是不是已知的缺貨」
@@ -9613,7 +9750,10 @@ function appendLogRow(entry){
     };
     return LOG_HEADER.map(h=>rowObj[h]);
   });
-  logSh.getRange(startRow, 1, rows.length, LOG_HEADER.length).setValues(rows);
+  // orderDate跟time跟startTime都長得像日期/時間字串，強制設純文字格式再寫，
+  // 避免 Google試算表自動轉成日期型別（讀回來會變UTC ISO字串，顯示會跑掉）。
+  // 同一次出貨的品項照原本順序整組放（新的在最上面時整組插在第 2 列）。
+  logWriteRows_(logSh, rows, [colOf(LOG_HEADER,'orderDate'), colOf(LOG_HEADER,'time'), colOf(LOG_HEADER,'startTime')]);
 }
 
 // ---------------- 一次性修復用：把既有出貨紀錄裡重複顯示的需求件數／掃描件數清乾淨 ----------------
@@ -9999,8 +10139,11 @@ function deleteLegacyEmptySheets(){
 function setupLogSheetColors(){
   const sh = getSheet(SHEET_LOG, LOG_HEADER);
   const numCols = LOG_HEADER.length;
-  const numRows = 998; // 涵蓋第2列到第999列，之後新資料都會自動套用
-  const fullRange = sh.getRange(2, 1, numRows, numCols);
+  // 範圍從第 1 列（表頭）框起、公式用 ROW()>1 把表頭排除。新紀錄是插在第 2 列（新的在最上面），
+  // 插在框「裡面」範圍才會跟著長；框從第 2 列開始的話，插在它上面整個框會往下移，新那列就沒顏色。
+  // 底至少框到 999 列，資料比較多時再多留 200 列。
+  const numRows = Math.max(2, Math.min(Math.max(999, sh.getLastRow() + 200), sh.getMaxRows()));
+  const fullRange = sh.getRange(1, 1, numRows, numCols);
 
   // 欄位位置用 colOf() 動態換算成字母，不要寫死——之前 skuSummary/nameSummary 插入LOG_HEADER
   // 就讓這三欄從 H/I/J 位移到 J/K/L，寫死字母的話顏色規則會套錯欄位
@@ -10012,12 +10155,12 @@ function setupLogSheetColors(){
   const checkResultCol = colLetter(colOf(LOG_HEADER,'checkResult'));
   // boolToText()現在存的是「是 🟠」/「否 🟢」（文字+燈號），不是單純「是」/「否」了，
   // 用LEFT(...,1)="是"只比對開頭那個字，新舊資料（含不含燈號）都吃得下，不用另外判斷。
-  const isYes = col => `LEFT($${col}2,1)="是"`;
-  const isNo = col => `LEFT($${col}2,1)<>"是"`;
+  const isYes = col => `LEFT($${col}1,1)="是"`;
+  const isNo = col => `LEFT($${col}1,1)<>"是"`;
   // 「核對結果」欄位現在把核對狀態（完成/待核對/錯誤：xxx）併進去了，
   // 整列判斷是否出錯除了看曾觸發警示，也要看核對結果開頭是不是「錯誤」。
-  const isError = `OR(${isYes(hadIssueCol)},LEFT($${checkResultCol}2,2)="錯誤")`;
-  const isNotError = `AND(${isNo(hadIssueCol)},LEFT($${checkResultCol}2,2)<>"錯誤")`;
+  const isError = `AND(ROW()>1,OR(${isYes(hadIssueCol)},LEFT($${checkResultCol}1,2)="錯誤"))`;
+  const isNotError = `AND(ROW()>1,${isNo(hadIssueCol)},LEFT($${checkResultCol}1,2)<>"錯誤")`;
   const rules = [
     // 紅燈：錯誤
     SpreadsheetApp.newConditionalFormatRule()
@@ -12098,8 +12241,11 @@ function diagnosePickTransfer(){
   let sample = '';
   const last = plsh.getLastRow();
   if(last >= 2){
-    const from = Math.max(2, last - 500);
-    const tail = plsh.getRange(from, colOf(PICKLOG_HEADER, 'orderNo'), last - from + 1, 1).getValues();
+    // 取最近 500 筆：新的在最上面時在頂端，舊排法在底部
+    const top = logNewestTop_();
+    const from = top ? 2 : Math.max(2, last - 500);
+    const tail = plsh.getRange(from, colOf(PICKLOG_HEADER, 'orderNo'), top ? Math.min(501, last - 1) : last - from + 1, 1).getValues();
+    if(top) tail.reverse();
     for(let i = tail.length - 1; i >= 0 && !sample; i--){
       const n = String(tail[i][0]||'').trim();
       if(n && inOrders[n]) sample = n;
