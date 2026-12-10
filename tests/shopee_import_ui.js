@@ -31,8 +31,12 @@ const _srv = http.createServer((q, r) => {
   await pg.goto('http://127.0.0.1:' + _srv.address().port + '/index.html');
   await pg.evaluate(() => {
     window.__calls = [];
-    window.apiPost = async (a, p) => {
-      __calls.push([a, p.name, p.values.length, JSON.stringify(p.values[1])]);
+    window.apiPost = async (a, p, opts) => {
+      __calls.push([a, p.name, p.values.length, JSON.stringify(p.values[1]), opts ? opts.timeoutMs : null]);
+      if(String(p.values[1][0]) === 'media_info'){
+        const m = {ok: true, shop: '秀山莊', type: 'media_info', typeName: '媒體資訊', rows: 1, updated: 0, added: 0, unchanged: 0, priceChanged: 0, priceSamples: [], imageUpdated: 3, coverFilled: 1, noSku: 0};
+        return a === 'shopeeImportPreview' ? Object.assign(m, {dryRun: true}) : m;
+      }
       if(!/^\d/.test(String(p.values[1][3] || ''))) return {ok: false, error: '認不得這個檔案：前幾列沒有 sales_info／media_info，不像蝦皮「批次更新」匯出檔'};
       const r = {ok: true, shop: '秀山莊', type: 'sales_info', typeName: '銷售資訊', rows: 1, updated: 1, added: 0, unchanged: 0, priceChanged: 1, priceSamples: ['SKU-A：500 → 520'], imageUpdated: 0, noSku: 0};
       return a === 'shopeeImportPreview' ? Object.assign(r, {dryRun: true}) : r;
@@ -54,6 +58,21 @@ const _srv = http.createServer((q, r) => {
   r = await pg.evaluate(() => ({calls: __calls.map(c => c[0]), confirm: __confirm.lines.map(l => l.text).join('|'), dis: document.getElementById('btnShopeeApply').disabled}));
   ck('確認框寫賣場與數字；按確定才送 shopeeImport（只送正常的那個檔）', /秀山莊/.test(r.confirm) && /價格有變 1/.test(r.confirm) && r.calls.filter(x => x === 'shopeeImport').length === 1, r);
   ck('更新完：按鈕回到不能按（不會重複送）', r.dis === true, r);
+
+  console.log('\n【媒體檔先拖、銷售檔後拖：還是先寫銷售、再寫媒體；等候時間拉長】');
+  const media = [['et_title_product_id', 'et_title_option_1_for_variation_1'], ['media_info', 'hash', '0', '875898924', '{}'], ['商品ID', '選項1'], ['100', '淺灰']];
+  const wb3 = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb3, XLSX.utils.aoa_to_sheet(media), 'Sheet1');
+  const f3 = path.join(tmp, 'mass_update_media_info_875898924.xlsx'); fs.writeFileSync(f3, XLSX.write(wb3, {type: 'buffer', bookType: 'xlsx'}));
+  await pg.click('#btnShopeeClear');
+  await pg.evaluate(() => { __calls.length = 0; });
+  await pg.setInputFiles('#shopeeFiles', [f3, f1]);
+  await pg.waitForFunction(() => document.querySelectorAll('#shopeeList .sh-file').length === 2 && !/讀取中|預覽中/.test(document.getElementById('shopeeList').textContent), null, {timeout: 15000});
+  ck('媒體檔預覽寫出「用主商品圖補」', /用主商品圖補/.test(await pg.evaluate(() => document.getElementById('shopeeList').innerText)));
+  await pg.click('#btnShopeeApply');
+  await pg.waitForFunction(() => document.querySelectorAll('#shopeeList .sh-file').length === 2 && (document.getElementById('shopeeList').textContent.match(/已更新/g) || []).length === 2, null, {timeout: 10000});
+  const imp = await pg.evaluate(() => __calls.filter(c => c[0] === 'shopeeImport').map(c => [c[1], c[4]]));
+  ck('先寫銷售資訊、再寫媒體資訊', imp.length === 2 && /sales/.test(imp[0][0]) && /media/.test(imp[1][0]), imp);
+  ck('寫入時等候時間 6 分鐘（不是一般的 40 秒）', imp.every(x => x[1] === 360000), imp);
   ck('沒有頁面錯誤', errs.length === 0, errs);
   console.log(fail ? '\n有 ' + fail + ' 項失敗' : '\n介面全部通過');
   await b.close(); _srv.close(); fs.rmSync(tmp, {recursive: true, force: true});

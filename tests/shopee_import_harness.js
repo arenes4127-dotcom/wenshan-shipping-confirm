@@ -21,19 +21,21 @@ function makeSheet(name, rows){
 }
 const H = ['賣場ID','賣場名稱','商品ID','商品名稱','商品選項ID','商品規格名稱','選項序號','選項名稱','選項圖片','第二階規格','商品選項貨號','價格','對應方式'];
 const TARGET = {}, BACKEND = {}, CACHE = {};
+const LOCKS = {script: 0, doc: 0, released: 0, docBusy: false};
 const sandbox = { console, Logger: {log(){}}, Date,
   Utilities: { formatDate: () => '2026/12/10 12:00:00', sleep(){} },
   CacheService: { getScriptCache: () => ({ get: k => CACHE[k] || null, put: (k, v) => { CACHE[k] = v; }, remove: k => { delete CACHE[k]; }, removeAll: ks => ks.forEach(k => delete CACHE[k]),
     getAll: () => ({}), putAll(){} }) },
-  LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock(){} }) },
+  LockService: { getScriptLock: () => { LOCKS.script++; return { tryLock: () => true, releaseLock(){} }; },
+                 getDocumentLock: () => { LOCKS.doc++; return { tryLock: () => !LOCKS.docBusy, releaseLock(){ LOCKS.released++; } }; } },
   PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty(){} }) },
-  ScriptApp: { getProjectTriggers: () => [] }, ContentService: {}, HtmlService: {}, DriveApp: {},
+  ScriptApp: { getProjectTriggers: () => [] }, ContentService: { createTextOutput: t => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } }, HtmlService: {}, DriveApp: {},
   SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => BACKEND[n] || null, insertSheet: n => (BACKEND[n] = makeSheet(n, [])), getSpreadsheetTimeZone: () => 'Asia/Taipei' }),
     openById: () => ({ getSheetByName: n => TARGET[n] || null, getSheets: () => Object.values(TARGET) }), flush(){} },
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(process.argv[2], 'utf8') + '\n;globalThis.__x = {shopeeApplyFile_, shopeeDetect_, SPEC_IMAGE_TAB};', sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8') + '\n;globalThis.__x = {shopeeApplyFile_, shopeeDetect_, SPEC_IMAGE_TAB, doPost, NO_LOCK_ACTIONS};', sandbox);
 const X = sandbox.__x;
 let fail = 0;
 const ck = (c, m, x) => { console.log((c ? '✅ ' : '❌ ') + m + (c || x === undefined ? '' : '　' + JSON.stringify(x))); if(!c) fail++; };
@@ -127,5 +129,17 @@ ck(find('875898924', 'SKU-D')[8] === 'https://img/cover-100', '粉色這個選�
 const realMedia2 = JSON.parse(JSON.stringify(realMedia)); realMedia2[7][4] = 'https://img/cover-200-new';
 r = X.shopeeApplyFile_({name: 'm2.xlsx', values: realMedia2}, true);
 ck(r.imageUpdated === 0, '已經有圖的不會被主商品圖蓋掉', r);
+
+console.log('\n【確認更新不拿全域寫入鎖】一個檔要寫 35～50 秒，拿全域鎖時揀貨、出貨全部排隊');
+ck(X.NO_LOCK_ACTIONS.shopeeImport === 1, 'shopeeImport 不走全域鎖');
+LOCKS.script = 0; LOCKS.doc = 0; LOCKS.released = 0;
+let out = X.doPost({postData: {contents: JSON.stringify({action: 'shopeeImport', name: 'm2.xlsx', values: realMedia})}});
+let body = JSON.parse(out);
+ck(body.ok && LOCKS.script === 0 && LOCKS.doc === 1 && LOCKS.released === 1, '改用文件鎖、用完有放掉（全域鎖 ' + LOCKS.script + ' 次、文件鎖 ' + LOCKS.doc + ' 次）', body);
+LOCKS.docBusy = true;
+out = X.doPost({postData: {contents: JSON.stringify({action: 'shopeeImport', name: 'm2.xlsx', values: realMedia})}});
+body = JSON.parse(out);
+ck(!body.ok && /另一個蝦皮檔還在寫入/.test(body.error), '另一個匯入還在跑：明講請等它寫完', body);
+LOCKS.docBusy = false;
 console.log(fail ? '\n失敗 ' + fail + ' 項' : '\n全部通過');
 process.exit(fail ? 1 : 0);

@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.243';
+const BACKEND_VERSION = '2026-12-10.244';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -150,7 +150,8 @@ const NO_LOCK_ACTIONS = {
   lookupLocation: 1, lookupLocations: 1, getLocationVocab: 1, findSiblingSkus: 1,
   listLocationContents: 1, getShopeePriceInfo: 1, getTransferPending: 1, __versioncheck__: 1,
   getCountSession: 1, listCountSessions: 1, searchLocations: 1, getBarcodePatch: 1,
-  getLabelInfo: 1, getLabelQueue: 1, shopeeImportPreview: 1
+  getLabelInfo: 1, getLabelQueue: 1, shopeeImportPreview: 1,
+  shopeeImport: 1   // 不拿全域鎖：自己用文件鎖（見 shopeeImportLocked_）
 };
 
 // ---------------- 寫入鎖 ----------------
@@ -285,7 +286,7 @@ function doPost(e){
       case 'listLocationContents': result = listLocationContents(body); break;
       case 'getShopeePriceInfo': result = getShopeePriceInfo_(body); break;
       case 'shopeeImportPreview': result = shopeeApplyFile_(body, true); break;
-      case 'shopeeImport': result = shopeeApplyFile_(body, false); break;
+      case 'shopeeImport': result = shopeeImportLocked_(body); break;
       case 'getTransferPending': result = getTransferPending(); break;
       case 'scanTransferBatch': result = scanTransferBatch(body.ops || []); break;
       case 'closeTransferItem': result = closeTransferItem(body); break;
@@ -10858,6 +10859,19 @@ function parseShopeeMediaValues_(values){
   }
   return {ok:true, byProduct: byProduct, cover: cover, products: Object.keys(byProduct).length};
 }
+// 蝦皮匯入不拿全域寫入鎖（2026-12-10）：它只寫另一份檔案（貨號對應選項），跟訂單、揀貨、儲位無關，
+// 但一個檔實測要寫 35～52 秒。拿全域鎖的那幾分鐘，揀貨、完成出貨全部排隊（系統紀錄：等 11～24 秒），
+// APP 這邊 40 秒等不到回應就顯示「更新失敗」——其實後端都寫完了。
+// 改用文件鎖（getDocumentLock，跟 withScriptLock_ 的 script lock 是不同的兩把鎖），只擋「兩個匯入同時跑」。
+function shopeeImportLocked_(body){
+  const lock = (LockService.getDocumentLock && LockService.getDocumentLock()) || null;
+  if(lock && !lock.tryLock(5000)){
+    return {ok:false, error:'另一個蝦皮檔還在寫入，等它寫完再按一次確認（已經寫進去的不會重複）'};
+  }
+  try{ return shopeeApplyFile_(body, false); }
+  finally{ if(lock){ try{ lock.releaseLock(); }catch(e){} } }
+}
+
 // 一個檔案一次呼叫。dryRun＝只算會怎麼變，不寫入（APP 先預覽給人看）。
 function shopeeApplyFile_(body, dryRun){
   const values = body && body.values;

@@ -2012,7 +2012,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.46';
+const FRONTEND_VERSION = '2026-12-10.47';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -2390,14 +2390,14 @@ async function rawApiGet(lean){
 }
 const POST_TIMEOUT_MS = 40000;   // 寫入比讀取慢（要拿鎖），給寬一點
 const LOCK_BUSY_RETRIES = 3;     // 後端回「搶不到鎖」時自動重送幾次（每次後端自己會再等 25 秒）
-async function rawApiPost(action, payload, _attempt){
+async function rawApiPost(action, payload, _attempt, _timeoutMs){
   // 加逾時但「不重試」：寫入逾時不代表後端沒做，重送會把同一筆掃描算兩次。
   // 這裡只是讓它失敗得乾脆一點，不要讓使用者對著轉圈圈等五分鐘。
   const res = await fetchWithTimeout_(settings.backendUrl, {
     method:'POST',
     headers:{'Content-Type':'text/plain;charset=utf-8'}, // 避免觸發CORS preflight，Apps Script用text/plain收再自行JSON.parse
     body: JSON.stringify(Object.assign({action}, payload||{}))
-  }, POST_TIMEOUT_MS);
+  }, _timeoutMs || POST_TIMEOUT_MS);
   if(!res.ok) throw new Error('HTTP '+res.status);
   const data = await res.json();
   // ok:false 分兩種：帶 error＝後端真的出錯（要丟例外）；帶 reason＝正常的業務判斷結果（如「已被別人認領」），交給呼叫端自己判斷 result.ok/result.reason，不當例外處理
@@ -2412,7 +2412,7 @@ async function rawApiPost(action, payload, _attempt){
       if(n <= LOCK_BUSY_RETRIES){
         try{ flash('ok', '系統忙碌，自動重試中…', '第 ' + n + ' 次，不用再按', 2500); }catch(e){}
         await new Promise(function(r){ setTimeout(r, 1200 * n); });
-        return rawApiPost(action, payload, n);
+        return rawApiPost(action, payload, n, _timeoutMs);
       }
     }
     // 前端比後端新的時候會遇到這個：頁面已經有新功能的按鈕，後端還不認得那個動作。
@@ -2432,9 +2432,10 @@ async function apiGet(lean){
     return data;
   }catch(err){ recordNetFailure('getState', err.message); throw err; }
 }
-async function apiPost(action, payload){
+// opts.timeoutMs：少數本來就要跑很久的動作（蝦皮匯入一個檔 35～50 秒）自己指定，其餘照 POST_TIMEOUT_MS
+async function apiPost(action, payload, opts){
   try{
-    const data = await rawApiPost(action, payload);
+    const data = await rawApiPost(action, payload, 0, opts && opts.timeoutMs);
     flushNetFailures();
     return data;
   }catch(err){ recordNetFailure(action, err.message); throw err; }
@@ -6196,7 +6197,7 @@ function renderShopeeList_(){
     if(f.error) body = '<span class="err">✕ ' + escapeHtml(f.error) + '</span>';
     else if(f.status === 'reading') body = '<span class="hint">讀取中…</span>';
     else if(f.status === 'preview') body = '<span class="hint">預覽中…</span>';
-    else if(f.status === 'applying') body = '<span class="hint">更新中…</span>';
+    else if(f.status === 'applying') body = '<span class="hint">更新中…（大檔約 1 分鐘，請不要關掉這一頁）</span>';
     else {
       const p = f.result || f.preview;
       if(p){
@@ -6249,12 +6250,23 @@ async function shopeeApplyAll_(){
     okText: '確定更新'
   });
   if(!ok) return;
-  for(const f of ready){
+  // 銷售資訊先、媒體資訊最後：媒體檔只改「已經有的列」的圖，銷售檔新增的列要先在，圖才補得上
+  // （2026-12-10 現場先跑了媒體檔，後面銷售檔新增的 2,563 列就都沒圖）
+  const order = ready.slice().sort(function(a, b){
+    return (a.preview.type === 'media_info' ? 1 : 0) - (b.preview.type === 'media_info' ? 1 : 0);
+  });
+  for(const f of order){
     f.status = 'applying'; renderShopeeList_();
     try{
-      const res = await apiPost('shopeeImport', {name: f.name, values: f.values});
+      // 一個大檔後端要寫 35～50 秒，一般寫入的 40 秒逾時不夠：等到 6 分鐘
+      const res = await apiPost('shopeeImport', {name: f.name, values: f.values}, {timeoutMs: 360000});
       if(res && res.ok){ f.result = res; f.values = null; } else f.error = (res && res.error) || '更新失敗';
-    }catch(err){ f.error = '更新失敗：' + (err.message || err) + '（可以再按一次確認，已經寫進去的不會重複）'; }
+    }catch(err){
+      const m = String(err && err.message || err);
+      f.error = /abort/i.test(m)
+        ? '等了 6 分鐘沒有回應：後端可能還在寫。過幾分鐘把這個檔再拖一次預覽，顯示「沒變」就代表已經寫好了'
+        : '更新失敗：' + m + '（可以再按一次確認，已經寫進去的不會重複）';
+    }
     f.status = ''; renderShopeeList_();
   }
   const bad = shopeeFiles_.filter(function(f){ return f.error; }).length;
