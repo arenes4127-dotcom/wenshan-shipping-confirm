@@ -442,6 +442,9 @@ ERP 調撥單〔品名不同、數量合併〕。掃描先扣前一份，後一�
 - 媒體資訊：`option_N_for_variation_1`／`option_image_N_for_variation_1` 英文欄名在第 1 列，舊的 `parseShopeeMediaInfo_` 只看中文表頭列找不到，等於沒讀過圖；新的掃前幾列。
 - 商品連結不用匯：`shopee.tw/product/{賣場ID}/{商品ID}` 由 APP 組。舊的試算表暫存分頁流程保留不動。
 - 測試：`tests/shopee_import_harness.js`、`tests/shopee_import_ui.js`。用使用者的 5 個秀山莊銷售資訊檔實測：每檔約 0.8MB、比對寫回 <0.1 秒（記憶體）。
+- **媒體資訊真實檔的欄名帶 `et_title_` 前綴**（`et_title_option_1_for_variation_1`）。原本只認沒前綴的（測試檔是自己做的），真實檔一張圖都讀不到；
+  舊的暫存分頁流程 `parseShopeeMediaInfo_` 也一樣，改成共用 `parseShopeeMediaValues_`。用秀山莊真實媒體檔（3,168 商品、4.2MB）實測：
+  先匯 5 個銷售資訊檔，再匯媒體檔，21,564 列全部有圖（選項圖 20,256、沒有選項圖的用主商品圖補 1,308，已經有圖的不蓋），0.2 秒。
 
 ### 同款規格的品號規則（2026/12/10）
 

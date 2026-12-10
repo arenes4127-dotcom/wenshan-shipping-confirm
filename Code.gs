@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.238';
+const BACKEND_VERSION = '2026-12-10.239';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -10641,40 +10641,11 @@ function parseShopeeSalesInfo_(sh){
 // option_image_N_for_variation_1（該選項的圖）成對出現，N最多到98，用regex
 // 動態找這些欄位在第幾欄，不寫死欄位位置（每個賣場實際用到的N不一樣多）。
 function parseShopeeMediaInfo_(sh){
-  const lastRow = sh.getLastRow();
-  if(lastRow < 1) return {ok:true, byProduct: {}};   // 沒貼資料就當作這次沒有圖片異動，不是錯誤
-  const required = ['商品ID'];
-  const headerRow = findShopeeHeaderRow_(sh, required);
-  if(headerRow < 0) return {ok:true, byProduct: {}};   // 貼了東西但找不到表頭列，同樣當沒有圖片異動，不因此擋掉價格/規格的更新
-  const lastCol = sh.getLastColumn();
-  if(lastRow <= headerRow) return {ok:true, byProduct: {}};
-  const headers = sh.getRange(headerRow, 1, 1, lastCol).getDisplayValues()[0].map(function(x){ return String(x||'').trim(); });
-  const idProductCol = headers.indexOf('商品ID');
-  if(idProductCol < 0) return {ok:true, byProduct: {}};
-
-  const pairCols = [];   // [{nameCol, imgCol}]
-  const nameRe = /^option_(\d+)_for_variation_1$/;
-  headers.forEach(function(h, c){
-    const m = nameRe.exec(h);
-    if(!m) return;
-    const imgCol = headers.indexOf('option_image_' + m[1] + '_for_variation_1');
-    if(imgCol >= 0) pairCols.push({nameCol: c, imgCol: imgCol});
-  });
-  if(!pairCols.length) return {ok:true, byProduct: {}};
-
-  const values = sh.getRange(headerRow + 1, 1, lastRow - headerRow, lastCol).getValues();
-  const byProduct = {};   // productId -> {optionName -> imageUrl}
-  values.forEach(function(row){
-    const productId = String(row[idProductCol]||'').trim();
-    if(!productId) return;
-    const map = byProduct[productId] || (byProduct[productId] = {});
-    pairCols.forEach(function(p){
-      const name = String(row[p.nameCol]||'').trim();
-      const img = String(row[p.imgCol]||'').trim();
-      if(name && img && !map[name]) map[name] = img;
-    });
-  });
-  return {ok:true, byProduct: byProduct};
+  // 跟 APP 拖檔案用同一套解析（parseShopeeMediaValues_）。原本只看中文表頭那一列找英文欄名，
+  // 而英文欄名在第 1 列、還帶 et_title_ 前綴，等於從來沒讀到過圖。
+  const lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
+  if(lastRow < 2 || lastCol < 1) return {ok:true, byProduct: {}};
+  return parseShopeeMediaValues_(sh.getRange(1, 1, lastRow, lastCol).getDisplayValues());
 }
 
 // ================= 蝦皮資料更新：APP 拖檔案進來（2026/12/10）=================
@@ -10741,27 +10712,34 @@ function parseShopeeSalesValues_(values){
   return {ok:true, records: records, noSku: noSku, totalRows: total};
 }
 // media_info：option_N_for_variation_1（選項名稱）／option_image_N_for_variation_1（圖）成對。
-// 這些英文欄名在第 1 列（中文表頭在第 3 列），所以掃前幾列找，不只看中文表頭那一列
-// （舊的 parseShopeeMediaInfo_ 只看中文表頭列，英文欄名在那一列找不到，等於從來沒讀到圖）。
+// 這些英文欄名在第 1 列（中文表頭在第 3 列），所以掃前幾列找。
+// 蝦皮實際匯出的欄名帶 et_title_ 前綴（et_title_option_1_for_variation_1），兩種都認——
+// 2026-12-10 用使用者的真實檔案（秀山莊 3,168 個商品）才發現只認沒前綴的，一張圖都讀不到。
+// 另外收主商品圖片（ps_item_cover_image／主商品圖片）：沒有選項圖的列（單一規格商品、或那個選項沒放圖）用它補。
 function parseShopeeMediaValues_(values){
   const scan = Math.min(values.length, 8);
-  let pidCol = -1, dataFrom = -1;
+  let pidCol = -1, coverCol = -1, dataFrom = -1;
   const pairCols = [];
   for(let r = 0; r < scan; r++){
     const hs = (values[r] || []).map(function(x){ return String(x || '').trim(); });
     if(pidCol < 0){ const c = hs.indexOf('商品ID'); if(c >= 0){ pidCol = c; dataFrom = r + 1; } }
     if(pidCol < 0){ const c = hs.indexOf('et_title_product_id'); if(c >= 0) pidCol = c; }
+    if(coverCol < 0){
+      const c = hs.indexOf('ps_item_cover_image') >= 0 ? hs.indexOf('ps_item_cover_image') : hs.indexOf('主商品圖片');
+      if(c >= 0) coverCol = c;
+    }
     if(!pairCols.length){
       hs.forEach(function(hh, c){
-        const m = /^option_(\d+)_for_variation_1$/.exec(hh);
+        const m = /^(et_title_)?option_(\d+)_for_variation_1$/.exec(hh);
         if(!m) return;
-        const imgCol = hs.indexOf('option_image_' + m[1] + '_for_variation_1');
+        let imgCol = hs.indexOf((m[1] || '') + 'option_image_' + m[2] + '_for_variation_1');
+        if(imgCol < 0) imgCol = hs.indexOf('option_image_' + m[2] + '_for_variation_1');
         if(imgCol >= 0) pairCols.push({nameCol: c, imgCol: imgCol});
       });
     }
   }
-  if(pidCol < 0 || !pairCols.length) return {ok:true, byProduct: {}, products: 0};
-  const byProduct = {};
+  if(pidCol < 0 || (!pairCols.length && coverCol < 0)) return {ok:true, byProduct: {}, cover: {}, products: 0};
+  const byProduct = {}, cover = {};
   for(let i = Math.max(dataFrom, 1); i < values.length; i++){
     const row = values[i] || [];
     const pid = String(row[pidCol] || '').trim();
@@ -10771,8 +10749,9 @@ function parseShopeeMediaValues_(values){
       const name = String(row[p.nameCol] || '').trim(), img = String(row[p.imgCol] || '').trim();
       if(name && img && !map[name]) map[name] = img;
     });
+    if(coverCol >= 0){ const cv = String(row[coverCol] || '').trim(); if(/^https?:\/\//.test(cv) && !cover[pid]) cover[pid] = cv; }
   }
-  return {ok:true, byProduct: byProduct, products: Object.keys(byProduct).length};
+  return {ok:true, byProduct: byProduct, cover: cover, products: Object.keys(byProduct).length};
 }
 // 一個檔案一次呼叫。dryRun＝只算會怎麼變，不寫入（APP 先預覽給人看）。
 function shopeeApplyFile_(body, dryRun){
@@ -10802,7 +10781,7 @@ function shopeeApplyFile_(body, dryRun){
   data.forEach(function(row, i){ if(S(row[c['賣場ID']]) === shopId){ const k = S(row[c['商品選項貨號']]); if(k && bySku[k] === undefined) bySku[k] = i; } });
 
   const changed = {}, appends = [];
-  let updated = 0, added = 0, unchanged = 0, priceChanged = 0, imageUpdated = 0;
+  let updated = 0, added = 0, unchanged = 0, priceChanged = 0, imageUpdated = 0, coverFilled = 0;
   const priceSamples = [];
   if(det.type === 'sales_info'){
     const appendIdx = {};
@@ -10830,12 +10809,17 @@ function shopeeApplyFile_(body, dryRun){
       else if(bySku[rec.sku] !== undefined){ if(diff){ changed[bySku[rec.sku]] = true; updated++; } else unchanged++; }
     });
   }else{
+    const cover = parsed.cover || {};
     data.forEach(function(row, i){
       if(S(row[c['賣場ID']]) !== shopId) return;
-      const m = parsed.byProduct[S(row[c['商品ID']])];
-      if(!m) return;
+      const pid = S(row[c['商品ID']]);
+      const m = parsed.byProduct[pid] || {};
       const img = m[S(row[c['選項名稱']])];
       if(img && img !== S(row[c['選項圖片']])){ row[c['選項圖片']] = img; changed[i] = true; imageUpdated++; }
+      else if(!img && !S(row[c['選項圖片']]) && cover[pid]){
+        // 這個選項沒有自己的圖、格子也是空的：放主商品圖，APP 才不會顯示「無圖」。已經有圖的不蓋。
+        row[c['選項圖片']] = cover[pid]; changed[i] = true; imageUpdated++; coverFilled++;
+      }
     });
   }
 
@@ -10860,12 +10844,12 @@ function shopeeApplyFile_(body, dryRun){
     }
     try{
       appendSysLog_('蝦皮資料更新', '', '', shopName + '　' + det.typeName + '　' + fname + '　更新 ' + updated + '、新增 ' + added
-        + '、價格有變 ' + priceChanged + '、圖片 ' + imageUpdated);
+        + '、價格有變 ' + priceChanged + '、圖片 ' + imageUpdated + (coverFilled ? '（其中 ' + coverFilled + ' 列用主商品圖補）' : ''));
     }catch(e){}
   }
   return {ok:true, dryRun: !!dryRun, name: fname, shop: shopName, shopId: shopId, type: det.type, typeName: det.typeName,
     rows: det.type === 'sales_info' ? parsed.totalRows : parsed.products, noSku: parsed.noSku || 0,
-    updated: updated, added: added, unchanged: unchanged, priceChanged: priceChanged, priceSamples: priceSamples, imageUpdated: imageUpdated};
+    updated: updated, added: added, unchanged: unchanged, priceChanged: priceChanged, priceSamples: priceSamples, imageUpdated: imageUpdated, coverFilled: coverFilled, products: parsed.products};
 }
 
 // 主流程：解析兩個暫存分頁，跟目標表（貨號對應選項）合併——同一個賣場+同一個

@@ -104,5 +104,28 @@ X.shopeeApplyFile_({name: 'm.xlsx', values: media}, false);
 ck(find('875898924', 'SKU-A')[8] === 'https://img/new-gray' && find('875898924', 'SKU-C')[8] === 'https://img/new-bw', '淺灰、黑白的圖寫進去');
 ck(find('875898924', 'SKU-A')[11] === 520, '圖片更新不動價格');
 
+
+console.log('\n【媒體資訊：蝦皮真實檔案的欄名（et_title_ 前綴）＋主商品圖】');
+// 2026-12-10 用使用者的真實匯出檔才發現：欄名是 et_title_option_1_for_variation_1，不是 option_1_for_variation_1
+const realMedia = [
+  ['et_title_product_id','et_title_parent_sku','et_title_product_name','et_title_product_category','ps_item_cover_image','ps_item_image.1',
+   'et_title_variation_1','et_title_option_1_for_variation_1','et_title_option_image_1_for_variation_1','et_title_option_2_for_variation_1','et_title_option_image_2_for_variation_1'],
+  ['media_info','hash','0','875898924','{"search_condition":{}}'],
+  ['商品ID','主商品貨號','商品名稱','商品分類','主商品圖片','商品圖片 1','規格名稱','選項1','選項1圖片','選項2','選項2圖片'],
+  ['','','','','必填','選填'],
+  ['','','','','請輸入圖片的 URL','請輸入圖片的 URL'],
+  ['','','','','','','','','','',''],
+  ['100','','手套','x','https://img/cover-100','https://img/p1','顏色','淺灰','https://img/real-gray','黑白','https://img/real-bw'],
+  ['200','HAT-1','帽子','x','https://img/cover-200','','','','','',''],
+];
+r = X.shopeeApplyFile_({name: 'mass_update_media_info_875898924.xlsx', values: realMedia}, true);
+ck(r.ok && r.typeName === '媒體資訊' && r.products === 2, '認得真實欄名、讀到 2 個商品', r);
+X.shopeeApplyFile_({name: 'mass_update_media_info_875898924.xlsx', values: realMedia}, false);
+ck(find('875898924', 'SKU-A')[8] === 'https://img/real-gray' && find('875898924', 'SKU-C')[8] === 'https://img/real-bw', '選項圖依選項名稱寫進去');
+ck(find('875898924', 'HAT-1')[8] === 'https://img/cover-200', '單一規格商品沒有選項圖：用主商品圖補');
+ck(find('875898924', 'SKU-D')[8] === 'https://img/cover-100', '粉色這個選項沒放圖、格子空的：用主商品圖補');
+const realMedia2 = JSON.parse(JSON.stringify(realMedia)); realMedia2[7][4] = 'https://img/cover-200-new';
+r = X.shopeeApplyFile_({name: 'm2.xlsx', values: realMedia2}, true);
+ck(r.imageUpdated === 0, '已經有圖的不會被主商品圖蓋掉', r);
 console.log(fail ? '\n失敗 ' + fail + ' 項' : '\n全部通過');
 process.exit(fail ? 1 : 0);

@@ -2012,7 +2012,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.42';
+const FRONTEND_VERSION = '2026-12-10.43';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -6101,7 +6101,9 @@ function renderShopeeList_(){
       if(p){
         body = '<b>' + escapeHtml(p.shop) + '</b>　' + escapeHtml(p.typeName) + '　' + shopeeFmt_(p.rows) + (p.type === 'media_info' ? ' 個商品' : ' 列') + '<br>' +
           (f.result ? '✅ 已更新：' : '預覽：') +
-          (p.type === 'media_info' ? '圖片 ' + shopeeFmt_(p.imageUpdated) + ' 張'
+          (p.type === 'media_info' ? '圖片 ' + shopeeFmt_(p.imageUpdated) + ' 張' +
+              (p.coverFilled ? '<span class="hint">（其中 ' + shopeeFmt_(p.coverFilled) + ' 列沒有選項圖，用主商品圖補）</span>' : '') +
+              (!p.imageUpdated ? '<span class="hint">（圖都跟現在一樣；或這個賣場的銷售資訊還沒匯入，先拖銷售資訊）</span>' : '')
             : '更新 ' + shopeeFmt_(p.updated) + '、新增 ' + shopeeFmt_(p.added) + '、沒變 ' + shopeeFmt_(p.unchanged) +
               '、<b style="color:var(--orange);">價格有變 ' + shopeeFmt_(p.priceChanged) + '</b>' + (p.noSku ? '、沒貨號略過 ' + shopeeFmt_(p.noSku) : '')) +
           (!f.result && p.priceSamples && p.priceSamples.length ? '<div class="hint" style="margin-top:2px;">例：' + p.priceSamples.slice(0, 4).map(escapeHtml).join('　') + '</div>' : '');
