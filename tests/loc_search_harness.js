@@ -182,6 +182,7 @@ function addSync(sku, name, spec, ws, main){
 }
 addSync('2076262A3601A03','冰絲魔術頭巾','深林之木','5','20');
 addSync('2076262A3601A04','冰絲魔術頭巾','曜石黑','0','8');
+addSync('2076262A3601A05','冰絲魔術頭巾','落日餘暉','3','');   // 只在庫存表：新進的規格，儲位主檔還沒有那一列
 addSync('2076262A3602B01','冰絲魔術頭巾','淺灰','3','0');
 addSync('3041T20200248','NGN 大寬嘴水壺','灰藍','7','1');
 for(let i = 0; i < 120; i++) addSync('FILL' + String(i).padStart(4,'0'), '填充商品'+i, '', '', '');
@@ -235,7 +236,9 @@ ck('自己不會出現在同款裡', !sibSummary(warm).some(x => x.indexOf('2076
 ck('帶出儲位', (warm.siblings.find(x=>x.sku==='2076262A3601A04')||{}).location === 'C05-4', warm.siblings);
 ck('帶出品名與規格', (warm.siblings.find(x=>x.sku==='2076262A3601A04')||{}).spec === '曜石黑', warm.siblings);
 const ghost = X.findSiblingSkus({sku:'2076262A3601A99'});   // 主檔、庫存表都沒有的規格（沒庫存沒建檔）
-ck('掃到不存在的規格也找得到同款（用它的型號找）', sibSummary(ghost).filter(x => /同品號前綴/.test(x)).map(x => x.split('|')[0]).sort().join() === '2076262A3601A03,2076262A3601A04', sibSummary(ghost));
+ck('掃到不存在的規格也找得到同款（用它的型號找）', sibSummary(ghost).filter(x => /同品號前綴/.test(x)).map(x => x.split('|')[0]).sort().join() === '2076262A3601A03,2076262A3601A04,2076262A3601A05', sibSummary(ghost));
+const a05 = (warm.siblings || []).find(x => x.sku === '2076262A3601A05');
+ck('只在庫存表、儲位主檔還沒有的規格也帶得出來（標成新品）', a05 && a05.inMap === false && a05.stockWs === '3' && a05.spec === '落日餘暉', warm.siblings);
 ck('帶出庫存', (warm.siblings.find(x=>x.sku==='3041T20200248')||{}).stockWs === '7', warm.siblings);
 ck('文山有貨的排前面',
    warm.siblings[0].stockWs !== '' || warm.siblings.every(x=>x.stockWs===''), warm.siblings.map(x=>[x.sku,x.stockWs]));

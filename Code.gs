@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.241';
+const BACKEND_VERSION = '2026-12-10.242';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -6164,6 +6164,22 @@ function findSiblingSkus(body){
       });
     }
   }
+
+  // (3) 庫存表（山物地圖(快取)）裡同型號的。儲位主檔只補「有庫存的品號」、而且每天 7:30 才補，
+  // 新進的規格還沒有那一列——只查儲位主檔會漏。2026-12-10 現場：107620FB124 有 11 個規格，
+  // 只找到儲位主檔裡有的 B3XL，A2XL／AXL／B2XL／BXL 都在庫存表、卻沒被帶出來。
+  // 用的是已經快取好的品號索引（srcSkuIndex_），不另外讀表；沒有儲位主檔那一列的會標成新品（加入後建檔）。
+  try{
+    const src = openSheetMemo_(LOCMAP_SOURCE_ID).getSheetByName(LOC_SYNC_TAB);
+    if(src){
+      const sidx = srcSkuIndex_(src);
+      const me = String(sku).trim().toUpperCase();
+      Object.keys(sidx).forEach(function(k){
+        if(sib[k] || k.toUpperCase() === me) return;
+        if(skuFamilyKey_(k) === key) sib[k] = '同品號前綴';
+      });
+    }
+  }catch(err){ /* 庫存表讀不到就照儲位主檔的結果 */ }
 
   const keys = Object.keys(sib);
   if(!keys.length) return {ok:true, sku: sku, siblings: []};
