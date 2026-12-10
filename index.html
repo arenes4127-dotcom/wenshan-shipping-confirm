@@ -338,7 +338,19 @@
      原本只用一行小字「另存於…」，架上沒貨要找另一個位置時，那行字在走動中根本看不到。 */
   .loc-badge.l2{color:var(--loc2);background:var(--loc2-dim);border-color:var(--loc2);}
   .loc-badge.l3{color:var(--loc3);background:var(--loc3-dim);border-color:var(--loc3);}
-  .loc-badges{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+  /* 多儲位一律一排（12/10 現場要求：不要折成兩排）。個數多就整排一起縮小，三個一樣大；
+     還是放不下（很長的文字儲位）就整排橫向滑動，不換行。 */
+  .loc-badges{display:flex;flex-wrap:nowrap;gap:8px;align-items:center;overflow-x:auto;scrollbar-width:none;}
+  .loc-badges::-webkit-scrollbar{display:none;}
+  .loc-badges .loc-badge{flex:none;white-space:nowrap;}
+  .loc-badges .hint{flex:none;white-space:nowrap;}
+  .loc-badges.n2 .loc-badge{font-size:20px;letter-spacing:0;padding:4px 10px;}
+  .loc-badges.n3 .loc-badge{font-size:17px;letter-spacing:0;padding:4px 8px;}
+  @media (max-width:380px){
+    .loc-badges{gap:6px;}
+    .loc-badges.n2 .loc-badge{font-size:19px;padding:4px 9px;}
+    .loc-badges.n3 .loc-badge{font-size:15.5px;padding:3px 6px;}
+  }
   /* 揀貨清單的貨號再加一級：比品名更大、外框標紅。
      揀貨時人是邊走邊掃視的，貨號要在還沒細看整張卡片之前就先跳出來。
      紅框在這套介面裡本來代表錯誤，這裡刻意只用「框線」不用紅字——
@@ -1967,7 +1979,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.39';
+const FRONTEND_VERSION = '2026-12-10.40';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3693,7 +3705,7 @@ function renderPickList(){
       // 其餘的照樣列出來——架上沒貨時，知道「另一個地方也有」就不用整倉亂找。
       const locParsed = parseLocList(r.location);
       const primary = locParsed.list[0] || '';
-      html += '<div class="loc-badges" style="margin:18px 0 8px;">'
+      html += '<div class="loc-badges' + (locParsed.list.length >= 3 ? ' n3' : locParsed.list.length === 2 ? ' n2' : '') + '" style="margin:18px 0 8px;">'
         + (primary ? locParsed.list.map(function(x, i){
             return '<span class="loc-badge' + (i === 0 ? '' : i === 1 ? ' l2' : ' l3') + '">' + escapeHtml(x) + '</span>';
           }).join('') : '<span class="loc-badge none">（無儲位）</span>')
