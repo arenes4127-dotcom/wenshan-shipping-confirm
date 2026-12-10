@@ -2012,7 +2012,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.44';
+const FRONTEND_VERSION = '2026-12-10.45';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -4112,10 +4112,18 @@ function renderLocBatch(){
         + '</div><div class="hint" style="margin-top:4px;">查詢中…</div></div></div>';
     }
     if(!it.ok){
+      // 查無資料的列也要能找同款：這個規格沒庫存、主檔沒建（107620FB124AM），同款其他尺寸顏色多半在架上
+      const sibLine = it.sibCount === undefined ? ''
+        : (it.sibCount > 0
+            ? '<div class="hint" style="margin-top:4px;color:var(--orange);font-weight:700;">同款有 ' + it.sibCount + ' 個其他規格，按「同款規格」挑要搬的</div>'
+            : '');
       return '<div class="loc-row bad"><div class="body"><div class="sku-badge">' + escapeHtml(it.code)
         + '</div><div class="hint" style="margin-top:4px;color:var(--danger);">' + escapeHtml(it.error||'查無資料')
-        + '</div></div>'
-        + '<button class="btn gray sm" onclick="locRemove(' + it.uid + ')">移除</button></div>';
+        + '</div>' + sibLine + '</div>'
+        + '<div class="loc-act" style="display:flex;flex-direction:column;gap:5px;">'
+        + '<button class="btn gray sm" onclick="locRemove(' + it.uid + ')">移除</button>'
+        + (it.sibCount === 0 ? '' : '<button class="btn gray sm" onclick="openSiblings(\'' + escapeHtml(it.code).replace(/'/g, "\\'") + '\')">同款規格</button>')
+        + '</div></div>';
     }
     return '<div class="loc-row">' + thumbHtml(it.sku, it.baseName) +
       '<div class="body">' +
@@ -4229,9 +4237,16 @@ async function locScan(code){
   const fresh = (res && res.newItems) || [];
   if(!found.length && !fresh.length){
     locBatch[idx] = {uid: uid, code: raw, ok: false,
-      error: '儲位主檔和庫存主檔都沒有這個貨號，請確認是否掃錯'};
+      error: '儲位主檔和庫存主檔都沒有這個貨號（這個規格可能沒有庫存、還沒建檔），或是掃錯'};
     renderLocBatch(); errorBeep();
-    flash('err','查不到這個貨號', '「' + raw + '」連庫存主檔也沒有，請確認條碼', 2800);
+    flash('err','查不到這個貨號', '「' + raw + '」連庫存主檔也沒有；正在找同款其他規格…', 2400);
+    // 背景找同款：找到就在這一列寫「同款有 N 個」，不用等人想到去按
+    fetchSiblings_(raw).then(function(list){
+      const row = locBatch.find(function(x){ return x.uid === uid; });
+      if(!row || row.ok) return;
+      row.sibCount = list.length;
+      renderLocBatch();
+    }).catch(function(){ /* 找不到同款不影響原本的錯誤訊息；按鈕還在，可以再按 */ });
     return;
   }
   const rows = found.concat(fresh).filter(function(f){
@@ -5715,33 +5730,14 @@ function skuFamilyKeyFe_(sku){
   return s.replace(/(2XL|3XL|4XL|XXL|XS|S|M|L|XL|(?<!\d)\d{2,3})$/, '');
 }
 
-async function openSiblings(sku){
-  if(!hasBackend()){ errorBeep(); flash('err','需要連線','',1600); return; }
-  // 原本是閃 1.2 秒「查詢中」就消失，但查詢常常不只 1.2 秒——
-  // 字不見了、視窗還沒出來，中間那段看起來就是「按了沒反應」。
-  // 改成先把視窗打開、裡面寫查詢中，資料回來再換成清單。等待的每一秒都看得到東西。
-  if(openSiblings._busy) return;          // 連點不要送出兩個查詢
-  openSiblings._busy = true;
-  sibCandidates = [];
-  document.getElementById('sibTitle').textContent = '同款其他規格';
-  document.getElementById('sibHint').textContent = sku;
-  document.getElementById('sibList').innerHTML =
-    '<p class="hint" style="padding:16px;margin:0;">查詢中…請稍候</p>';
-  document.getElementById('sibMask').classList.add('show');
-  let res;
-  try{ res = await apiPost('findSiblingSkus', {sku: sku}); }
-  catch(err){
-    openSiblings._busy = false;
-    document.getElementById('sibMask').classList.remove('show');
-    errorBeep(); flash('err','查詢失敗', err.message||'', 2600); return;
-  }
-  openSiblings._busy = false;
-  // 等待期間人可能已經把視窗關了，那就不要又彈出來
-  if(!document.getElementById('sibMask').classList.contains('show')) return;
+// 同款其他規格的清單：先問後端；後端沒用品號規則找到任何一個（舊版後端只去尺寸、不去色碼，
+// 2076252I75002A 找不到 B、C），改用跟「用品號或品名找商品」一樣的搜尋，查「型號*」，只留型號完全一樣的。
+// 不管後端哪一版，按「同款規格」都不該比手動搜尋差。
+// sku 不一定要存在：掃到沒有庫存、主檔沒建的規格（107620FB124AM），一樣用它的型號找同款。
+// 後端查詢本身失敗才丟出例外；備援失敗就照後端的結果。
+async function fetchSiblings_(sku){
+  const res = await apiPost('findSiblingSkus', {sku: sku});
   const list = ((res && res.siblings) || []).slice();
-  // 備援：後端沒用品號規則找到任何一個（舊版後端只去尺寸、不去色碼，2076252I75002A 找不到 B、C），
-  // 改用跟「用品號或品名找商品」一樣的搜尋，查「型號*」，再只留型號完全一樣的。
-  // 後端更新之後這段通常用不到；但不管後端哪一版，按「同款規格」都不該比手動搜尋差。
   if(!list.some(function(x){ return x.why === '同品號前綴'; })){
     const fam = skuFamilyKeyFe_(sku);
     if(fam && fam !== String(sku).trim().toUpperCase() && fam.length >= 6){
@@ -5756,10 +5752,35 @@ async function openSiblings(sku){
           list.push({sku: k, why: '同品號前綴', baseName: it.baseName || it.name || '', spec: '', stockWs: '', stockMain: '',
                      location: it.location || '', inMap: true, _byLoc: !!String(it.location || '').trim()});
         });
-      }catch(e){ /* 備援失敗就照原本的結果 */ }
-      if(!document.getElementById('sibMask').classList.contains('show')) return;
+      }catch(e){ /* 備援失敗就照後端的結果 */ }
     }
   }
+  return list;
+}
+
+async function openSiblings(sku){
+  if(!hasBackend()){ errorBeep(); flash('err','需要連線','',1600); return; }
+  // 原本是閃 1.2 秒「查詢中」就消失，但查詢常常不只 1.2 秒——
+  // 字不見了、視窗還沒出來，中間那段看起來就是「按了沒反應」。
+  // 改成先把視窗打開、裡面寫查詢中，資料回來再換成清單。等待的每一秒都看得到東西。
+  if(openSiblings._busy) return;          // 連點不要送出兩個查詢
+  openSiblings._busy = true;
+  sibCandidates = [];
+  document.getElementById('sibTitle').textContent = '同款其他規格';
+  document.getElementById('sibHint').textContent = sku;
+  document.getElementById('sibList').innerHTML =
+    '<p class="hint" style="padding:16px;margin:0;">查詢中…請稍候</p>';
+  document.getElementById('sibMask').classList.add('show');
+  let list;
+  try{ list = await fetchSiblings_(sku); }
+  catch(err){
+    openSiblings._busy = false;
+    document.getElementById('sibMask').classList.remove('show');
+    errorBeep(); flash('err','查詢失敗', err.message||'', 2600); return;
+  }
+  openSiblings._busy = false;
+  // 等待期間人可能已經把視窗關了，那就不要又彈出來
+  if(!document.getElementById('sibMask').classList.contains('show')) return;
   const already = {};
   locBatch.forEach(function(x){ if(x.ok) already[x.sku] = 1; });
   sibCandidates = list.filter(function(x){ return !already[x.sku]; }).map(function(x){

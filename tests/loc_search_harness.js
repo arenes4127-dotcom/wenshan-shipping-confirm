@@ -234,6 +234,8 @@ ck('不同賣場不同系列的不該出現', !sibSummary(warm).some(x => x.inde
 ck('自己不會出現在同款裡', !sibSummary(warm).some(x => x.indexOf('2076262A3601A03|') === 0), sibSummary(warm));
 ck('帶出儲位', (warm.siblings.find(x=>x.sku==='2076262A3601A04')||{}).location === 'C05-4', warm.siblings);
 ck('帶出品名與規格', (warm.siblings.find(x=>x.sku==='2076262A3601A04')||{}).spec === '曜石黑', warm.siblings);
+const ghost = X.findSiblingSkus({sku:'2076262A3601A99'});   // 主檔、庫存表都沒有的規格（沒庫存沒建檔）
+ck('掃到不存在的規格也找得到同款（用它的型號找）', sibSummary(ghost).filter(x => /同品號前綴/.test(x)).map(x => x.split('|')[0]).sort().join() === '2076262A3601A03,2076262A3601A04', sibSummary(ghost));
 ck('帶出庫存', (warm.siblings.find(x=>x.sku==='3041T20200248')||{}).stockWs === '7', warm.siblings);
 ck('文山有貨的排前面',
    warm.siblings[0].stockWs !== '' || warm.siblings.every(x=>x.stockWs===''), warm.siblings.map(x=>[x.sku,x.stockWs]));

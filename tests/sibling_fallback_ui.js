@@ -73,6 +73,36 @@ const _srv = http.createServer((q, r) => {
   const flashTxt = await pg.evaluate(() => document.body.innerText);
   ck('說「同款的都已經在清單裡了」，不是「找不到」', /同款的都已經在清單裡了/.test(flashTxt));
 
+  console.log('\n【掃到沒有庫存、主檔沒建的規格（107620FB124AM）：也要能找同款】');
+  await pg.evaluate(() => {
+    locBatch.length = 0; __calls.length = 0;
+    window.apiPost = async (a, p) => {
+      __calls.push([a, JSON.stringify(p)]);
+      if(a === 'lookupLocations') return {ok: true, found: [], newItems: []};
+      if(a === 'findSiblingSkus') return {ok: true, sku: p.sku, siblings: [
+        {sku: '107620FB124A3XL', why: '同品號前綴', baseName: 'KSHIDA 男薄款單層防風抗水衝鋒衣', spec: '彩藍/3XL', stockWs: '1', stockMain: '1', location: 'F02-1', inMap: true},
+        {sku: '107620FB124BXL', why: '同品號前綴', baseName: 'KSHIDA 男薄款單層防風抗水衝鋒衣', spec: '紅色/XL', stockWs: '2', stockMain: '', location: 'F02-1', inMap: true}]};
+      return {ok: true};
+    };
+  });
+  await pg.evaluate(() => locScan('107620FB124AM'));
+  await pg.waitForFunction(() => /同款有 2 個其他規格/.test(document.getElementById('locBatchList').innerText), null, {timeout: 5000}).catch(() => {});
+  const badTxt = await pg.evaluate(() => document.getElementById('locBatchList').innerText);
+  ck('查無資料的那一列寫出「同款有 2 個其他規格」', /同款有 2 個其他規格/.test(badTxt), badTxt);
+  ck('查無資料的那一列有「同款規格」按鈕', await pg.evaluate(() => [...document.querySelectorAll('#locBatchList .loc-row.bad button')].some(b => b.textContent === '同款規格')));
+  ck('用掃到的貨號本身去找同款', await pg.evaluate(() => __calls.some(c => c[0] === 'findSiblingSkus' && c[1] === JSON.stringify({sku: '107620FB124AM'}))));
+  await pg.evaluate(() => [...document.querySelectorAll('#locBatchList .loc-row.bad button')].find(b => b.textContent === '同款規格').click());
+  await pg.waitForFunction(() => typeof sibCandidates !== 'undefined' && sibCandidates.length === 2, null, {timeout: 5000}).catch(() => {});
+  ck('按下去列出 A3XL、BXL，有庫存的預設勾', JSON.stringify(await pg.evaluate(() => sibCandidates.map(x => [x.sku, x.checked]))) === '[["107620FB124A3XL",true],["107620FB124BXL",true]]');
+  await pg.evaluate(() => closeSiblings(true));
+  ck('加入清單後可以一起指定新儲位', JSON.stringify(await pg.evaluate(() => locBatch.filter(x => x.ok).map(x => x.sku))) === '["107620FB124A3XL","107620FB124BXL"]');
+
+  console.log('\n【同款也找不到：不顯示同款按鈕，只留移除】');
+  await pg.evaluate(() => { locBatch.length = 0; const old = window.apiPost; window.apiPost = async (a, p) => a === 'findSiblingSkus' ? {ok: true, siblings: []} : (a === 'searchLocations' ? {ok: true, items: []} : old(a, p)); });
+  await pg.evaluate(() => locScan('ZZZ999999XYZ'));
+  await pg.waitForTimeout(500);
+  ck('沒有同款時不放同款按鈕', await pg.evaluate(() => ![...document.querySelectorAll('#locBatchList .loc-row.bad button')].some(b => b.textContent === '同款規格')));
+
   ck('沒有頁面錯誤', errs.length === 0, errs);
   await b.close(); _srv.close();
   console.log(fail ? '\n有 ' + fail + ' 項失敗' : '\n全部通過');
