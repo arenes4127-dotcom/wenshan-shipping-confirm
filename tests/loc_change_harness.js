@@ -9,23 +9,29 @@ function makeSheet(name, rows){
     getName(){ return this._name; },
     getLastRow(){ let last = 0; this._rows.forEach((r, i) => { if(r.some(v => String(v == null ? '' : v) !== '')) last = i + 1; }); return last; },
     getRange(r, c, nr, nc){
+      if(typeof r === 'string'){ const m = /^(\d+):(\d+)$/.exec(r); const api = {_rowSpec: +m[1]}; return api; }
       nr = nr == null ? 1 : nr; nc = nc == null ? 1 : nc;
       const api = {
         getValues(){ const o = []; for(let i = 0; i < nr; i++){ const row = sh._rows[r - 1 + i] || []; const t = []; for(let j = 0; j < nc; j++) t.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]); o.push(t); } return o; },
         setValues(v){ for(let i = 0; i < v.length; i++){ while(sh._rows.length < r + i) sh._rows.push([]); const row = sh._rows[r - 1 + i]; for(let j = 0; j < v[i].length; j++) row[c - 1 + j] = v[i][j]; } return api; },
         setValue(v){ return api.setValues([[v]]); }, getValue(){ return api.getValues()[0][0]; },
-        setNumberFormat(){ return api; }, setNote(){ return api; },
+        setNumberFormat(){ return api; }, setNote(){ return api; }, setFontWeight(){ return api; },
       };
       return api;
     },
     appendRow(v){ this._rows.push(v.slice()); },
+    // Apps Script moveRows：把 rowSpec 那一列搬到「搬之前的第 dest 列」前面
+    moveRows(spec, dest){ const from = spec._rowSpec; const [rowv] = this._rows.splice(from - 1, 1); this._rows.splice(dest - 1, 0, rowv); this._moves = (this._moves || 0) + 1; },
+    insertRowsAfter(after, n){ const add = []; for(let i = 0; i < n; i++) add.push([]); this._rows.splice(after, 0, ...add); },
+    deleteRows(start, n){ this._rows.splice(start - 1, n); },
+    setFrozenRows(){},
   };
   return sh;
 }
 const CACHE = {};
 const SHEETS = {}, MAP = {};
 const BACKEND = { getSheetByName: n => SHEETS[n] || null, getSheets: () => Object.values(SHEETS), insertSheet: n => (SHEETS[n] = makeSheet(n, [])), getSpreadsheetTimeZone: () => 'Asia/Taipei' };
-const LOCMAP = { getSheetByName: n => MAP[n] || null, getSheets: () => Object.values(MAP) };
+const LOCMAP = { getSheetByName: n => MAP[n] || null, getSheets: () => Object.values(MAP), insertSheet: n => (MAP[n] = makeSheet(n, [])) };
 const sandbox = { console, Logger: {log(){}}, Date,
   Utilities: { formatDate: (d, tz, f) => f === 'yyMMdd' ? '261207' : f === 'yyyy/MM/dd' ? '2026/12/07' : '2026/12/07 10:00:00', sleep(){} },
   CacheService: { getScriptCache: () => ({ get: k => CACHE[k] || null, put: (k, v) => { CACHE[k] = v; }, remove: k => { delete CACHE[k]; }, removeAll: ks => ks.forEach(k => delete CACHE[k]),
@@ -38,7 +44,7 @@ const sandbox = { console, Logger: {log(){}}, Date,
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(process.argv[2], 'utf8')
-  + "\n;globalThis.__x = {changeLocation, changeLocationBatch, parseLocList_, removeLocFromCell_, mergeLocNote_, buildLocNote_, validateLocBody_, SHEET_LOCLOG, LOCLOG_HEADER, HEADER_LABELS, locIndexCacheClear_};\n",
+  + "\n;globalThis.__x = {changeLocation, changeLocationBatch, parseLocList_, removeLocFromCell_, mergeLocNote_, buildLocNote_, validateLocBody_, SHEET_LOCLOG, LOCLOG_HEADER, HEADER_LABELS, locIndexCacheClear_, locIndexCacheGet_, locIndex_, getLocMapSheet_, LOCMAP_RECENT_TAB, LOCMAP_RECENT_MAX};\n",
   sandbox, {filename: 'Code.gs'});
 const X = sandbox.__x;
 let fail = 0;
@@ -52,9 +58,12 @@ function reset(){
     row('2076212R6001F', '掛繩 黑灰格', 'B01-2上', '儲位異動：A01-1 → B01-2上（2026/11/01 陳）'),
     row('S3', '襪子', 'C01-1', '')]);
   delete SHEETS[X.SHEET_LOCLOG];
+  delete MAP[X.LOCMAP_RECENT_TAB];
   X.locIndexCacheClear_();
 }
 const map = () => MAP[' 文山倉儲位']._rows;
+// 列會被搬到最上面，所以一律用品號找列
+const bySku = sku => map().find(r => r[0] === sku);
 const base = {kind: '揀貨時發現', staffId: 'S09', staffName: '杜振弘'};
 
 console.log('【儲位格式】層後面帶「上／下」');
@@ -65,7 +74,7 @@ ck('移除 B05-1下：只拿掉它', X.removeLocFromCell_('B03-4、B05-1下', 'B
 console.log('\n【庫存數量＋人工備註】寫回文山地圖');
 reset();
 let r = X.changeLocation(Object.assign({sku: '2076212T16027I', toLocation: 'B05-1下', mode: 'replace', qty: 5, note: '外箱破損'}, base));
-const L1 = map()[1];
+const L1 = bySku('2076212T16027I');
 ck('改儲位成功', r.ok, r);
 ck('C 儲位改成 B05-1下、D 更新＝日期＋人名第二個字', L1[2] === 'B05-1下' && L1[3] === '261207振', L1.slice(2, 4));
 ck('L 重要訊息備註：系統那段帶數量、人工備註、原本人寫的備註都在', L1[11] === '儲位異動：B03-4、B05-1下 → B05-1下（2026/12/07 杜振弘）數量 5｜外箱破損｜有做記號，詢問康哥', L1[11]);
@@ -75,26 +84,74 @@ ck('儲位異動紀錄：數量 5、備註「外箱破損」', log[1][X.LOCLOG_H
 
 console.log('\n【再改一次】舊的系統那段被換掉，人工備註不重複');
 r = X.changeLocation(Object.assign({sku: '2076212T16027I', toLocation: 'B03-4', mode: 'add', qty: 0, note: '外箱破損'}, base));
-ck('新增存放點成功', r.ok && map()[1][2] === 'B05-1下、B03-4', [r, map()[1][2]]);
-ck('L：只剩最新的系統那段（數量 0 也會寫）、外箱破損只有一次、人寫的還在', map()[1][11] === '儲位異動：B05-1下 → B05-1下、B03-4（2026/12/07 杜振弘）數量 0｜外箱破損｜有做記號，詢問康哥', map()[1][11]);
+ck('新增存放點成功', r.ok && bySku('2076212T16027I')[2] === 'B05-1下、B03-4', [r, bySku('2076212T16027I')[2]]);
+ck('L：只剩最新的系統那段（數量 0 也會寫）、外箱破損只有一次、人寫的還在', bySku('2076212T16027I')[11] === '儲位異動：B05-1下 → B05-1下、B03-4（2026/12/07 杜振弘）數量 0｜外箱破損｜有做記號，詢問康哥', bySku('2076212T16027I')[11]);
 
 console.log('\n【沒填數量、沒填備註】跟以前一樣');
 r = X.changeLocation(Object.assign({sku: '2076212R6001F', toLocation: 'B01-3', mode: 'replace'}, base));
-ck('L：只有系統那段、沒有「數量」字樣；舊的系統那段被換掉', map()[2][11] === '儲位異動：B01-2上 → B01-3（2026/12/07 杜振弘）', map()[2][11]);
+ck('L：只有系統那段、沒有「數量」字樣；舊的系統那段被換掉', bySku('2076212R6001F')[11] === '儲位異動：B01-2上 → B01-3（2026/12/07 杜振弘）', bySku('2076212R6001F')[11]);
 ck('紀錄的庫存數量是空的', SHEETS[X.SHEET_LOCLOG]._rows.slice(-1)[0][X.LOCLOG_HEADER.indexOf('stockCount')] === '');
 
 console.log('\n【擋掉不合理的數量】');
 reset();
 ['-1', '2.5', 'abc'].forEach(function(q){
   const rr = X.changeLocation(Object.assign({sku: 'S3', toLocation: 'C01-2', mode: 'replace', qty: q}, base));
-  ck('數量「' + q + '」被擋、地圖沒被改', !rr.ok && /整數/.test(rr.error) && map()[3][2] === 'C01-1', rr);
+  ck('數量「' + q + '」被擋、地圖沒被改', !rr.ok && /整數/.test(rr.error) && bySku('S3')[2] === 'C01-1', rr);
 });
 ck('備註裡的「｜」換成「／」，不會被當成分段', X.mergeLocNote_('', '儲位異動：X', 'A｜B') === '儲位異動：X｜A／B');
 
 console.log('\n【批次】一樣帶備註（數量只有單件才送）');
 reset();
 r = X.changeLocationBatch(Object.assign({skus: ['2076212R6001F', 'S3'], toLocation: 'D02-1', mode: 'replace', note: '整箱移位'}, base));
-ck('兩件都成功、L 都有「整箱移位」', r.ok && r.okCount === 2 && map()[2][11].indexOf('｜整箱移位') > 0 && map()[3][11].indexOf('｜整箱移位') > 0, [map()[2][11], map()[3][11]]);
+ck('兩件都成功、L 都有「整箱移位」', r.ok && r.okCount === 2 && bySku('2076212R6001F')[11].indexOf('｜整箱移位') > 0 && bySku('S3')[11].indexOf('｜整箱移位') > 0, [bySku('2076212R6001F')[11], bySku('S3')[11]]);
+
+console.log('\n【最新改的排最上面】文山倉儲位搬到第 2 列、最近儲位異動新的在最上面');
+reset();
+// 先把索引快取建起來（模擬平常是熱的）
+X.locIndex_(X.getLocMapSheet_());
+r = X.changeLocation(Object.assign({sku: 'S3', toLocation: 'C02-2', mode: 'replace'}, base));
+ck('改 S3：成功', r.ok, r);
+ck('S3 搬到第 2 列（表頭下面），其他照原本順序往下', map()[0][1] === '品名' && map()[1][0] === 'S3' && map()[2][0] === '2076212T16027I' && map()[3][0] === '2076212R6001F', map().map(x => x[0]));
+let idx = X.locIndexCacheGet_();
+ck('索引快取跟著修正（不用重建）：S3→2、原本 2、3 列的往下一列', idx && idx['S3'] === 2 && idx['2076212T16027I'] === 3 && idx['2076212R6001F'] === 4, idx);
+let rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
+ck('「最近儲位異動」分頁自動建好、第 1 列是表頭', rec[0][1] === '品號' && rec[0][4] === '新儲位', rec[0]);
+ck('最近一筆在第 2 列：S3 C01-1 → C02-2、人員、更新', rec[1][1] === 'S3' && rec[1][3] === 'C01-1' && rec[1][4] === 'C02-2' && rec[1][7] === '杜振弘' && rec[1][5] === '261207振', rec[1]);
+r = X.changeLocation(Object.assign({sku: '2076212R6001F', toLocation: 'B01-9', mode: 'replace', qty: 3}, base));
+ck('再改另一件：它變第 2 列、S3 往下一列', map()[1][0] === '2076212R6001F' && map()[2][0] === 'S3' && map()[3][0] === '2076212T16027I', map().map(x => x[0]));
+rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
+ck('最近儲位異動：新的在最上面（2076212R6001F），上一筆往下', rec[1][1] === '2076212R6001F' && rec[2][1] === 'S3' && rec[1][8] === 3, rec.slice(1, 3));
+idx = X.locIndexCacheGet_();
+ck('索引快取仍然正確', idx['2076212R6001F'] === 2 && idx['S3'] === 3 && idx['2076212T16027I'] === 4, idx);
+// 用快取查得到、而且查到的是對的那一列（核對品號）
+r = X.changeLocation(Object.assign({sku: '2076212T16027I', toLocation: 'B05-1下', mode: 'replace'}, base));
+ck('第三件也對：寫在它自己那一列、搬到最上面', r.ok && map()[1][0] === '2076212T16027I' && map()[1][2] === 'B05-1下', map()[1]);
+
+console.log('\n【批次】第一件在最上面，照送進來的順序往下排');
+reset();
+X.locIndex_(X.getLocMapSheet_());
+r = X.changeLocationBatch(Object.assign({skus: ['S3', '2076212T16027I'], toLocation: 'D02-1', mode: 'replace'}, base));
+ck('批次兩件：S3 第 2 列、2076212T16027I 第 3 列、沒改的那件在後面', r.ok && map()[1][0] === 'S3' && map()[2][0] === '2076212T16027I' && map()[3][0] === '2076212R6001F', map().map(x => x[0]));
+ck('兩件都寫對儲位', map()[1][2] === 'D02-1' && map()[2][2] === 'D02-1' && map()[3][2] === 'B01-2上', map().map(x => x[2]));
+idx = X.locIndexCacheGet_();
+ck('批次後索引快取正確', idx['S3'] === 2 && idx['2076212T16027I'] === 3 && idx['2076212R6001F'] === 4, idx);
+rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
+ck('最近儲位異動：兩筆，批次順序（S3 在上）', rec.length === 3 && rec[1][1] === 'S3' && rec[2][1] === '2076212T16027I', rec.map(x => x[1]));
+
+console.log('\n【有人手動在那一頁插了一列（列號整批位移）】寫入照樣對、搬列照樣對');
+reset();
+X.locIndex_(X.getLocMapSheet_());   // 索引是舊的
+MAP[' 文山倉儲位']._rows.splice(1, 0, ['手動插入', '人工加的', 'Z99-9', '', '', '', '', '', '', '', '', '']);
+r = X.changeLocation(Object.assign({sku: '2076212R6001F', toLocation: 'B01-7', mode: 'replace'}, base));
+ck('舊索引指錯列也不會寫錯：寫在 2076212R6001F 自己那列、搬到最上面', r.ok && map()[1][0] === '2076212R6001F' && map()[1][2] === 'B01-7', map().map(x => x[0] + ':' + x[2]));
+ck('手動插入那一列沒被動到', bySku('手動插入')[2] === 'Z99-9');
+
+console.log('\n【最近儲位異動只留最近的】');
+reset();
+MAP[X.LOCMAP_RECENT_TAB] = makeSheet(X.LOCMAP_RECENT_TAB, [['時間', '品號']].concat(Array.from({length: X.LOCMAP_RECENT_MAX}, (_, i) => ['舊', 'OLD' + i])));
+r = X.changeLocation(Object.assign({sku: 'S3', toLocation: 'C09-9', mode: 'replace'}, base));
+rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
+ck('超過上限：最舊的刪掉、總數維持上限＋表頭', rec.length === X.LOCMAP_RECENT_MAX + 1 && rec[1][1] === 'S3' && rec[rec.length - 1][1] === 'OLD' + (X.LOCMAP_RECENT_MAX - 2), [rec.length, rec[rec.length - 1]]);
 
 console.log(fail ? '\n有 ' + fail + ' 項失敗' : '\n儲位異動全部通過');
 process.exit(fail ? 1 : 0);

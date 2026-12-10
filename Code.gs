@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-09.234';
+const BACKEND_VERSION = '2026-12-10.235';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -7071,17 +7071,101 @@ function applyLocChange_(sh, hit, opt){
   const plan = planLocChange_(hit, opt.mode, opt.target);
   if(plan.error) return {ok:false, sku: hit.sku, reason: plan.reason, error: plan.error};
   const from = hit.location;
+  const stamp = locUpdateStamp_(opt.staffName);
+  const note = mergeLocNote_(hit.note, buildLocNote_(from, plan.next, opt.staffName, opt.qty), opt.note);
   try{
     sh.getRange(hit.row, LOCMAP_COL.location).setValue(plan.next);
-    sh.getRange(hit.row, LOCMAP_COL.updated).setValue(locUpdateStamp_(opt.staffName));
-    sh.getRange(hit.row, LOCMAP_COL.note)
-      .setValue(mergeLocNote_(hit.note, buildLocNote_(from, plan.next, opt.staffName, opt.qty), opt.note));
+    sh.getRange(hit.row, LOCMAP_COL.updated).setValue(stamp);
+    sh.getRange(hit.row, LOCMAP_COL.note).setValue(note);
   }catch(err){
     return {ok:false, sku: hit.sku, error:'回寫文山地圖失敗：' + err};
   }
   return {ok:true, sku: hit.sku, baseName: hit.baseName,
           from: from || '（原本沒有儲位）', to: plan.next, target: opt.target,
-          mode: opt.mode, row: hit.row, writeBack:'已回寫第' + hit.row + '列'};
+          mode: opt.mode, row: hit.row, writeBack:'已回寫第' + hit.row + '列', updatedStamp: stamp, noteAfter: note};
+}
+
+// ---- 最新改的排最上面（2026/12/10 使用者要求，兩種都要）----
+// (一) 文山地圖新增「最近儲位異動」分頁：每改一次就在表頭下面插一列，最新的在最上面，同一天也照時間先後。
+//      原本的「 文山倉儲位」完全不用動就看得到，給「只想看最近改了什麼」的人用。
+// (二) 「 文山倉儲位」本身：改完把那一列搬到第 2 列（表頭下面）。
+//      風險跟處理：
+//      - 搬列會讓上面的列號全部 +1。我們自己的「品號→列號」索引快取當場跟著修正（locIndexShiftAfterMoves_），
+//        不然下一個查儲位的人要多等 2～3 秒重建；就算沒修到，讀列時也一定先核對品號（readLocRow_）。
+//      - 一律「先把儲位全部寫完、再搬列」，搬之前再核對一次那一列的品號，對不上就不搬（寧可不搬，不搬錯）。
+//      - 搬列在寫入鎖裡做，兩個人同時改不會互相打架；但有人正在那一頁手動打字時列被搬走，
+//        他那一格可能落到別的商品——這點系統擋不了，現場要知道。
+//      - 別的檔案如果是照「第幾列」抓這一頁（不是照品號），會錯位。文山地圖裡看得到的都是照品號查。
+//      兩件事都包 try/catch：失敗只記系統紀錄，不影響儲位本身已經改好。
+const LOCMAP_RECENT_TAB = '最近儲位異動';
+const LOCMAP_RECENT_HEADER = ['時間', '品號', '品名', '原儲位', '新儲位', '更新', '重要訊息 備註', '人員', '庫存數量', '類型'];
+const LOCMAP_RECENT_MAX = 3000;   // 只留最近 3000 筆，更早的在後端「儲位異動紀錄」都查得到
+function locRecentSheet_(){
+  const ss = openSheetMemo_(LOCMAP_SOURCE_ID);
+  let sh = ss.getSheetByName(LOCMAP_RECENT_TAB);
+  if(!sh){
+    sh = ss.insertSheet(LOCMAP_RECENT_TAB);
+    sh.getRange(1, 1, 1, LOCMAP_RECENT_HEADER.length).setValues([LOCMAP_RECENT_HEADER]).setFontWeight('bold');
+    try{ sh.setFrozenRows(1); }catch(e){}
+  }
+  return sh;
+}
+function locRecentLog_(results, opt){
+  const ok = results.filter(function(r){ return r && r.ok; });
+  if(!ok.length) return 0;
+  const sh = locRecentSheet_();
+  const now = nowStamp_();
+  const qty = (opt.qty === null || opt.qty === undefined) ? '' : opt.qty;
+  const rows = ok.map(function(r){
+    return [now, String(r.sku), r.baseName || '', r.from || '', r.to || '', r.updatedStamp || '', r.noteAfter || '',
+            opt.staffName || '', qty, opt.kind || ''];
+  });
+  sh.insertRowsAfter(1, rows.length);
+  sh.getRange(2, 1, rows.length, 2).setNumberFormat('@');   // 時間、品號鎖成文字（品號不能變科學記號）
+  sh.getRange(2, 1, rows.length, LOCMAP_RECENT_HEADER.length).setValues(rows);
+  const last = sh.getLastRow();
+  if(last > LOCMAP_RECENT_MAX + 1) sh.deleteRows(LOCMAP_RECENT_MAX + 2, last - LOCMAP_RECENT_MAX - 1);
+  return rows.length;
+}
+// 把改過的列搬到第 2 列。results 照送進來的順序：第一件最後搬，所以第一件在最上面。
+function locMoveRowsToTop_(sh, results){
+  const list = results.filter(function(r){ return r && r.ok && r.row >= 2; })
+                      .map(function(r){ return {sku: String(r.sku), row: r.row}; });
+  const moves = [], skipped = [];
+  for(let i = list.length - 1; i >= 0; i--){
+    const it = list[i];
+    if(it.row === 2){ moves.push({sku: it.sku, from: 2}); continue; }
+    const cell = String(sh.getRange(it.row, LOCMAP_COL.sku).getValue() || '').trim();
+    if(cell !== it.sku){ skipped.push(it.sku); continue; }   // 對不上就不搬
+    const from = it.row;
+    sh.moveRows(sh.getRange(from + ':' + from), 2);
+    list.forEach(function(x){ if(x !== it && x.row >= 2 && x.row < from) x.row += 1; });
+    it.row = 2;
+    moves.push({sku: it.sku, from: from});
+  }
+  locIndexShiftAfterMoves_(moves);
+  return {moved: moves.length, skipped: skipped};
+}
+// 搬列後就地修正「品號→列號」快取：從第 from 列搬到第 2 列 ⇒ 原本 2～from-1 的列號 +1，搬的那個變 2
+function locIndexShiftAfterMoves_(moves){
+  if(!moves.length) return;
+  let idx = null;
+  try{ idx = locIndexCacheGet_(); }catch(e){}
+  if(!idx) return;   // 快取本來就沒有：下次查的時候會照新的列重建
+  moves.forEach(function(m){
+    if(m.from === 2){ idx[m.sku] = 2; return; }
+    Object.keys(idx).forEach(function(k){ const v = idx[k]; if(v >= 2 && v < m.from) idx[k] = v + 1; });
+    idx[m.sku] = 2;
+  });
+  try{ locIndexCacheSet_(idx); }catch(e){ try{ locIndexCacheClear_(); }catch(e2){} }
+}
+function locAfterChange_(sh, results, opt){
+  const out = {};
+  try{ out.recent = locRecentLog_(results, opt); }
+  catch(err){ out.recentError = String(err); try{ appendSysLog_('最近儲位異動寫入失敗', '', '', String(err)); }catch(e){} }
+  try{ out.top = locMoveRowsToTop_(sh, results); }
+  catch(err){ out.topError = String(err); try{ appendSysLog_('儲位列搬到最上面失敗', '', '', String(err)); }catch(e){} }
+  return out;
 }
 
 function locLogRows_(results, opt){
@@ -7174,6 +7258,7 @@ function changeLocation(body){
   if(!res.ok) return res;
   res.created = created;
   locLogRows_([res], opt);
+  res.after = locAfterChange_(sh, [res], opt);
   return Object.assign({updated: locUpdateStamp_(opt.staffName)}, res);
 }
 
@@ -7216,8 +7301,9 @@ function changeLocationBatch(body){
     results.push(r);
   });
   const logged = locLogRows_(results, opt);
+  const after = locAfterChange_(sh, results, opt);
   const okCount = results.filter(function(r){ return r.ok; }).length;
-  return {ok: okCount > 0, total: skus.length, okCount: okCount,
+  return {ok: okCount > 0, total: skus.length, okCount: okCount, after: after,
           failCount: skus.length - okCount, logged: logged,
           updated: locUpdateStamp_(opt.staffName), results: results};
 }
