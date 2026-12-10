@@ -73,6 +73,11 @@ const _srv = http.createServer((q, r) => {
   const imp = await pg.evaluate(() => __calls.filter(c => c[0] === 'shopeeImport').map(c => [c[1], c[4]]));
   ck('先寫銷售資訊、再寫媒體資訊', imp.length === 2 && /sales/.test(imp[0][0]) && /media/.test(imp[1][0]), imp);
   ck('寫入時等候時間 6 分鐘（不是一般的 40 秒）', imp.every(x => x[1] === 360000), imp);
+  const sumTxt = await pg.evaluate(() => document.getElementById('shopeeSummary').innerText);
+  ck('最上面寫「全部更新完成（2 個檔）」＋銷售、媒體各自的總數', /全部更新完成（2 個檔）/.test(sumTxt) && /銷售資訊 1 個檔/.test(sumTxt) && /媒體資訊 1 個檔：圖片 3 張（其中 1 列用主商品圖補）/.test(sumTxt), sumTxt);
+  ck('按鈕寫「已全部更新完成」', (await pg.textContent('#btnShopeeApply')) === '已全部更新完成');
+  const ordNames = await pg.evaluate(() => [...document.querySelectorAll('#shopeeList .sh-file')].map(x => x.innerText.split('\n')[0]));
+  ck('清單照寫入順序排：銷售在前、媒體在後', /sales/.test(ordNames[0]) && /media/.test(ordNames[1]), ordNames);
 
   console.log('\n【直接拖 .zip：蝦皮把銷售資訊拆成 1.xlsx～N.xlsx 打包下載】');
   const zc = XLSX.CFB.utils.cfb_new();

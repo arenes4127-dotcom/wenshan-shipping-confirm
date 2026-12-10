@@ -72,6 +72,11 @@ const HTML = sb.__html;
   ck('有先問確定（寫賣場）', dialogs.length === 1 && /秀山莊/.test(dialogs[0]), dialogs);
   ck('先寫銷售資訊、再寫媒體資訊（拖的順序相反也一樣）', JSON.stringify(imp) === '["1.xlsx","mass_update_media_info_875898924.xlsx"]', imp);
   ck('寫完確認鍵不能再按（不會重複送）', await pg.isDisabled('#apply'));
+  const sumTxt = await pg.evaluate(() => document.getElementById('sum').innerText);
+  ck('最上面寫「全部更新完成（2 個檔）」＋銷售、媒體各自的總數＋完成時間', /全部更新完成（2 個檔）/.test(sumTxt) && /銷售資訊 1 個檔：更新 1、新增 0、價格有變 1/.test(sumTxt) && /媒體資訊 1 個檔：圖片 3 張/.test(sumTxt) && /完成時間/.test(sumTxt), sumTxt);
+  ck('按鈕寫「已全部更新完成」', (await pg.textContent('#apply')) === '已全部更新完成');
+  const ordNames = await pg.evaluate(() => [...document.querySelectorAll('#list .f > b:first-child')].map(b => b.textContent));
+  ck('清單照寫入順序排：銷售在前、媒體在後、認不得的最後', JSON.stringify(ordNames) === '["1.xlsx","mass_update_media_info_875898924.xlsx","not_shopee.xlsx"]', ordNames);
   await pg.click('#close');
   ck('關閉鍵關掉視窗', await pg.evaluate(() => window.__closed));
 
