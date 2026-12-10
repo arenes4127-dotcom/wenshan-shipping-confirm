@@ -9,11 +9,11 @@ function makeSheet(name, rows){
     getName(){ return this._name; },
     getLastRow(){ let last = 0; this._rows.forEach((r, i) => { if(r.some(v => String(v == null ? '' : v) !== '')) last = i + 1; }); return last; },
     getRange(r, c, nr, nc){
-      if(typeof r === 'string'){ const m = /^(\d+):(\d+)$/.exec(r); const api = {_rowSpec: +m[1]}; return api; }
+      if(typeof r === 'string'){ const m = /^(\d+):(\d+)$/.exec(r); const api = {_rowSpec: +m[1], _rowTo: +m[2]}; return api; }
       nr = nr == null ? 1 : nr; nc = nc == null ? 1 : nc;
       const api = {
-        getValues(){ const o = []; for(let i = 0; i < nr; i++){ const row = sh._rows[r - 1 + i] || []; const t = []; for(let j = 0; j < nc; j++) t.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]); o.push(t); } return o; },
-        setValues(v){ for(let i = 0; i < v.length; i++){ while(sh._rows.length < r + i) sh._rows.push([]); const row = sh._rows[r - 1 + i]; for(let j = 0; j < v[i].length; j++) row[c - 1 + j] = v[i][j]; } return api; },
+        getValues(){ sh._reads = (sh._reads || 0) + 1; const o = []; for(let i = 0; i < nr; i++){ const row = sh._rows[r - 1 + i] || []; const t = []; for(let j = 0; j < nc; j++) t.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]); o.push(t); } return o; },
+        setValues(v){ sh._writes = (sh._writes || 0) + 1; for(let i = 0; i < v.length; i++){ while(sh._rows.length < r + i) sh._rows.push([]); const row = sh._rows[r - 1 + i]; for(let j = 0; j < v[i].length; j++) row[c - 1 + j] = v[i][j]; } return api; },
         setValue(v){ return api.setValues([[v]]); }, getValue(){ return api.getValues()[0][0]; },
         setNumberFormat(){ return api; }, clearFormat(){ return api; }, setNote(){ return api; }, setFontWeight(){ return api; },
       };
@@ -21,7 +21,8 @@ function makeSheet(name, rows){
     },
     appendRow(v){ this._rows.push(v.slice()); },
     // Apps Script moveRows：把 rowSpec 那一列搬到「搬之前的第 dest 列」前面
-    moveRows(spec, dest){ const from = spec._rowSpec; const [rowv] = this._rows.splice(from - 1, 1); this._rows.splice(dest - 1, 0, rowv); this._moves = (this._moves || 0) + 1; },
+    // 一次可以搬一整段（from:to），跟 Apps Script 一樣
+    moveRows(spec, dest){ const from = spec._rowSpec, to = spec._rowTo || from; const blk = this._rows.splice(from - 1, to - from + 1); this._rows.splice(dest - 1, 0, ...blk); this._moves = (this._moves || 0) + 1; },
     insertRowsAfter(after, n){ const add = []; for(let i = 0; i < n; i++) add.push([]); this._rows.splice(after, 0, ...add); },
     deleteRows(start, n){ this._rows.splice(start - 1, n); },
     setFrozenRows(){},
@@ -127,16 +128,71 @@ ck('索引快取仍然正確', idx['2076212R6001F'] === 2 && idx['S3'] === 3 && 
 r = X.changeLocation(Object.assign({sku: '2076212T16027I', toLocation: 'B05-1下', mode: 'replace'}, base));
 ck('第三件也對：寫在它自己那一列、搬到最上面', r.ok && map()[1][0] === '2076212T16027I' && map()[1][2] === 'B05-1下', map()[1]);
 
-console.log('\n【批次】第一件在最上面，照送進來的順序往下排');
+console.log('\n【批次】改的列都搬到最上面，照文山地圖原本的順序（同一段一次搬，段內不打散）');
 reset();
 X.locIndex_(X.getLocMapSheet_());
 r = X.changeLocationBatch(Object.assign({skus: ['S3', '2076212T16027I'], toLocation: 'D02-1', mode: 'replace'}, base));
-ck('批次兩件：S3 第 2 列、2076212T16027I 第 3 列、沒改的那件在後面', r.ok && map()[1][0] === 'S3' && map()[2][0] === '2076212T16027I' && map()[3][0] === '2076212R6001F', map().map(x => x[0]));
+ck('批次兩件：照原本順序 2076212T16027I 第 2 列、S3 第 3 列、沒改的那件在後面', r.ok && map()[1][0] === '2076212T16027I' && map()[2][0] === 'S3' && map()[3][0] === '2076212R6001F', map().map(x => x[0]));
 ck('兩件都寫對儲位', map()[1][2] === 'D02-1' && map()[2][2] === 'D02-1' && map()[3][2] === 'B01-2上', map().map(x => x[2]));
 idx = X.locIndexCacheGet_();
-ck('批次後索引快取正確', idx['S3'] === 2 && idx['2076212T16027I'] === 3 && idx['2076212R6001F'] === 4, idx);
+ck('批次後索引快取正確', idx['2076212T16027I'] === 2 && idx['S3'] === 3 && idx['2076212R6001F'] === 4, idx);
 rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
 ck('最近儲位異動：兩筆，批次順序（S3 在上）', rec.length === 3 && rec[1][1] === 'S3' && rec[2][1] === '2076212T16027I', rec.map(x => x[1]));
+
+console.log('\n【速度】同款 20 件：一段一次搬、一次寫；原本是 20 次搬列＋一百多次讀寫（現場一批 50 秒）');
+function bigMap(){
+  const rows = [['', '品名', '文山儲位', '更新：', '', '', '', '', '', '', '', '重要訊息 備註']];
+  for(let i = 0; i < 300; i++) rows.push(row('OTHER' + String(i).padStart(4, '0'), '別的', 'Z01-1', ''));
+  for(let i = 0; i < 20; i++) rows.splice(150 + i, 0, row('2076252I75002' + String.fromCharCode(65 + i), '男款雪花手套', 'C06-2', ''));   // 第 151～170 列：同款連在一起
+  MAP[' 文山倉儲位'] = makeSheet(' 文山倉儲位', rows);
+  delete SHEETS[X.SHEET_LOCLOG]; delete MAP[X.LOCMAP_RECENT_TAB]; X.locIndexCacheClear_();
+  X.locIndex_(X.getLocMapSheet_());
+}
+bigMap();
+const fam = []; for(let i = 0; i < 20; i++) fam.push('2076252I75002' + String.fromCharCode(65 + i));
+const SH = () => MAP[' 文山倉儲位'];
+SH()._moves = 0; SH()._writes = 0; SH()._reads = 0;
+r = X.changeLocationBatch(Object.assign({skus: fam.slice().reverse(), toLocation: 'C07-1', mode: 'replace'}, base));
+ck('20 件都成功', r.ok && r.okCount === 20, r);
+ck('連在一起的 20 件：只搬 1 次', SH()._moves === 1, SH()._moves);
+ck('寫入只有 2 次（儲位＋更新一次、備註一次）', SH()._writes === 2, SH()._writes);
+ck('讀取 3 次以內（分段讀＋搬完核對）', SH()._reads <= 3, SH()._reads);
+ck('20 件在第 2～21 列、順序跟原本一樣、儲位都是 C07-1', fam.every((k, i) => map()[1 + i][0] === k && map()[1 + i][2] === 'C07-1'), map().slice(1, 22).map(x => x[0] + ' ' + x[2]));
+ck('別的商品一列都沒被改到', map().filter(x => /^OTHER/.test(x[0])).every(x => x[2] === 'Z01-1' && x[11] === ''));
+ck('回傳照送進來的順序、帶耗時', r.results[0].sku === fam[19] && r.timing && r.timing.搬列次數 === 1 && r.timing.件數 === 20, r.timing);
+idx = X.locIndexCacheGet_();
+ck('索引快取：20 件是 2～21、原本 2～150 的往下 20', fam.every((k, i) => idx[k] === 2 + i) && idx['OTHER0000'] === 22 && idx['OTHER0149'] === 171 && idx['OTHER0150'] === 172, {a: idx[fam[0]], o0: idx['OTHER0000'], o149: idx['OTHER0149'], o150: idx['OTHER0150']});
+SH()._moves = 0; SH()._writes = 0;
+r = X.changeLocationBatch(Object.assign({skus: fam, toLocation: 'C07-2', mode: 'replace'}, base));
+ck('同一批再改一次：已經在最上面，一次都不用搬', r.ok && SH()._moves === 0 && r.after.top.alreadyOnTop === true && map()[1][2] === 'C07-2', [SH()._moves, r.after]);
+console.log('\n【分散在三段】一段一次搬，三段搬三次，最後照原本順序排在最上面');
+bigMap();
+SH()._moves = 0;
+const scattered = ['OTHER0010', 'OTHER0011', '2076252I75002A', '2076252I75002B', 'OTHER0290'];
+r = X.changeLocationBatch(Object.assign({skus: scattered, toLocation: 'K01-1', mode: 'replace'}, base));
+ck('三段搬三次', r.ok && SH()._moves === 3, SH()._moves);
+ck('最上面依原本順序：OTHER0010、0011、手套 A、B、OTHER0290', JSON.stringify(map().slice(1, 6).map(x => x[0])) === JSON.stringify(scattered), map().slice(1, 6).map(x => x[0]));
+ck('五件儲位都是 K01-1、其他沒動', map().slice(1, 6).every(x => x[2] === 'K01-1') && map().filter(x => x[2] === 'K01-1').length === 5);
+idx = X.locIndexCacheGet_();
+const truth = {}; map().forEach((x, i) => { if(i && x[0]) truth[x[0]] = i + 1; });
+ck('索引快取跟實際列號完全一致', Object.keys(truth).every(k => idx[k] === truth[k]), Object.keys(truth).filter(k => idx[k] !== truth[k]).slice(0, 5));
+console.log('\n【要移除的儲位它根本沒有】那一件不搬不寫，其他照做');
+bySku('OTHER0100')[2] = 'Z01-1、Z02-2';   // 兩個存放點才能移除其中一個（唯一的那個不准移除）
+r = X.changeLocationBatch(Object.assign({skus: ['OTHER0100', '2076252I75002C'], toLocation: 'Z01-1', mode: 'remove'}, base));
+ck('有 Z01-1 的照常移除', r.results[0].ok && bySku('OTHER0100')[2] === 'Z02-2', r.results[0]);
+ck('沒有 Z01-1 的那件回報原因、沒被搬也沒被改', !r.results[1].ok && bySku('2076252I75002C')[2] === 'C06-2', r.results[1]);
+
+console.log('\n【原本就在新位置的：不寫、不搬、不記，算完成】');
+bigMap();
+bySku('2076252I75002B')[2] = 'C07-1';   // B 早就放在 C07-1
+SH()._moves = 0; SH()._writes = 0;
+const logBefore = (SHEETS[X.SHEET_LOCLOG] && SHEETS[X.SHEET_LOCLOG]._rows.length) || 0;
+r = X.changeLocationBatch(Object.assign({skus: ['2076252I75002A', '2076252I75002B', '2076252I75002C'], toLocation: 'C07-1', mode: 'replace'}, base));
+const rb = r.results.find(x => x.sku === '2076252I75002B');
+ck('三件都算成功、B 標「原本就在」', r.ok && r.okCount === 3 && rb.unchanged === true, r.results);
+ck('A、C 改好搬到最上面；B 沒被搬（留在原處）', map()[1][0] === '2076252I75002A' && map()[2][0] === '2076252I75002C' && bySku('2076252I75002B')[2] === 'C07-1' && map().indexOf(bySku('2076252I75002B')) > 3, map().slice(1, 4).map(x => x[0]));
+ck('異動紀錄只記真的改的 2 件', SHEETS[X.SHEET_LOCLOG]._rows.length - Math.max(logBefore, 1) === 2, SHEETS[X.SHEET_LOCLOG]._rows.length);
+ck('單件也一樣：原本就在 → 成功、沒寫', (function(){ SH()._writes = 0; const one = X.changeLocation(Object.assign({sku: '2076252I75002B', toLocation: 'C07-1', mode: 'replace'}, base)); return one.ok && one.unchanged && SH()._writes === 0; })());
 
 console.log('\n【有人手動在那一頁插了一列（列號整批位移）】寫入照樣對、搬列照樣對');
 reset();

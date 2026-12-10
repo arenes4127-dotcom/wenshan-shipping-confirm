@@ -2020,7 +2020,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.49';
+const FRONTEND_VERSION = '2026-12-10.50';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -4283,6 +4283,7 @@ async function locScan(code){
       const row = locBatch.find(function(x){ return x.uid === uid; });
       if(!row || row.ok) return;
       row.sibCount = list.length;
+      sibPrefetchPut_(raw, list);
       // 同款現在最多放在哪：新品預先上架時照著放
       const cnt = {};
       list.forEach(function(x){ parseLocList(x.location).list.forEach(function(l){ cnt[l] = (cnt[l] || 0) + 1; }); });
@@ -4307,6 +4308,8 @@ async function locScan(code){
   renderLocBatch();
   okBeep();
   if(found.length > 1) flash('ok','這個條碼對到 ' + found.length + ' 個貨號', '都加進清單了，不搬的請自己移掉', 2600);
+  // 掃進來的同時先在背景把同款查好：等人按「同款規格」時清單已經在手上，不用再等後端
+  rows.forEach(function(r){ sibPrefetch_(r.sku); });
   setTimeout(function(){ const el = document.getElementById('locSkuInput'); if(el) el.focus(); }, 40);
 }
 
@@ -4397,16 +4400,22 @@ async function locSubmit(){
   }
 
   okBeep();
+  sibPrefetchClear_();   // 儲位變了，預先查好的同款清單（裡面有「現在位置」）作廢
   const now = new Date().toLocaleTimeString('zh-TW');
-  okList.forEach(function(r){
+  // 原本就在新位置的（後端回 unchanged）：算完成、從清單拿掉，但不算進「已變更」、也不記進這次的異動
+  const sameList = okList.filter(function(r){ return r.unchanged; });
+  const doneList = okList.filter(function(r){ return !r.unchanged; });
+  doneList.forEach(function(r){
     locChanges.unshift({time: now, sku: r.sku, from: r.from, to: r.to,
       kind: kind, staffName: staffObj.name});
   });
+  const sameTxt = sameList.length ? '（' + sameList.length + ' 件原本就在 ' + target + '，不用改）' : '';
   flash(badList.length ? 'warn' : 'ok',
-    badList.length ? ('完成 ' + okList.length + ' 件，' + badList.length + ' 件沒改到')
-                   : (okList.length > 1 ? (okList.length + ' 件都已' + m.verb) : '儲位已變更'),
-    okList.length === 1 ? (okList[0].sku + '　' + okList[0].from + ' → ' + okList[0].to)
-                        : (m.btn + '：' + target),
+    badList.length ? ('完成 ' + doneList.length + ' 件，' + badList.length + ' 件沒改到')
+                   : (!doneList.length ? '原本就在 ' + target
+                      : (doneList.length > 1 ? (doneList.length + ' 件都已' + m.verb) : '儲位已變更')),
+    (doneList.length === 1 && !sameList.length ? (doneList[0].sku + '　' + doneList[0].from + ' → ' + doneList[0].to)
+                        : (m.btn + '：' + target)) + sameTxt,
     badList.length ? 4000 : 2200);
   renderLocHistory();
 
@@ -5816,6 +5825,39 @@ async function fetchSiblings_(sku){
   return list;
 }
 
+// 同款清單預先查好（照型號存，同一款掃第二件不用再查）。2 分鐘內有效；改過儲位就全部作廢（現在位置變了）。
+const _sibPre = {};
+const SIB_PREFETCH_MS = 120000;
+function sibPrefetchKey_(sku){ return skuFamilyKeyFe_(sku); }
+function sibPrefetch_(sku){
+  if(!hasBackend()) return;
+  const k = sibPrefetchKey_(sku);
+  if(!k) return;
+  const hit = _sibPre[k];
+  if(hit && Date.now() - hit.at < SIB_PREFETCH_MS) return;
+  const p = fetchSiblings_(sku);
+  _sibPre[k] = {at: Date.now(), p: p, from: String(sku).trim()};
+  p.catch(function(){ if(_sibPre[k] && _sibPre[k].p === p) delete _sibPre[k]; });
+}
+function sibPrefetchPut_(sku, list){
+  const k = sibPrefetchKey_(sku);
+  if(k) _sibPre[k] = {at: Date.now(), p: Promise.resolve(list), from: String(sku).trim()};
+}
+function sibPrefetchClear_(){ Object.keys(_sibPre).forEach(function(k){ delete _sibPre[k]; }); }
+// 拿同款清單：有預先查好的就用（清單是「同款裡除了當初查的那一件」，那一件補回來，自己再拿掉）
+async function siblingsFor_(sku){
+  const k = sibPrefetchKey_(sku), hit = k && _sibPre[k];
+  if(!hit || Date.now() - hit.at >= SIB_PREFETCH_MS) return fetchSiblings_(sku);
+  const me = String(sku).trim().toUpperCase();
+  // 預先查的是「別件」而且那一件已經不在清單裡：它不會出現在快取的清單中，乾脆重查
+  if(hit.from.toUpperCase() !== me && !locBatch.some(function(x){ return x.ok && String(x.sku).toUpperCase() === hit.from.toUpperCase(); })){
+    return fetchSiblings_(sku);
+  }
+  return hit.p.then(function(list){
+    return list.filter(function(x){ return String(x.sku).toUpperCase() !== me; });
+  });
+}
+
 async function openSiblings(sku){
   if(!hasBackend()){ errorBeep(); flash('err','需要連線','',1600); return; }
   // 原本是閃 1.2 秒「查詢中」就消失，但查詢常常不只 1.2 秒——
@@ -5830,7 +5872,7 @@ async function openSiblings(sku){
     '<p class="hint" style="padding:16px;margin:0;">查詢中…請稍候</p>';
   document.getElementById('sibMask').classList.add('show');
   let list;
-  try{ list = await fetchSiblings_(sku); }
+  try{ list = await siblingsFor_(sku); }
   catch(err){
     openSiblings._busy = false;
     document.getElementById('sibMask').classList.remove('show');

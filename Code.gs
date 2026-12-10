@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.249';
+const BACKEND_VERSION = '2026-12-10.250';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -7150,34 +7150,15 @@ function planLocChange_(hit, mode, target){
   return {next: target};
 }
 
-// 真正動手的地方。抽出來是因為單筆跟批次要走完全一樣的邏輯——
-// 批次如果另外寫一份，兩邊遲早會長出不一樣的行為。
-function applyLocChange_(sh, hit, opt){
-  const plan = planLocChange_(hit, opt.mode, opt.target);
-  if(plan.error) return {ok:false, sku: hit.sku, reason: plan.reason, error: plan.error};
-  const from = hit.location;
-  const stamp = locUpdateStamp_(opt.staffName);
-  const note = mergeLocNote_(hit.note, buildLocNote_(from, plan.next, opt.staffName, opt.qty), opt.note);
-  try{
-    sh.getRange(hit.row, LOCMAP_COL.location).setValue(plan.next);
-    sh.getRange(hit.row, LOCMAP_COL.updated).setValue(stamp);
-    sh.getRange(hit.row, LOCMAP_COL.note).setValue(note);
-  }catch(err){
-    return {ok:false, sku: hit.sku, error:'回寫文山地圖失敗：' + err};
-  }
-  return {ok:true, sku: hit.sku, baseName: hit.baseName,
-          from: from || '（原本沒有儲位）', to: plan.next, target: opt.target,
-          mode: opt.mode, row: hit.row, writeBack:'已回寫第' + hit.row + '列', updatedStamp: stamp, noteAfter: note};
-}
-
 // ---- 最新改的排最上面（2026/12/10 使用者要求，兩種都要）----
 // (一) 文山地圖新增「最近儲位異動」分頁：每改一次就在表頭下面插一列，最新的在最上面，同一天也照時間先後。
 //      原本的「 文山倉儲位」完全不用動就看得到，給「只想看最近改了什麼」的人用。
 // (二) 「 文山倉儲位」本身：改完把那一列搬到第 2 列（表頭下面）。
 //      風險跟處理：
-//      - 搬列會讓上面的列號全部 +1。我們自己的「品號→列號」索引快取當場跟著修正（locIndexShiftAfterMoves_），
+//      - 搬列會讓上面的列號全部 +1。我們自己的「品號→列號」索引快取當場跟著修正（locIndexShiftAfterBlockMoves_），
 //        不然下一個查儲位的人要多等 2～3 秒重建；就算沒修到，讀列時也一定先核對品號（readLocRow_）。
-//      - 一律「先把儲位全部寫完、再搬列」，搬之前再核對一次那一列的品號，對不上就不搬（寧可不搬，不搬錯）。
+//      - 搬之前先讀過、核對品號、算好要改成什麼（算不出來的不搬）；搬完再讀一次 A 欄核對，對得上才整段寫，
+//        對不上就退回照品號逐件找列寫（寧可慢，不寫錯）。見 locChangeCore_。
 //      - 搬列在寫入鎖裡做，兩個人同時改不會互相打架；但有人正在那一頁手動打字時列被搬走，
 //        他那一格可能落到別的商品——這點系統擋不了，現場要知道。
 //      - 別的檔案如果是照「第幾列」抓這一頁（不是照品號），會錯位。文山地圖裡看得到的都是照品號查。
@@ -7212,46 +7193,6 @@ function locRecentLog_(results, opt){
   const last = sh.getLastRow();
   if(last > LOCMAP_RECENT_MAX + 1) sh.deleteRows(LOCMAP_RECENT_MAX + 2, last - LOCMAP_RECENT_MAX - 1);
   return rows.length;
-}
-// 把改過的列搬到第 2 列。results 照送進來的順序：第一件最後搬，所以第一件在最上面。
-function locMoveRowsToTop_(sh, results){
-  const list = results.filter(function(r){ return r && r.ok && r.row >= 2; })
-                      .map(function(r){ return {sku: String(r.sku), row: r.row}; });
-  const moves = [], skipped = [];
-  for(let i = list.length - 1; i >= 0; i--){
-    const it = list[i];
-    if(it.row === 2){ moves.push({sku: it.sku, from: 2}); continue; }
-    const cell = String(sh.getRange(it.row, LOCMAP_COL.sku).getValue() || '').trim();
-    if(cell !== it.sku){ skipped.push(it.sku); continue; }   // 對不上就不搬
-    const from = it.row;
-    sh.moveRows(sh.getRange(from + ':' + from), 2);
-    list.forEach(function(x){ if(x !== it && x.row >= 2 && x.row < from) x.row += 1; });
-    it.row = 2;
-    moves.push({sku: it.sku, from: from});
-  }
-  locIndexShiftAfterMoves_(moves);
-  return {moved: moves.length, skipped: skipped};
-}
-// 搬列後就地修正「品號→列號」快取：從第 from 列搬到第 2 列 ⇒ 原本 2～from-1 的列號 +1，搬的那個變 2
-function locIndexShiftAfterMoves_(moves){
-  if(!moves.length) return;
-  let idx = null;
-  try{ idx = locIndexCacheGet_(); }catch(e){}
-  if(!idx) return;   // 快取本來就沒有：下次查的時候會照新的列重建
-  moves.forEach(function(m){
-    if(m.from === 2){ idx[m.sku] = 2; return; }
-    Object.keys(idx).forEach(function(k){ const v = idx[k]; if(v >= 2 && v < m.from) idx[k] = v + 1; });
-    idx[m.sku] = 2;
-  });
-  try{ locIndexCacheSet_(idx); }catch(e){ try{ locIndexCacheClear_(); }catch(e2){} }
-}
-function locAfterChange_(sh, results, opt){
-  const out = {};
-  try{ out.recent = locRecentLog_(results, opt); }
-  catch(err){ out.recentError = String(err); try{ appendSysLog_('最近儲位異動寫入失敗', '', '', String(err)); }catch(e){} }
-  try{ out.top = locMoveRowsToTop_(sh, results); }
-  catch(err){ out.topError = String(err); try{ appendSysLog_('儲位列搬到最上面失敗', '', '', String(err)); }catch(e){} }
-  return out;
 }
 
 function locLogRows_(results, opt){
@@ -7367,39 +7308,18 @@ function changeLocation(body){
   if(!sku) return {ok:false, error:'請提供品號'};
   const opt = validateLocBody_(body);
   if(opt.error) return {ok:false, error: opt.error};
-
   const sh = getLocMapSheet_();
   if(!sh) return {ok:false, error:'找不到「' + LOCMAP_TAB.trim() + '」分頁'};
-  let row = locIndex_(sh)[sku];
-  let created = false;
-  if(!row && body && body.createIfMissing && opt.mode !== 'remove'){
-    // 一定要在 ERP 的庫存主檔查得到才准建檔。查不到多半是掃錯或打錯，
-    // 這時候建一列出來，主檔就多一個永遠對不到任何東西的品號。
-    const info = cacheInfoFor_([sku])[sku];
-    const preName = info ? null : locPreName_(body, sku);
-    if(!info && preName === null) return {ok:false, reason:'not_in_erp',
-      error:'庫存主檔裡也沒有品號 ' + sku + '，不建檔。請確認條碼是否掃錯'};
-    if(!info){
-      const bad = locPreSkuError_(sku);
-      if(bad) return {ok:false, reason:'bad_pre_sku', error: bad};
-      row = appendLocRow_(sh, sku, preName + LOC_PRE_NAME_MARK);
-    } else {
-      row = appendLocRow_(sh, info.sku, body.baseName || info.baseName || '');
-    }
-    created = true;
+  // 單件跟批次走同一條（locChangeCore_）：讀一次、搬一次、寫兩次
+  const core = locChangeCore_(sh, [sku], opt, body);
+  const res = core.results[0] || {ok:false, sku: sku, reason:'not_found', error:'文山地圖裡找不到品號 ' + sku};
+  if(!res.ok){
+    if(res.reason === 'not_in_erp') res.error = '庫存主檔裡也沒有品號 ' + sku + '，不建檔。請確認條碼是否掃錯';
+    else if(res.reason === 'not_found' && !res.error) res.error = '文山地圖裡找不到品號 ' + sku;
+    return res;
   }
-  if(!row) return {ok:false, reason:'not_found', error:'文山地圖裡找不到品號 ' + sku};
-
-  // 先回寫來源、再寫紀錄。回寫失敗就整個中止，
-  // 不要留下一筆「紀錄說搬了、地圖上沒搬」的假資料。
-  // 寫入前一定要先確認讀到的是正確的那一列，不然會把別人的儲位改掉
-  const base = readLocRow_(sh, row, sku);
-  if(!base.ok) return base;
-  const res = applyLocChange_(sh, base, opt);
-  if(!res.ok) return res;
-  res.created = created;
-  locLogRows_([res], opt);
-  res.after = locAfterChange_(sh, [res], opt);
+  res.after = core.after;
+  res.timing = core.timing;
   return Object.assign({updated: locUpdateStamp_(opt.staffName)}, res);
 }
 
@@ -7413,48 +7333,182 @@ function changeLocationBatch(body){
   if(!skus.length) return {ok:false, error:'請提供至少一個品號'};
   const opt = validateLocBody_(body);
   if(opt.error) return {ok:false, error: opt.error};
-
   const sh = getLocMapSheet_();
   if(!sh) return {ok:false, error:'找不到「' + LOCMAP_TAB.trim() + '」分頁'};
-  const idx = locIndex_(sh);
+  const core = locChangeCore_(sh, skus, opt, body);
+  const results = core.results;
+  const okCount = results.filter(function(r){ return r.ok; }).length;
+  return {ok: okCount > 0, total: skus.length, okCount: okCount, after: core.after, timing: core.timing,
+          failCount: skus.length - okCount, logged: core.logged,
+          updated: locUpdateStamp_(opt.staffName), results: results};
+}
 
+// ---- 改儲位的核心：單件、批次都走這裡（2026-12-10 重寫求快）----
+// 原本每一件：讀一列 → 儲位、更新、備註分三次寫 → 再讀一次核對 → 一次搬列（moveRows）。
+// 文山地圖一萬七千多列，搬列是最慢的一步；同款 20 件就是 20 次搬列＋一百多次讀寫，現場量到一批 50 秒，
+// 那段時間整個系統的寫入鎖都被它佔著。改成：
+//   1. 要改的列「分段一次讀」（readRowsClustered_，A～L），順便核對品號、先把每件要改成什麼算好；算不出來的（例如要移除的儲位它根本沒有）不搬不寫。
+//   2. 相鄰的列算一段，一段只搬一次（同款通常排在一起，20 件多半 1～3 次）。已經在最上面、順序也對就不搬。
+//   3. 搬完它們剛好是第 2～N+1 列：讀一次 A 欄核對品號，儲位＋更新（C:D）一次寫、備註（L）一次寫。E～K 完全不碰。
+// 第一件在最上面的規則改成「照文山地圖原本的順序」：同一段一次搬，段內順序不會被打散。
+function locChangeCore_(sh, skus, opt, body){
+  const t0 = Date.now(), timing = {};
+  const mark = function(k){ timing[k] = Date.now() - t0; };
+  let idx = locIndex_(sh);
   const create = !!(body && body.createIfMissing) && opt.mode !== 'remove';
-  const info = create ? cacheInfoFor_(skus.filter(function(x){ return !idx[x]; })) : {};
-  const results = [];
-  skus.forEach(function(sku){
-    let row = idx[sku];
-    let created = false;
-    if(!row && create){
+  const results = {};      // sku -> result
+  const created = {};
+  const uniq = [];
+  skus.forEach(function(k){ if(uniq.indexOf(k) < 0) uniq.push(k); });
+
+  // 0) 沒有的先建列（附加在最後面，不會讓既有列號位移）
+  const missing = uniq.filter(function(k){ return !idx[k]; });
+  if(missing.length && create){
+    const info = cacheInfoFor_(missing);
+    missing.forEach(function(sku){
       const c = info[sku];
       const preName = c ? null : locPreName_(body, sku);
-      if(!c && preName === null){
-        results.push({ok:false, sku: sku, reason:'not_in_erp',
-          error:'庫存主檔裡也沒有這個品號，不建檔'});
-        return;
-      }
+      if(!c && preName === null){ results[sku] = {ok:false, sku: sku, reason:'not_in_erp', error:'庫存主檔裡也沒有這個品號，不建檔'}; return; }
       if(!c){
         const bad = locPreSkuError_(sku);
-        if(bad){ results.push({ok:false, sku: sku, reason:'bad_pre_sku', error: bad}); return; }
-        row = appendLocRow_(sh, sku, preName + LOC_PRE_NAME_MARK);
-        idx[sku] = row;
+        if(bad){ results[sku] = {ok:false, sku: sku, reason:'bad_pre_sku', error: bad}; return; }
+        idx[sku] = appendLocRow_(sh, sku, preName + LOC_PRE_NAME_MARK);
       } else {
-        row = appendLocRow_(sh, c.sku, c.baseName || '');
+        idx[sku] = appendLocRow_(sh, c.sku, (uniq.length === 1 && body.baseName) || c.baseName || '');
       }
-      created = true;
+      created[sku] = true;
+    });
+  }
+  mark('建檔');
+
+  // 1) 分段一次讀 A～L，核對品號、先算好每一件要改成什麼
+  const readPlan = function(){
+    const want = uniq.filter(function(k){ return !results[k] && idx[k]; });
+    const byRow = readRowsClustered_(sh, want.map(function(k){ return idx[k]; }), 1, LOCMAP_COL.note);
+    const bad = [];
+    want.forEach(function(k){
+      const v = byRow[idx[k]];
+      if(!v || String(v[LOCMAP_COL.sku - 1] || '').trim() !== k) bad.push(k);
+    });
+    return {byRow: byRow, bad: bad, want: want};
+  };
+  let rp = readPlan();
+  if(rp.bad.length){
+    // 列號快取過期（有人在地圖上插刪過列）：重建一次再讀
+    try{ locIndexCacheClear_(); }catch(e){}
+    idx = locIndex_(sh);
+    rp = readPlan();
+  }
+  mark('讀取');
+  const todo = [];   // {sku, row, hit, next, stamp, note}
+  const stamp = locUpdateStamp_(opt.staffName);
+  uniq.forEach(function(sku){
+    if(results[sku]) return;
+    if(!idx[sku] || rp.bad.indexOf(sku) >= 0){ results[sku] = {ok:false, sku: sku, reason:'not_found', error:'文山地圖裡找不到這個品號'}; return; }
+    const v = rp.byRow[idx[sku]];
+    const cell = String(v[LOCMAP_COL.location - 1] || '').trim();
+    const parsed = parseLocList_(cell);
+    const hit = {ok:true, sku: sku, row: idx[sku], baseName: String(v[LOCMAP_COL.name - 1] || '').trim(),
+                 location: cell, locations: parsed.list, locationExtra: parsed.extra,
+                 updated: String(v[LOCMAP_COL.updated - 1] || '').trim(), note: String(v[LOCMAP_COL.note - 1] || '').trim()};
+    const plan = planLocChange_(hit, opt.mode, opt.target);
+    // 本來就在那裡（移動到同一格、新增一個已經有的存放點）：不寫、不搬、不記，算成功（「原本就在」）。
+    // 同款整批調的時候常常有幾件早就放在新位置，以前會被算成「沒改到」留在清單裡，現場還要一件一件移掉。
+    if(plan.reason === 'same' || plan.reason === 'exists'){
+      results[sku] = {ok:true, unchanged:true, sku: sku, baseName: hit.baseName, from: hit.location, to: hit.location,
+                      target: opt.target, mode: opt.mode, row: hit.row, writeBack: '原本就在 ' + opt.target + '，沒有變更'};
+      return;
     }
-    if(!row){ results.push({ok:false, sku: sku, reason:'not_found', error:'文山地圖裡找不到這個品號'}); return; }
-    const base = readLocRow_(sh, row, sku);
-    if(!base.ok){ results.push(Object.assign({sku: sku}, base)); return; }
-    const r = applyLocChange_(sh, base, opt);
-    r.created = created;
-    results.push(r);
+    if(plan.error){ results[sku] = {ok:false, sku: sku, reason: plan.reason, error: plan.error}; return; }
+    todo.push({sku: sku, row: hit.row, hit: hit, next: plan.next,
+               note: mergeLocNote_(hit.note, buildLocNote_(hit.location, plan.next, opt.staffName, opt.qty), opt.note)});
   });
-  const logged = locLogRows_(results, opt);
-  const after = locAfterChange_(sh, results, opt);
-  const okCount = results.filter(function(r){ return r.ok; }).length;
-  return {ok: okCount > 0, total: skus.length, okCount: okCount, after: after,
-          failCount: skus.length - okCount, logged: logged,
-          updated: locUpdateStamp_(opt.staffName), results: results};
+
+  // 2) 相鄰的列一段一次搬到最上面
+  let moved = 0, skippedMove = false;
+  if(todo.length){
+    todo.sort(function(a, b){ return a.row - b.row; });
+    const already = todo.every(function(t, i){ return t.row === 2 + i; });
+    if(already) skippedMove = true;
+    else {
+      const runs = [];
+      todo.forEach(function(t){
+        const last = runs[runs.length - 1];
+        if(last && t.row === last.to + 1){ last.to = t.row; last.items.push(t); }
+        else runs.push({from: t.row, to: t.row, items: [t]});
+      });
+      const moves = [];
+      for(let i = runs.length - 1; i >= 0; i--){
+        const r = runs[i];
+        const len = r.to - r.from + 1;
+        if(r.from !== 2) sh.moveRows(sh.getRange(r.from + ':' + r.to), 2);
+        moves.push({from: r.from, len: len, skus: r.items.map(function(t){ return t.sku; })});
+        // 上面還沒搬的段往下推 len 列
+        for(let j = 0; j < i; j++){ runs[j].from += len; runs[j].to += len; }
+        moved++;
+      }
+      locIndexShiftAfterBlockMoves_(moves);
+    }
+    todo.forEach(function(t, i){ t.row = 2 + i; });
+  }
+  mark('搬列');
+
+  // 3) 搬完是第 2～N+1 列：核對品號後一次寫
+  if(todo.length){
+    const n = todo.length;
+    const skuCol = sh.getRange(2, LOCMAP_COL.sku, n, 1).getValues();
+    const okAll = todo.every(function(t, i){ return String(skuCol[i][0] || '').trim() === t.sku; });
+    if(!okAll){
+      // 搬完對不上（極少見：搬的同時有人在地圖上插刪列）→ 退回逐件、照品號找列寫，不冒險整段寫
+      try{ locIndexCacheClear_(); }catch(e){}
+      idx = locIndex_(sh);
+      todo.forEach(function(t){
+        const r = idx[t.sku];
+        const chk = r ? String(sh.getRange(r, LOCMAP_COL.sku).getValue() || '').trim() : '';
+        if(!r || chk !== t.sku){ t.fail = '找不到這一列（地圖剛被改過），沒有寫'; return; }
+        sh.getRange(r, LOCMAP_COL.location, 1, 2).setValues([[t.next, stamp]]);
+        sh.getRange(r, LOCMAP_COL.note).setValue(t.note);
+        t.row = r;
+      });
+    } else {
+      sh.getRange(2, LOCMAP_COL.location, n, 2).setValues(todo.map(function(t){ return [t.next, stamp]; }));
+      sh.getRange(2, LOCMAP_COL.note, n, 1).setValues(todo.map(function(t){ return [t.note]; }));
+    }
+  }
+  mark('寫入');
+
+  todo.forEach(function(t){
+    results[t.sku] = t.fail ? {ok:false, sku: t.sku, error: t.fail} : {ok:true, sku: t.sku, baseName: t.hit.baseName,
+      from: t.hit.location || '（原本沒有儲位）', to: t.next, target: opt.target, mode: opt.mode, row: t.row,
+      writeBack: '已回寫第' + t.row + '列', updatedStamp: stamp, noteAfter: t.note, created: !!created[t.sku]};
+  });
+  // 回傳照送進來的順序
+  const list = skus.map(function(k){ return results[k] || {ok:false, sku: k, reason:'not_found', error:'文山地圖裡找不到這個品號'}; });
+  const changed = list.filter(function(r){ return r.ok && !r.unchanged; });   // 沒變的不記紀錄
+  const logged = locLogRows_(changed, opt);
+  let after = {};
+  try{ after.recent = locRecentLog_(changed, opt); }
+  catch(err){ after.recentError = String(err); try{ appendSysLog_('最近儲位異動寫入失敗', '', '', String(err)); }catch(e){} }
+  after.top = {moved: moved, alreadyOnTop: skippedMove};
+  mark('紀錄');
+  timing.件數 = todo.length; timing.搬列次數 = moved; timing.原本就在 = list.filter(function(r){ return r.unchanged; }).length;
+  if(timing['紀錄'] > 8000){ try{ appendSysLog_('改儲位耗時', '', '', JSON.stringify(timing)); }catch(e){} }
+  return {results: list, after: after, logged: logged, timing: timing};
+}
+// 一段一段搬到第 2 列之後，就地修正「品號→列號」快取。moves 照實際搬的順序（由下往上）：
+// 每一段從 from 搬到第 2 列 ⇒ 原本 2～from-1 的列號 +len，這一段變成 2～2+len-1
+function locIndexShiftAfterBlockMoves_(moves){
+  if(!moves.length) return;
+  let idx = null;
+  try{ idx = locIndexCacheGet_(); }catch(e){}
+  if(!idx) return;
+  moves.forEach(function(m){
+    if(m.from !== 2){
+      Object.keys(idx).forEach(function(k){ const v = idx[k]; if(v >= 2 && v < m.from) idx[k] = v + m.len; });
+    }
+    m.skus.forEach(function(k, i){ idx[k] = 2 + i; });
+  });
+  try{ locIndexCacheSet_(idx); }catch(e){ try{ locIndexCacheClear_(); }catch(e2){} }
 }
 
 // ================= 商品主圖對照 =================

@@ -105,7 +105,7 @@ const _srv = http.createServer((q, r) => {
   ck('沒有同款時不放同款按鈕', await pg.evaluate(() => ![...document.querySelectorAll('#locBatchList .loc-row.bad button')].some(b => b.textContent === '同款規格')));
 
   console.log('\n【山物獵人網購倉：不算文山，但要看得到】');
-  await pg.evaluate(() => { locBatch.length = 0; window.apiPost = async (a, p) => a === 'findSiblingSkus' ? {ok: true, siblings: [
+  await pg.evaluate(() => { locBatch.length = 0; sibPrefetchClear_(); window.apiPost = async (a, p) => a === 'findSiblingSkus' ? {ok: true, siblings: [
       {sku: '107620FB124A2XL', why: '同品號前綴', baseName: 'KSHIDA 男薄款單層防風抗水衝鋒衣 彩藍/2XL', spec: '彩藍', stockWs: '', stockMain: '', stockHunter: '2', location: '', inMap: false},
       {sku: '107620FB124B3XL', why: '同品號前綴', baseName: 'x', spec: '紅色', stockWs: '1', stockMain: '', stockHunter: '', location: 'C06-2', inMap: true},
       {sku: '107620FB124C2XL', why: '同品號前綴', baseName: 'x', spec: '黑色', stockWs: '', stockMain: '', stockHunter: '', location: 'C06-2', inMap: true}]} : {ok: true}; });
@@ -150,6 +150,32 @@ const _srv = http.createServer((q, r) => {
   await pg.evaluate(() => locScan('4710000000017'));
   await pg.waitForTimeout(300);
   ck('全數字條碼：沒有「當新品建檔」', await pg.evaluate(() => ![...document.querySelectorAll('#locBatchList .loc-row.bad button')].some(b => b.textContent === '當新品建檔')));
+
+  console.log('\n【掃進來就先在背景查同款：按「同款規格」不用再等】');
+  await pg.evaluate(() => {
+    locBatch.length = 0; sibPrefetchClear_(); window.__calls = [];
+    window.apiPost = async (a, p) => {
+      __calls.push([a, JSON.stringify(p)]);
+      if(a === 'lookupLocations') return {ok: true, found: [{sku: p.skus[0], baseName: '手套', spec: '', location: 'C06-2', locations: ['C06-2']}], newItems: []};
+      if(a === 'findSiblingSkus'){ await new Promise(r => setTimeout(r, 300)); return {ok: true, siblings: [
+        {sku: '2076252I75002B', why: '同品號前綴', baseName: '手套', spec: '黑灰', stockWs: '1', stockMain: '', location: 'C06-2', inMap: true},
+        {sku: '2076252I75002C', why: '同品號前綴', baseName: '手套', spec: '藏藍', stockWs: '1', stockMain: '', location: 'C06-2', inMap: true}]}; }
+      return {ok: true};
+    };
+  });
+  await pg.evaluate(() => locScan('2076252I75002A'));
+  await pg.waitForTimeout(400);   // 背景查完
+  ck('掃到就順便在背景查同款（只查一次）', (await pg.evaluate(() => __calls.filter(c => c[0] === 'findSiblingSkus').length)) === 1);
+  const t0 = Date.now();
+  await pg.evaluate(() => openSiblings('2076252I75002A'));
+  await pg.waitForFunction(() => typeof sibCandidates !== 'undefined' && sibCandidates.length === 2, null, {timeout: 3000}).catch(() => {});
+  const ms = Date.now() - t0;
+  ck('按「同款規格」直接用查好的：不用再問後端，' + ms + 'ms 就出來', (await pg.evaluate(() => __calls.filter(c => c[0] === 'findSiblingSkus').length)) === 1 && ms < 250, ms);
+  await pg.evaluate(() => closeSiblings(true));
+  await pg.evaluate(() => locScan('2076252I75002D'));
+  await pg.waitForTimeout(100);
+  ck('同一款再掃一件：不重複查', (await pg.evaluate(() => __calls.filter(c => c[0] === 'findSiblingSkus').length)) === 1);
+  await pg.evaluate(() => sibPrefetchClear_());
 
   ck('沒有頁面錯誤', errs.length === 0, errs);
   await b.close(); _srv.close();
