@@ -367,6 +367,19 @@
      字級刻意排在貨號與品名之間，顏色用薄荷綠——這個色在整套介面裡沒有別的用途，
      不會跟藍色（儲位／訂單號）、橘色（警告）、紅色（錯誤）混淆。 */
   .spec-text{font-size:16px;font-weight:700;color:var(--spec);line-height:1.35;}
+  /* 同款不同規格擺在一起時，品號／品名「不一樣的那一段」標出來（2026/12/10：雪手套 A／C／D 三件
+     看起來一模一樣，差別只在品號最後一碼被擠到第二行、跟品名最後的顏色）。共同的前段照常、尾段反白放大。 */
+  .sku-tail{display:inline-block;background:var(--gold);color:#111;border-radius:5px;padding:0 5px;margin-left:2px;
+    font-size:1.12em;line-height:1.15;}
+  .name-tail{display:inline-block;color:var(--spec);font-weight:800;font-size:1.18em;border-bottom:2px solid var(--spec);
+    line-height:1.2;margin-left:2px;}
+  .loc-row .sku-badge, .tr-row .sku-badge{font-size:17px;padding:3px 7px;}
+  /* 小手機：「移除／同款規格」改到下面一排並排，品號拿到整個寬度（不然 14 碼品號會被擠成兩行） */
+  @media (max-width:420px){
+    .loc-row{flex-wrap:wrap;}
+    .loc-row > .loc-act{flex-direction:row !important;width:100%;padding-left:68px;}
+    .loc-row > .loc-act .btn{flex:1;}
+  }
   td .spec-text{font-size:15px;}
   /* 規格可以點開看該規格的實際圖片。加底線＋放大鏡符號，不然沒人知道它可以點。 */
   .spec-text.clickable{cursor:zoom-in;text-decoration:underline;text-decoration-style:dotted;
@@ -1979,7 +1992,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.40';
+const FRONTEND_VERSION = '2026-12-10.41';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -2133,6 +2146,33 @@ function specHtml(sku, spec){
     ? ' onclick="event.stopPropagation();openImgView(\'' + String(sku).replace(/'/g, "\\'") + '\')"'
     : '';
   return '<div class="' + cls + '"' + onclick + ' style="margin-top:5px;">' + escapeHtml(spec) + '</div>';
+}
+
+// ---- 同款不同規格：標出「不一樣的那一段」 ----
+// 跟畫面上其他品項比：找跟它最像的那一個，共同的前段照常顯示，後面不一樣的那段反白。
+// 沒有很像的（共同前段太短）就照原樣，不要把每一列都標得花花綠綠。
+function commonPrefixLen_(a, b){ let i = 0; const n = Math.min(a.length, b.length); while(i < n && a[i] === b[i]) i++; return i; }
+function diffStart_(s, peers){
+  let best = 0;
+  (peers || []).forEach(function(p){ p = String(p || ''); if(!p || p === s) return; const k = commonPrefixLen_(s, p); if(k > best) best = k; });
+  return best;
+}
+function skuEmphHtml_(sku, peers){
+  const s = String(sku || ''), k = diffStart_(s, peers);
+  if(k < 5 || k >= s.length) return escapeHtml(s);
+  return escapeHtml(s.slice(0, k)) + '<span class="sku-tail">' + escapeHtml(s.slice(k)) + '</span>';
+}
+function nameEmphHtml_(name, peers){
+  const s = String(name || '');
+  let k = diffStart_(s, peers);
+  if(k < 4 || k >= s.length) return escapeHtml(s);
+  // 從詞的開頭標（「粉色／粉紅」不要只標「色／紅」）：往前找最近的空白、括號、斜線、逗號，離得不遠才退
+  let cut = -1;
+  [' ', '　', '(', '（', '/', '／', ',', '，', '-', '_'].forEach(function(ch){ cut = Math.max(cut, s.lastIndexOf(ch, k - 1)); });
+  if(cut >= 0 && k - cut <= 4) k = cut + 1;
+  const tail = s.slice(k);
+  if(!tail.trim() || tail.length > 24) return escapeHtml(s);   // 差很多就不是同款，不標
+  return escapeHtml(s.slice(0, k)) + '<span class="name-tail">' + escapeHtml(tail) + '</span>';
 }
 
 // 縮圖的 HTML。沒有對照到的貨號顯示「無圖」而不是破圖——
@@ -3574,6 +3614,7 @@ function startNewBatch(){
   renderPickList();
 }
 
+let pickPeerSkus_ = [], pickPeerNames_ = [];
 function renderPickList(){
   renderStaffSelects();
   renderPickStatus_();
@@ -3686,6 +3727,8 @@ function renderPickList(){
     return;
   }
 
+  pickPeerSkus_ = rows.concat(transferRows).map(function(x){ return x.sku; });
+  pickPeerNames_ = rows.concat(transferRows).map(function(x){ return x.baseName || ''; });
   rows.sort(function(a,b){
     if(!!a.picked !== !!b.picked) return a.picked ? 1 : -1;   // 已揀的沉到最下面
     return locationSortKey(a.location) < locationSortKey(b.location) ? -1 : 1;
@@ -3726,9 +3769,9 @@ function renderPickList(){
           (!r.picked && r.legacyPicker ? '<div class="pk-legacy">⚠ 舊系統已揀：' + escapeHtml(r.legacyPicker) + '</div>' : '') +
           // 由上而下：貨號 → 規格 → 品名 → 賣場/訂單號。
           // 前兩項才是「拿對東西」要看的，品名長又常常好幾款共用開頭，擺在第三行。
-          '<div class="sku-badge">' + escapeHtml(r.sku) + '</div>' +
+          '<div class="sku-badge">' + skuEmphHtml_(r.sku, pickPeerSkus_) + '</div>' +
           (r.spec ? specHtml(r.sku, r.spec) : '') +
-          '<div style="font-weight:700;margin-top:3px;">' + escapeHtml(r.baseName) + '</div>' +
+          '<div style="font-weight:700;margin-top:3px;">' + nameEmphHtml_(r.baseName, pickPeerNames_) + '</div>' +
           // 單張模式不重複賣場（上面一行已經寫了），批次要看訂單號才分得回去
           (pickMode === 'batch' ? '<div class="hint" style="margin-top:2px;">' + escapeHtml(r.store) + orderTag + '</div>' : '') +
         '</div>' +
@@ -4041,6 +4084,8 @@ function renderLocBatch(){
     + (dead ? '（' + dead + ' 件查無資料）' : '')
     + (failed ? '（' + failed + ' 件上次沒改到）' : '');
 
+  const okRows = locBatch.filter(function(x){ return x.ok; });
+  const peerSkus = okRows.map(function(x){ return x.sku; }), peerNames = okRows.map(function(x){ return x.baseName || ''; });
   list.innerHTML = locBatch.map(function(it){
     if(it.pending){
       return '<div class="loc-row pending"><div class="body"><div class="sku-badge">' + escapeHtml(it.code)
@@ -4054,15 +4099,16 @@ function renderLocBatch(){
     }
     return '<div class="loc-row">' + thumbHtml(it.sku, it.baseName) +
       '<div class="body">' +
-        '<div class="sku-badge">' + escapeHtml(it.sku) + '</div>' +
+        '<div class="sku-badge">' + skuEmphHtml_(it.sku, peerSkus) + '</div>' +
         (it.isNew ? '<span class="tag-new">新品·將建檔</span>' : '') +
-        '<div style="font-weight:700;margin-top:3px;font-size:13px;">' + escapeHtml(it.baseName||'（無品名）') + '</div>' +
+        (it.spec ? specHtml(it.sku, it.spec) : '') +
+        '<div style="font-weight:700;margin-top:3px;font-size:13px;">' + (it.baseName ? nameEmphHtml_(it.baseName, peerNames) : '（無品名）') + '</div>' +
         (it.isNew ? '' : '<div style="margin-top:2px;">' + locChipsHtml(it.location) + '</div>') +
         (it.note ? '<div class="hint" style="margin-top:2px;">備註：' + escapeHtml(it.note) + '</div>' : '') +
         (it.failNote ? '<div class="hint" style="margin-top:2px;color:var(--danger);">上次沒改到：'
           + escapeHtml(it.failNote) + '</div>' : '') +
       '</div>' +
-      '<div style="display:flex;flex-direction:column;gap:5px;">' +
+      '<div class="loc-act" style="display:flex;flex-direction:column;gap:5px;">' +
         '<button class="btn gray sm" onclick="locRemove(' + it.uid + ')">移除</button>' +
         '<button class="btn gray sm" onclick="openSiblings(\'' + escapeHtml(it.sku).replace(/'/g, "\\'") + '\')">同款規格</button>' +
       '</div>' +
@@ -5083,6 +5129,8 @@ function transferSortKey_(it){
 }
 
 function renderTransferLists(){
+  trPeerSkus_ = transferPending.concat(transferDone).map(function(x){ return x.sku; });
+  trPeerNames_ = transferPending.concat(transferDone).map(function(x){ return x.baseName || ''; });
   const pendingBox = document.getElementById('transferPendingList');
   const doneBox = document.getElementById('transferDoneList');
   document.getElementById('transferPendingCount').textContent = transferPending.length;
@@ -5194,15 +5242,16 @@ async function transferCloseDay(btn, day){
   loadTransferPending();
 }
 
+let trPeerSkus_ = [], trPeerNames_ = [];
 function transferRowHtml(it, isDone){
   const left = it.qty - it.scannedQty;
   const safeSku = String(it.sku).replace(/'/g, "\\'");
   return '<div class="tr-row' + (isDone ? ' done' : '') + '">' + thumbHtml(it.sku, it.baseName) +
     '<div class="body">' +
       (isDone ? '<div class="tr-done-tag">✅ 已完成</div>' : '') +
-      '<div class="sku-badge">' + escapeHtml(it.sku) + '</div>' +
-      '<div style="font-weight:700;margin-top:3px;font-size:13px;">' + escapeHtml(it.baseName || '（無品名）') +
-        (it.spec ? '　' + escapeHtml(it.spec) : '') + '</div>' +
+      '<div class="sku-badge">' + skuEmphHtml_(it.sku, trPeerSkus_) + '</div>' +
+      '<div style="font-weight:700;margin-top:3px;font-size:13px;">' + (it.baseName ? nameEmphHtml_(it.baseName, trPeerNames_) : '（無品名）') +
+        (it.spec ? '　<span class="name-tail">' + escapeHtml(it.spec) + '</span>' : '') + '</div>' +
       '<div class="tr-count">應收 ' + it.qty + '　已掃 ' + it.scannedQty +
         (isDone ? '' : '　<span class="left' + (left <= 0 ? ' zero' : '') + '">還缺 ' + Math.max(left, 0) + '</span>') +
       '</div>' +
@@ -5615,13 +5664,14 @@ function renderSibList(){
       + '</p>';
     return;
   }
+  const sibPeers = sibCandidates.map(function(x){ return x.sku; });
   box.innerHTML = shown.map(function(x){
     return '<label class="sib-row">' +
       '<input type="checkbox" data-sku="' + escapeHtml(x.sku) + '"' + (x.checked ? ' checked' : '') + '>' +
-      '<div class="t"><b>' + escapeHtml(x.sku) + '</b>' +
+      '<div class="t"><b>' + skuEmphHtml_(x.sku, sibPeers) + '</b>' +
         (x.inMap ? '' : '<span class="tag-new">未建檔</span>') +
         '<div>' + escapeHtml((x.baseName || '').slice(0, 40)) + '</div>' +
-        '<div style="color:var(--muted);">' + escapeHtml(x.spec || '') +
+        '<div style="color:var(--muted);">' + (x.spec ? '<span class="name-tail" style="font-size:1.1em;">' + escapeHtml(x.spec) + '</span>' : '') +
           (x.location ? '　現在：' + escapeHtml(x.location) : '') + '</div>' +
       '</div>' +
       '<div class="qty' + (x.hasStock ? ' has' : '') + '">文山 ' + escapeHtml(x.stockWs || '0') + '</div>' +
@@ -8079,9 +8129,9 @@ function renderTransferSection(transferRows, scope){
       '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">' +
         thumbHtml(r.sku, r.baseName) +
         '<div style="flex:1;min-width:0;' + (r.picked ? 'text-decoration:line-through;' : '') + '">' +
-          '<div class="sku-badge">' + escapeHtml(r.sku) + '</div>' +
+          '<div class="sku-badge">' + skuEmphHtml_(r.sku, pickPeerSkus_) + '</div>' +
           (r.spec ? specHtml(r.sku, r.spec) : '') +
-          '<div style="font-weight:700;margin-top:3px;">' + escapeHtml(r.baseName) + '</div>' +
+          '<div style="font-weight:700;margin-top:3px;">' + nameEmphHtml_(r.baseName, pickPeerNames_) + '</div>' +
           '<div class="hint" style="margin-top:2px;"><b style="color:var(--blue);">' + escapeHtml(r.orderNo) + '</b></div>' +
         '</div>' +
         '<div style="text-align:right;white-space:nowrap;">' +
@@ -8626,6 +8676,7 @@ function renderItemTable(){
   const tbody = document.querySelector('#itemTable tbody');
   tbody.innerHTML='';
   let done=0, total=0;
+  const shipPeerSkus = current.items.map(x=>x.sku), shipPeerNames = current.items.map(x=>x.baseName || x.name || '');
   current.items.forEach(i=>{
     total += i.qty; done += Math.min(i.scanned,i.qty);
     const tr = document.createElement('tr');
@@ -8647,7 +8698,7 @@ function renderItemTable(){
     const specCell = i.spec ? specHtml(i.sku, i.spec) : '';
     const nameText = i.baseName || i.name || '';
     tr.innerHTML = `<td class="c-img">${thumbHtml(i.sku, i.baseName || i.name)}</td>`+
-      `<td class="c-sku"><span class="sku-text">${escapeHtml(i.sku)}</span>${specCell}</td><td class="c-name">${escapeHtml(nameText)}</td>`+
+      `<td class="c-sku"><span class="sku-text">${skuEmphHtml_(i.sku, shipPeerSkus)}</span>${specCell}</td><td class="c-name">${nameEmphHtml_(nameText, shipPeerNames)}</td>`+
       `<td class="c-qty">${i.qty}</td><td class="c-scan">${i.scanned}</td><td class="c-st">${label}</td>`+
       `<td class="c-mob">應出 <b>${i.qty}</b>　已掃 <b>${i.scanned}</b>　${label}</td>`+
       `<td class="c-act" style="white-space:nowrap;">`+
