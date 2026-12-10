@@ -151,5 +151,13 @@ ck(BACKEND['訂單'] && BACKEND['價格快照'], '其他分頁沒被動到');
 BACKEND['蝦皮資料更新'] = makeSheet('蝦皮資料更新', [['有人自己又建了一個']]);
 X.shopeeRemoveOldTabsOnce_();
 ck(!!BACKEND['蝦皮資料更新'], '只做一次：之後有人自己建同名分頁不會又被刪');
+
+console.log('\n【ODM V2（1192278230）】');
+const v2 = [['et_title_product_id'], ['sales_info', 'h', '0', '1192278230', '{}'], ['商品ID','商品名稱','商品選項ID','商品規格名稱','主商品貨號','商品選項貨號','價格'], ['', '', '', '', '', '', '必填'],
+  ['900', 'ODM V2 帽子', '9001', '黑', '', 'SKU-A', '600']];
+r = X.shopeeApplyFile_({name: 'mass_update_sales_info_1192278230.xlsx', values: v2}, false);
+ck(r.ok && r.shop === 'ODM V2' && r.added === 1, '認得 ODM V2、新增一列', r);
+ck(find('1192278230', 'SKU-A') && find('1192278230', 'SKU-A')[1] === 'ODM V2' && find('1192278230', 'SKU-A')[11] === 600, '存自己的賣場ID／名稱（商品連結要用它自己的）');
+ck(find('875898924', 'SKU-A')[11] === 520, '同貨號在秀山莊那一列不受影響');
 console.log(fail ? '\n失敗 ' + fail + ' 項' : '\n全部通過');
 process.exit(fail ? 1 : 0);

@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.247';
+const BACKEND_VERSION = '2026-12-10.248';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -10651,7 +10651,11 @@ function shopeeDialogJs_(){
 // （下拉選單要顯示中文名稱給人選，實際比對用ID）。
 const SHOPEE_SHOPS = [
   {id:'875898924', name:'秀山莊'}, {id:'1451255398', name:'XLAND'},
-  {id:'198785670', name:'青森戶外'}, {id:'820820755', name:'MCED'}, {id:'174330525', name:'ODM'}
+  {id:'198785670', name:'青森戶外'}, {id:'820820755', name:'MCED'}, {id:'174330525', name:'ODM'},
+  // ODM V2（2026-12-10 使用者）：ODM 的第二個賣場，庫存跟商品資料都跟 ODM 共用
+  // （ODM士林倉、三相之力、山物獵人網購倉、門外漢門市倉）。資料照樣存自己的賣場ID——
+  // 商品連結 shopee.tw/product/{賣場ID}/{商品ID} 要用它自己的，查售價也會分開列出 ODM／ODM V2 兩個價格。
+  {id:'1192278230', name:'ODM V2', sameStockAs:'ODM'}
 ];
 
 
