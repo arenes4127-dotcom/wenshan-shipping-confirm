@@ -432,6 +432,17 @@ ERP 調撥單〔品名不同、數量合併〕。掃描先扣前一份，後一�
 
 ---
 
+### 蝦皮資料更新：APP 拖檔案（2026/12/10）
+
+「訂單資料」頁最上面的拖檔區：蝦皮賣家中心「批次更新」匯出的**銷售資訊**（sales_info）、**媒體資訊**（media_info），可一次拖多個。
+- 讀檔在瀏覽器：`xlsx.mini.min.js`（SheetJS 0.18.5，跟 qrcode.js 一樣放在同資料夾、用到才載入）。整份表格送後端。
+- **自動認賣場**：匯出檔第 2 列是「sales_info／media_info, 雜湊, 0, **賣場ID**, …」，對 `SHOPEE_SHOPS`（秀山莊 875898924…）就知道賣場，不用人選；不認得的賣場代碼直接擋下。
+- 後端 `shopeeApplyFile_(body, dryRun)`：`shopeeImportPreview`（不拿鎖、不寫）→ 人確認 → `shopeeImport`。目標「貨號對應選項」整片讀一次、
+  記憶體比對（同賣場＋同貨號＝更新，沒有就新增，別的賣場同貨號不動），改過的列整段寫回（舊的暫存分頁流程一格一格寫，2 萬列會超過 6 分鐘）。
+- 媒體資訊：`option_N_for_variation_1`／`option_image_N_for_variation_1` 英文欄名在第 1 列，舊的 `parseShopeeMediaInfo_` 只看中文表頭列找不到，等於沒讀過圖；新的掃前幾列。
+- 商品連結不用匯：`shopee.tw/product/{賣場ID}/{商品ID}` 由 APP 組。舊的試算表暫存分頁流程保留不動。
+- 測試：`tests/shopee_import_harness.js`、`tests/shopee_import_ui.js`。用使用者的 5 個秀山莊銷售資訊檔實測：每檔約 0.8MB、比對寫回 <0.1 秒（記憶體）。
+
 ### 介面全面檢查（2026/12/10）
 
 手機寬度（412px、觸控）逐頁量：橫向溢出、按鈕大小、沒綁動作的按鈕、彈出視窗有沒有出口；再用「只往游標所在的框打字＋Enter」

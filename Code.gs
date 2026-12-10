@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.235';
+const BACKEND_VERSION = '2026-12-10.236';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -150,7 +150,7 @@ const NO_LOCK_ACTIONS = {
   lookupLocation: 1, lookupLocations: 1, getLocationVocab: 1, findSiblingSkus: 1,
   listLocationContents: 1, getShopeePriceInfo: 1, getTransferPending: 1, __versioncheck__: 1,
   getCountSession: 1, listCountSessions: 1, searchLocations: 1, getBarcodePatch: 1,
-  getLabelInfo: 1, getLabelQueue: 1
+  getLabelInfo: 1, getLabelQueue: 1, shopeeImportPreview: 1
 };
 
 // ---------------- 寫入鎖 ----------------
@@ -284,6 +284,8 @@ function doPost(e){
       case 'bindBarcode': result = bindBarcode(body); break;
       case 'listLocationContents': result = listLocationContents(body); break;
       case 'getShopeePriceInfo': result = getShopeePriceInfo_(body); break;
+      case 'shopeeImportPreview': result = shopeeApplyFile_(body, true); break;
+      case 'shopeeImport': result = shopeeApplyFile_(body, false); break;
       case 'getTransferPending': result = getTransferPending(); break;
       case 'scanTransferBatch': result = scanTransferBatch(body.ops || []); break;
       case 'closeTransferItem': result = closeTransferItem(body); break;
@@ -10511,6 +10513,197 @@ function parseShopeeMediaInfo_(sh){
     });
   });
   return {ok:true, byProduct: byProduct};
+}
+
+// ================= 蝦皮資料更新：APP 拖檔案進來（2026/12/10）=================
+// 原本要把匯出檔整塊貼到兩個分頁、手選賣場、再勾選；五個檔就要做五次。
+// 而且舊的寫法是一格一格寫，2 萬列會超過 Apps Script 6 分鐘上限。
+// 這裡改成：APP 端讀 xlsx（SheetJS），把整份內容送上來；後端自己認檔案種類跟賣場，
+// 目標表整片讀一次、在記憶體裡比對、再整段寫回。
+//
+// 認賣場：蝦皮匯出檔第 2 列是「sales_info／media_info, 雜湊, 0, 賣場ID, 篩選條件」，
+// 第 4 欄就是賣場ID（秀山莊 875898924），對 SHOPEE_SHOPS 就知道是哪個賣場，不用人選。
+const SHOPEE_FILE_TYPES = {sales_info: '銷售資訊', media_info: '媒體資訊'};
+function shopeeDetect_(values){
+  for(let r = 0; r < Math.min(values.length, 6); r++){
+    const a = String((values[r] || [])[0] || '').trim();
+    if(/^[a-z_]+_info$/.test(a)){
+      const shopId = String(values[r][3] || '').trim();
+      const shop = SHOPEE_SHOPS.find(function(x){ return x.id === shopId; });
+      return {type: a, typeName: SHOPEE_FILE_TYPES[a] || a, shopId: shopId, shopName: shop ? shop.name : ''};
+    }
+  }
+  return null;
+}
+function shopeeHeaderIdx_(values, required, maxScan){
+  for(let r = 0; r < Math.min(values.length, maxScan || 15); r++){
+    const set = {};
+    (values[r] || []).forEach(function(c){ set[String(c || '').trim()] = true; });
+    if(required.every(function(l){ return set[l]; })) return r;
+  }
+  return -1;
+}
+// sales_info：規則跟 parseShopeeSalesInfo_ 一樣（選項貨號優先、規格逗號切兩階、選項序號＝第一次出現的順序）
+function parseShopeeSalesValues_(values){
+  const required = ['商品ID', '商品選項ID', '商品規格名稱', '價格'];
+  const h = shopeeHeaderIdx_(values, required);
+  if(h < 0) return {ok:false, error:'找不到表頭列（需要：' + required.join('／') + '）'};
+  const headers = values[h].map(function(x){ return String(x || '').trim(); });
+  const idx = {};
+  ['商品ID','商品名稱','商品選項ID','商品規格名稱','主商品貨號','商品選項貨號','價格'].forEach(function(k){ idx[k] = headers.indexOf(k); });
+  if(idx['商品選項貨號'] < 0 && idx['主商品貨號'] < 0) return {ok:false, error:'找不到「商品選項貨號」也找不到「主商品貨號」'};
+  const get = function(row, k){ return idx[k] >= 0 ? row[idx[k]] : ''; };
+  const seqCounter = {}, nextSeq = {}, records = [];
+  let noSku = 0, total = 0;
+  for(let i = h + 1; i < values.length; i++){
+    const row = values[i] || [];
+    const productId = String(get(row, '商品ID') || '').trim();
+    if(!/^\d+$/.test(productId)) continue;   // 表頭下面的「必填／說明」列、空列
+    total++;
+    const sku = String(get(row, '商品選項貨號') || '').trim() || String(get(row, '主商品貨號') || '').trim();
+    if(!sku){ noSku++; continue; }
+    const specRaw = String(get(row, '商品規格名稱') || '').trim();
+    const segs = specRaw ? specRaw.split(',').map(function(x){ return x.trim(); }) : [];
+    let optionName = '', secondTier = '', matchType = '無規格(單一SKU)';
+    if(segs.length === 1){ optionName = segs[0]; matchType = '完全相符'; }
+    else if(segs.length >= 2){ optionName = segs[0]; secondTier = segs.slice(1).join(','); matchType = '第一階相符'; }
+    if(!seqCounter[productId]) seqCounter[productId] = {};
+    if(!nextSeq[productId]) nextSeq[productId] = 1;
+    if(optionName && !seqCounter[productId][optionName]) seqCounter[productId][optionName] = nextSeq[productId]++;
+    const seq = optionName ? seqCounter[productId][optionName] : nextSeq[productId];
+    const priceTxt = String(get(row, '價格') || '').replace(/,/g, '').trim();
+    records.push({sku: sku, itemId: productId, itemName: String(get(row, '商品名稱') || '').trim(),
+      modelId: String(get(row, '商品選項ID') || '').trim(), specName: specRaw, seq: seq, optionName: optionName,
+      secondTier: secondTier, price: (priceTxt !== '' && !isNaN(Number(priceTxt))) ? Number(priceTxt) : priceTxt, matchType: matchType});
+  }
+  return {ok:true, records: records, noSku: noSku, totalRows: total};
+}
+// media_info：option_N_for_variation_1（選項名稱）／option_image_N_for_variation_1（圖）成對。
+// 這些英文欄名在第 1 列（中文表頭在第 3 列），所以掃前幾列找，不只看中文表頭那一列
+// （舊的 parseShopeeMediaInfo_ 只看中文表頭列，英文欄名在那一列找不到，等於從來沒讀到圖）。
+function parseShopeeMediaValues_(values){
+  const scan = Math.min(values.length, 8);
+  let pidCol = -1, dataFrom = -1;
+  const pairCols = [];
+  for(let r = 0; r < scan; r++){
+    const hs = (values[r] || []).map(function(x){ return String(x || '').trim(); });
+    if(pidCol < 0){ const c = hs.indexOf('商品ID'); if(c >= 0){ pidCol = c; dataFrom = r + 1; } }
+    if(pidCol < 0){ const c = hs.indexOf('et_title_product_id'); if(c >= 0) pidCol = c; }
+    if(!pairCols.length){
+      hs.forEach(function(hh, c){
+        const m = /^option_(\d+)_for_variation_1$/.exec(hh);
+        if(!m) return;
+        const imgCol = hs.indexOf('option_image_' + m[1] + '_for_variation_1');
+        if(imgCol >= 0) pairCols.push({nameCol: c, imgCol: imgCol});
+      });
+    }
+  }
+  if(pidCol < 0 || !pairCols.length) return {ok:true, byProduct: {}, products: 0};
+  const byProduct = {};
+  for(let i = Math.max(dataFrom, 1); i < values.length; i++){
+    const row = values[i] || [];
+    const pid = String(row[pidCol] || '').trim();
+    if(!/^\d+$/.test(pid)) continue;
+    const map = byProduct[pid] || (byProduct[pid] = {});
+    pairCols.forEach(function(p){
+      const name = String(row[p.nameCol] || '').trim(), img = String(row[p.imgCol] || '').trim();
+      if(name && img && !map[name]) map[name] = img;
+    });
+  }
+  return {ok:true, byProduct: byProduct, products: Object.keys(byProduct).length};
+}
+// 一個檔案一次呼叫。dryRun＝只算會怎麼變，不寫入（APP 先預覽給人看）。
+function shopeeApplyFile_(body, dryRun){
+  const values = body && body.values;
+  const fname = String((body && body.name) || '').slice(0, 80);
+  if(!Array.isArray(values) || values.length < 2) return {ok:false, name: fname, error:'檔案是空的'};
+  const det = shopeeDetect_(values);
+  if(!det) return {ok:false, name: fname, error:'認不得這個檔案：前幾列沒有 sales_info／media_info，不像蝦皮「批次更新」匯出檔'};
+  if(!det.shopName) return {ok:false, name: fname, error:'不認得的賣場代碼 ' + det.shopId + '（系統裡的賣場：' + SHOPEE_SHOPS.map(function(x){ return x.name + ' ' + x.id; }).join('、') + '）'};
+  if(det.type !== 'sales_info' && det.type !== 'media_info'){
+    return {ok:false, name: fname, shop: det.shopName, error:'「' + det.type + '」這種檔案用不到，只收「銷售資訊」與「媒體資訊」'};
+  }
+  const parsed = det.type === 'sales_info' ? parseShopeeSalesValues_(values) : parseShopeeMediaValues_(values);
+  if(!parsed.ok) return {ok:false, name: fname, shop: det.shopName, error: parsed.error};
+
+  const target = openSheetMemo_(SPEC_IMAGE_SOURCE_ID);
+  const sh = target.getSheetByName(SPEC_IMAGE_TAB) || target.getSheets()[0];
+  const H = ODM_EXPECTED_HEADER, n = H.length;
+  const header = sh.getRange(1, 1, 1, n).getValues()[0].map(function(x){ return String(x || '').trim(); });
+  if(JSON.stringify(header) !== JSON.stringify(H)) return {ok:false, name: fname, error:'目標「' + SPEC_IMAGE_TAB + '」表頭跟預期不符，中止（怕欄位對錯）'};
+  const c = {}; H.forEach(function(h, i){ c[h] = i; });
+  const last = sh.getLastRow();
+  const data = last >= 2 ? sh.getRange(2, 1, last - 1, n).getValues() : [];
+  const shopId = det.shopId, shopName = det.shopName;
+  const S = function(v){ return String(v == null ? '' : v).trim(); };
+  const bySku = {};
+  data.forEach(function(row, i){ if(S(row[c['賣場ID']]) === shopId){ const k = S(row[c['商品選項貨號']]); if(k && bySku[k] === undefined) bySku[k] = i; } });
+
+  const changed = {}, appends = [];
+  let updated = 0, added = 0, unchanged = 0, priceChanged = 0, imageUpdated = 0;
+  const priceSamples = [];
+  if(det.type === 'sales_info'){
+    const appendIdx = {};
+    parsed.records.forEach(function(rec){
+      const want = {'賣場ID': shopId, '賣場名稱': shopName, '商品ID': rec.itemId, '商品名稱': rec.itemName, '商品選項ID': rec.modelId,
+        '商品規格名稱': rec.specName, '選項序號': rec.seq, '選項名稱': rec.optionName, '第二階規格': rec.secondTier,
+        '商品選項貨號': rec.sku, '價格': rec.price, '對應方式': rec.matchType};
+      let row = null, isNew = false;
+      if(bySku[rec.sku] !== undefined) row = data[bySku[rec.sku]];
+      else if(appendIdx[rec.sku] !== undefined) row = appends[appendIdx[rec.sku]];
+      else { row = new Array(n).fill(''); isNew = true; }
+      let diff = false;
+      Object.keys(want).forEach(function(k){
+        const cur = row[c[k]], nv = want[k];
+        const same = k === '價格' ? (S(cur) !== '' && S(nv) !== '' && Number(cur) === Number(nv)) || S(cur) === S(nv) : S(cur) === S(nv);
+        if(!same){
+          if(k === '價格' && !isNew && S(cur) !== ''){
+            priceChanged++;
+            if(priceSamples.length < 15) priceSamples.push(rec.sku + '：' + S(cur) + ' → ' + S(nv));
+          }
+          row[c[k]] = nv; diff = true;
+        }
+      });
+      if(isNew){ appendIdx[rec.sku] = appends.length; appends.push(row); added++; }
+      else if(bySku[rec.sku] !== undefined){ if(diff){ changed[bySku[rec.sku]] = true; updated++; } else unchanged++; }
+    });
+  }else{
+    data.forEach(function(row, i){
+      if(S(row[c['賣場ID']]) !== shopId) return;
+      const m = parsed.byProduct[S(row[c['商品ID']])];
+      if(!m) return;
+      const img = m[S(row[c['選項名稱']])];
+      if(img && img !== S(row[c['選項圖片']])){ row[c['選項圖片']] = img; changed[i] = true; imageUpdated++; }
+    });
+  }
+
+  const changedIdx = Object.keys(changed).map(Number);
+  if(!dryRun){
+    if(changedIdx.length){
+      const lo = Math.min.apply(null, changedIdx), hi = Math.max.apply(null, changedIdx);
+      ODM_TEXT_COLS.forEach(function(col){ sh.getRange(lo + 2, col, hi - lo + 1, 1).setNumberFormat('@'); });
+      sh.getRange(lo + 2, 1, hi - lo + 1, n).setValues(data.slice(lo, hi + 1));
+    }
+    if(appends.length){
+      const start = sh.getLastRow() + 1;
+      ODM_TEXT_COLS.forEach(function(col){ sh.getRange(start, col, appends.length, 1).setNumberFormat('@'); });
+      sh.getRange(start, 1, appends.length, n).setValues(appends);
+    }
+    if(changedIdx.length || appends.length){
+      try{ specSkuIndexCacheClear_(); }catch(e){}
+      try{
+        const keys = det.type === 'sales_info' ? parsed.records.map(function(r){ return priceResultCacheKey_(r.sku); }) : [];
+        for(let i = 0; i < keys.length; i += 500) CacheService.getScriptCache().removeAll(keys.slice(i, i + 500));
+      }catch(e){}
+    }
+    try{
+      appendSysLog_('蝦皮資料更新', '', '', shopName + '　' + det.typeName + '　' + fname + '　更新 ' + updated + '、新增 ' + added
+        + '、價格有變 ' + priceChanged + '、圖片 ' + imageUpdated);
+    }catch(e){}
+  }
+  return {ok:true, dryRun: !!dryRun, name: fname, shop: shopName, shopId: shopId, type: det.type, typeName: det.typeName,
+    rows: det.type === 'sales_info' ? parsed.totalRows : parsed.products, noSku: parsed.noSku || 0,
+    updated: updated, added: added, unchanged: unchanged, priceChanged: priceChanged, priceSamples: priceSamples, imageUpdated: imageUpdated};
 }
 
 // 主流程：解析兩個暫存分頁，跟目標表（貨號對應選項）合併——同一個賣場+同一個

@@ -369,6 +369,12 @@
   .spec-text{font-size:16px;font-weight:700;color:var(--spec);line-height:1.35;}
   /* 同款不同規格擺在一起時，品號／品名「不一樣的那一段」標出來（2026/12/10：雪手套 A／C／D 三件
      看起來一模一樣，差別只在品號最後一碼被擠到第二行、跟品名最後的顏色）。共同的前段照常、尾段反白放大。 */
+  .drop-zone{display:block;border:2px dashed var(--border);border-radius:12px;padding:26px 14px;text-align:center;
+    color:var(--muted);font-weight:700;cursor:pointer;background:var(--panel2);}
+  .drop-zone.over{border-color:var(--blue);color:var(--blue);background:var(--blue-dim);}
+  .sh-file{padding:9px 0;border-bottom:1px solid var(--border);font-size:13px;line-height:1.5;}
+  .sh-file:last-child{border-bottom:none;}
+  .sh-file .err{color:var(--danger);font-weight:700;}
   .sku-tail{display:inline-block;background:var(--gold);color:#111;border-radius:5px;padding:0 5px;margin-left:2px;
     font-size:1.12em;line-height:1.15;}
   .name-tail{display:inline-block;color:var(--spec);font-weight:800;font-size:1.18em;border-bottom:2px solid var(--spec);
@@ -1621,6 +1627,20 @@
     </section>
 
     <section id="view-orders" class="view">
+      <div class="section-label">蝦皮資料更新</div>
+      <div class="card" id="shopeeCard">
+        <h2>把蝦皮匯出檔拖進來</h2>
+        <p class="hint" style="margin-top:0;">蝦皮賣家中心「批次更新」匯出的 <b>銷售資訊</b>（價格、規格、貨號）、<b>媒體資訊</b>（選項圖片），
+          可以一次拖好幾個檔。系統會自己認是哪個賣場、哪種檔案，不用選賣場；先預覽，按「確認更新」才會寫進去。</p>
+        <label id="shopeeDrop" class="drop-zone">📂 把 .xlsx 檔拖到這裡，或點這裡選檔
+          <input type="file" id="shopeeFiles" accept=".xlsx,.xls" multiple style="display:none;"></label>
+        <div id="shopeeList" style="margin-top:10px;"></div>
+        <div class="row" style="gap:8px;margin-top:10px;">
+          <button class="btn" id="btnShopeeApply" style="flex:2;" disabled>確認更新</button>
+          <button class="btn gray" id="btnShopeeClear" style="flex:1;">清除</button>
+        </div>
+      </div>
+
       <div class="section-label">從雲端同步</div>
       <div class="card">
         <h2>同步訂單資料</h2>
@@ -1992,7 +2012,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.41';
+const FRONTEND_VERSION = '2026-12-10.42';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -6039,6 +6059,115 @@ async function handleLocQrScan(loc){
   okBeep();
   runShelfQuery();
 }
+
+// ---- 蝦皮資料更新：拖檔案進來 ----
+// 讀 xlsx 用 SheetJS（xlsx.mini.min.js，放在同一個資料夾，跟 qrcode.js 一樣只有用到才載入）。
+// 檔案在瀏覽器裡讀成表格、整份送給後端；後端自己認賣場（匯出檔第 2 列的賣場ID）跟檔案種類，
+// 先 shopeeImportPreview 預覽（不寫入）、按確認才 shopeeImport。
+let _xlsxLibPromise = null;
+function loadXlsxLib(){
+  if(window.XLSX) return Promise.resolve();
+  if(_xlsxLibPromise) return _xlsxLibPromise;
+  _xlsxLibPromise = new Promise(function(resolve, reject){
+    const sc = document.createElement('script');
+    sc.src = 'xlsx.mini.min.js';
+    sc.onload = function(){ resolve(); };
+    sc.onerror = function(){ _xlsxLibPromise = null; reject(new Error('讀檔元件載入失敗，請確認網路後再試')); };
+    document.head.appendChild(sc);
+  });
+  return _xlsxLibPromise;
+}
+let shopeeFiles_ = [];   // [{name, values, status, preview, result, error}]
+async function shopeeReadFile_(file){
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, {type: 'array'});
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(ws, {header: 1, raw: false, defval: ''});
+  // 每列尾巴的空欄去掉，少傳一點
+  return rows.map(function(r){ let n = r.length; while(n > 0 && String(r[n - 1]) === '') n--; return r.slice(0, n).map(function(v){ return String(v); }); });
+}
+function shopeeFmt_(n){ return Number(n || 0).toLocaleString('zh-TW'); }
+function renderShopeeList_(){
+  const box = document.getElementById('shopeeList');
+  if(!box) return;
+  box.innerHTML = shopeeFiles_.map(function(f){
+    let body = '';
+    if(f.error) body = '<span class="err">✕ ' + escapeHtml(f.error) + '</span>';
+    else if(f.status === 'reading') body = '<span class="hint">讀取中…</span>';
+    else if(f.status === 'preview') body = '<span class="hint">預覽中…</span>';
+    else if(f.status === 'applying') body = '<span class="hint">更新中…</span>';
+    else {
+      const p = f.result || f.preview;
+      if(p){
+        body = '<b>' + escapeHtml(p.shop) + '</b>　' + escapeHtml(p.typeName) + '　' + shopeeFmt_(p.rows) + (p.type === 'media_info' ? ' 個商品' : ' 列') + '<br>' +
+          (f.result ? '✅ 已更新：' : '預覽：') +
+          (p.type === 'media_info' ? '圖片 ' + shopeeFmt_(p.imageUpdated) + ' 張'
+            : '更新 ' + shopeeFmt_(p.updated) + '、新增 ' + shopeeFmt_(p.added) + '、沒變 ' + shopeeFmt_(p.unchanged) +
+              '、<b style="color:var(--orange);">價格有變 ' + shopeeFmt_(p.priceChanged) + '</b>' + (p.noSku ? '、沒貨號略過 ' + shopeeFmt_(p.noSku) : '')) +
+          (!f.result && p.priceSamples && p.priceSamples.length ? '<div class="hint" style="margin-top:2px;">例：' + p.priceSamples.slice(0, 4).map(escapeHtml).join('　') + '</div>' : '');
+      }
+    }
+    return '<div class="sh-file"><div style="font-weight:700;">' + escapeHtml(f.name) + '</div>' + body + '</div>';
+  }).join('');
+  const ready = shopeeFiles_.filter(function(f){ return f.preview && !f.result && !f.error; });
+  const btn = document.getElementById('btnShopeeApply');
+  btn.disabled = !ready.length || shopeeFiles_.some(function(f){ return /reading|preview|applying/.test(f.status || ''); });
+  btn.textContent = ready.length ? '確認更新（' + ready.length + ' 個檔）' : '確認更新';
+}
+async function shopeeAddFiles_(fileList){
+  if(!hasBackend()){ errorBeep(); flash('err', '需要連線', '蝦皮資料更新要連上後端', 1800); return; }
+  const files = Array.from(fileList || []).filter(function(f){ return /\.xlsx?$/i.test(f.name); });
+  if(!files.length){ errorBeep(); flash('err', '請拖 .xlsx 檔', '蝦皮賣家中心「批次更新」匯出的檔案', 2000); return; }
+  try{ await loadXlsxLib(); }catch(err){ errorBeep(); flash('err', '讀檔元件載入失敗', err.message || '', 2500); return; }
+  const added = files.map(function(f){ const o = {name: f.name, file: f, status: 'reading'}; shopeeFiles_.push(o); return o; });
+  renderShopeeList_();
+  for(const f of added){
+    try{ f.values = await shopeeReadFile_(f.file); }
+    catch(err){ f.error = '讀不了這個檔：' + (err.message || err); f.status = ''; renderShopeeList_(); continue; }
+    f.status = 'preview'; renderShopeeList_();
+    try{
+      const res = await apiPost('shopeeImportPreview', {name: f.name, values: f.values});
+      if(res && res.ok) f.preview = res; else f.error = (res && res.error) || '預覽失敗';
+    }catch(err){ f.error = '預覽失敗：' + (err.message || err); }
+    f.status = ''; renderShopeeList_();
+  }
+}
+async function shopeeApplyAll_(){
+  if(operatorGate_(shopeeApplyAll_)) return;
+  const ready = shopeeFiles_.filter(function(f){ return f.preview && !f.result && !f.error; });
+  if(!ready.length) return;
+  const sum = function(k){ return ready.reduce(function(n, f){ return n + (f.preview[k] || 0); }, 0); };
+  const shops = Array.from(new Set(ready.map(function(f){ return f.preview.shop; }))).join('、');
+  const ok = await confirmWithImage({
+    title: '確認更新蝦皮資料（' + ready.length + ' 個檔）',
+    lines: [{text: '賣場：' + shops, strong: true},
+            {text: '更新 ' + shopeeFmt_(sum('updated')) + '、新增 ' + shopeeFmt_(sum('added')) + '、價格有變 ' + shopeeFmt_(sum('priceChanged')) + '、圖片 ' + shopeeFmt_(sum('imageUpdated'))}],
+    warn: '確定後會寫進「貨號對應選項」：查售價、商品圖、同款規格都用這份資料。',
+    okText: '確定更新'
+  });
+  if(!ok) return;
+  for(const f of ready){
+    f.status = 'applying'; renderShopeeList_();
+    try{
+      const res = await apiPost('shopeeImport', {name: f.name, values: f.values});
+      if(res && res.ok){ f.result = res; f.values = null; } else f.error = (res && res.error) || '更新失敗';
+    }catch(err){ f.error = '更新失敗：' + (err.message || err) + '（可以再按一次確認，已經寫進去的不會重複）'; }
+    f.status = ''; renderShopeeList_();
+  }
+  const bad = shopeeFiles_.filter(function(f){ return f.error; }).length;
+  if(bad){ errorBeep(); flash('warn', '有 ' + bad + ' 個檔沒成功', '看清單裡的紅字', 3000); }
+  else { okBeep(); flash('ok', '蝦皮資料已更新', ready.length + ' 個檔', 2200); }
+}
+(function(){
+  const drop = document.getElementById('shopeeDrop'), input = document.getElementById('shopeeFiles');
+  if(!drop) return;
+  ['dragenter', 'dragover'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('over'); }); });
+  drop.addEventListener('drop', function(e){ shopeeAddFiles_(e.dataTransfer && e.dataTransfer.files); });
+  input.addEventListener('change', function(){ shopeeAddFiles_(input.files); input.value = ''; });
+  document.getElementById('btnShopeeApply').addEventListener('click', shopeeApplyAll_);
+  document.getElementById('btnShopeeClear').addEventListener('click', function(){ shopeeFiles_ = []; renderShopeeList_(); });
+})();
 
 // QR 函式庫只有產生標籤時才需要，不要讓每一台裝置開頁面時都多載 56KB。
 let _qrLibPromise = null;
