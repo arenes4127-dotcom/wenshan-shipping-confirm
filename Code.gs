@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.239';
+const BACKEND_VERSION = '2026-12-10.240';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -12691,7 +12691,9 @@ function ensurePriceLogSheet_(){
 function priceLogSetStatus_(text){
   try{
     const sh = ensurePriceLogSheet_();
-    sh.getRange(1, 1).setValue(PRICE_LOG_TOP_NOTE + '　｜　' + text);
+    const v = PRICE_LOG_TOP_NOTE + '　｜　' + text;
+    if(String(sh.getRange(1, 1).getValue()) === v) return;
+    sh.getRange(1, 1).setValue(v);
   }catch(err){ /* 狀態列寫不進去不影響比對 */ }
 }
 // 「價格快照」是比對用的基準（每個貨號上一次的定價／特惠價）。以前藏起來，現場找不到反而困惑，
@@ -12724,6 +12726,12 @@ function checkPriceChanges_(opts){
   const version = String(header[0]||'').trim();
   const prevVersion = props.getProperty(PRICE_WATCH_PROP_HEADER) || '';
   if(!opts.force && version === prevVersion){
+    // 第 1 列也要說清楚：原本這條路什麼都不寫，基準早就建好了、第 1 列卻一直停在「還沒檢查過」，
+    // 看起來像功能沒在跑（2026-12-10 使用者截圖）。只在文字不一樣時才寫（每小時一格，不會一直寫）。
+    const fullAt = Number(props.getProperty(PRICE_WATCH_PROP_FULLAT) || 0);
+    const lastTxt = fullAt ? Utilities.formatDate(new Date(fullAt), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy/MM/dd HH:mm') : '';
+    priceLogSetStatus_('來源 ' + version + ' 還沒有新版本，這小時不用比' + (lastTxt ? '（上次比對 ' + lastTxt + '）' : '')
+      + '；來源更新後一小時內會自動比對');
     return {ok:true, skipped:true, reason:'來源沒有更新', 來源版本: version};
   }
 
