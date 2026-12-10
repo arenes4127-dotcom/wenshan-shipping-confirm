@@ -80,7 +80,7 @@ vm.createContext(sandbox);
 const SRC = fs.readFileSync(process.argv[2], 'utf8');
 vm.runInContext(SRC
   + "\n;globalThis.__x = {SHEET_LOG, LOG_HEADER, HEADER_LABELS, SHEET_PICKLOG, PICKLOG_HEADER, SHEET_ORDERS, ORDERS_HEADER, statusToText,"
-  + " SHEET_LEGACY_LEDGER, LEGACY_LEDGER_HEADER, LOG_NEWEST_TOP_PROP, logNewestTopMigrate_, logReverseRuns_, appendLogRow, markPickDone, setPickHold,"
+  + " SHEET_LEGACY_LEDGER, LEGACY_LEDGER_HEADER, LOG_NEWEST_TOP_PROP, LOG_NEWEST_TOP_SORT_PROP, logNewestTopMigrate_, logSortRows_, appendLogRow, markPickDone, setPickHold,"
   + " logPickScanMiss, markPickedBatch, getState, buildNativeStatusMap_, legacyReadLedger_, legacyWriteLedger_, legacyLedgerSorted_, orderIndexCacheClear_};\n",
   sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -105,10 +105,10 @@ function setup(){
   Object.keys(PROPS).forEach(k => delete PROPS[k]);
   vm.runInContext('_logNewestTop_ = null;', sandbox);
   SHEETS[X.SHEET_LOG] = makeSheet(X.SHEET_LOG, [LH.map(h => X.HEADER_LABELS[h] || h),
-    logRow('O1', '09:00', 'A', 2), logRow('O1', '09:00', 'B', ''),
-    logRow('O2', '09:10', 'C', 1),
-    logRow('O3', '09:20', 'D', 3), logRow('O3', '09:20', 'E', ''), logRow('O3', '09:20', 'F', '')]);
-  SHEETS[X.SHEET_PICKLOG] = makeSheet(X.SHEET_PICKLOG, [PH.slice(), plRow('P1', '08:00', '揀貨'), plRow('P2', '08:05', '揀貨'), plRow('P3', '08:10', '揀貨完成')]);
+    logRow('O1', '2026/12/10 上午9:00:00', 'A', 2), logRow('O1', '2026/12/10 上午9:00:00', 'B', ''),
+    logRow('O2', '2026/12/10 上午9:10:00', 'C', 1),
+    logRow('O3', '2026/12/10 上午9:20:00', 'D', 3), logRow('O3', '2026/12/10 上午9:20:00', 'E', ''), logRow('O3', '2026/12/10 上午9:20:00', 'F', '')]);
+  SHEETS[X.SHEET_PICKLOG] = makeSheet(X.SHEET_PICKLOG, [PH.slice(), plRow('P1', '2026/12/10 08:00:00', '揀貨'), plRow('P2', '2026/12/10 08:05:00', '揀貨'), plRow('P3', '2026/12/10 08:10:00', '揀貨完成')]);
   SHEETS[X.SHEET_ORDERS] = makeSheet(X.SHEET_ORDERS, [OH.map(h => X.HEADER_LABELS[h] || h),
     orderRow({orderNo: 'N1', status: X.statusToText('pending'), itemsJson: items}),
     orderRow({orderNo: 'N2', status: X.statusToText('pending'), itemsJson: items})]);
@@ -118,9 +118,9 @@ const col = (sh, i) => SHEETS[sh]._rows.slice(1).filter(r => r.some(v => String(
 
 console.log('【開關沒開】照舊往下接');
 setup();
-X.markPickDone({orderNo: 'N1', pickerId: 'S1', pickerName: '甲', time: '08:20'});
+X.markPickDone({orderNo: 'N1', pickerId: 'S1', pickerName: '甲', time: '2026/12/10 08:20:00'});
 ck('揀貨完成接在最底下', col(X.SHEET_PICKLOG, pc('orderNo')).join() === 'P1,P2,P3,N1', col(X.SHEET_PICKLOG, pc('orderNo')));
-X.appendLogRow({orderNo: 'O4', time: '09:30', items: [{sku: 'G'}, {sku: 'H'}], requiredCount: 2});
+X.appendLogRow({orderNo: 'O4', time: '2026/12/10 上午9:30:00', items: [{sku: 'G'}, {sku: 'H'}], requiredCount: 2});
 ck('出貨紀錄接在最底下', col(X.SHEET_LOG, lc('sku')).join() === 'A,B,C,D,E,F,G,H', col(X.SHEET_LOG, lc('sku')));
 let st = X.getState();
 ck('APP 出貨紀錄仍是新到舊', st.log.map(l => l.orderNo).join() === 'O4,O3,O2,O1', st.log.map(l => l.orderNo));
@@ -128,40 +128,61 @@ ck('APP 出貨紀錄仍是新到舊', st.log.map(l => l.orderNo).join() === 'O4,
 console.log('\n【切換】');
 setup();
 let r = X.logNewestTopMigrate_();
-ck('回報倒了幾列', r.ok && r.出貨紀錄 === 6 && r.揀貨紀錄 === 3, r);
-ck('出貨紀錄整組倒過來、組內品項順序不變', col(X.SHEET_LOG, lc('sku')).join() === 'D,E,F,C,A,B', col(X.SHEET_LOG, lc('sku')));
+ck('回報排了幾列', r.ok && r.出貨紀錄 === 6 && r.揀貨紀錄 === 3, r);
+ck('出貨紀錄依時間新到舊、組內品項順序不變', col(X.SHEET_LOG, lc('sku')).join() === 'D,E,F,C,A,B', col(X.SHEET_LOG, lc('sku')));
 ck('需求件數仍在每組第一列', col(X.SHEET_LOG, lc('requiredCount')).join() === '3,,,1,2,', col(X.SHEET_LOG, lc('requiredCount')));
-ck('揀貨紀錄倒過來', col(X.SHEET_PICKLOG, pc('orderNo')).join() === 'P3,P2,P1', col(X.SHEET_PICKLOG, pc('orderNo')));
+ck('揀貨紀錄依時間新到舊', col(X.SHEET_PICKLOG, pc('orderNo')).join() === 'P3,P2,P1', col(X.SHEET_PICKLOG, pc('orderNo')));
 ck('儀表板與顏色規則都先重建', dashCalls === 1 && colorCalls === 1, [dashCalls, colorCalls]);
-ck('開關打開', PROPS[X.LOG_NEWEST_TOP_PROP] === '1');
+ck('開關打開', PROPS[X.LOG_NEWEST_TOP_PROP] === '1' && PROPS[X.LOG_NEWEST_TOP_SORT_PROP] === '1');
 r = X.logNewestTopMigrate_();
-ck('再跑一次什麼都不做（不會又倒回去）', r.already && col(X.SHEET_PICKLOG, pc('orderNo')).join() === 'P3,P2,P1' && dashCalls === 1, r);
+ck('排程再跑一次什麼都不做', r.already && col(X.SHEET_PICKLOG, pc('orderNo')).join() === 'P3,P2,P1' && dashCalls === 1, r);
+
+console.log('\n【現場實況：揀貨紀錄被手動排序過一段、後面又往下接、還有空白列】');
+const mixed = [
+  plRow('M1', '2026/8/27 上午10:20:56', '取消揀貨'), plRow('M2', '2026/8/10 下午3:53:15', '揀貨'),      // 手動排過：新到舊
+  plRow('M3', '2026/12/9 下午3:51:22', '揀貨完成'), plRow('M4', '2026/12/3 下午1:50:19', '揀貨'),      // 再一段新到舊
+  plRow('M5', '2026/12/10 上午10:56:48', '揀貨'), PH.map(() => ''), plRow('M6', '2026/12/10 上午11:49:09', '揀貨完成'),   // 之後往下接（舊到新），中間一列空白
+  plRow('M7', '看不懂的時間', '揀貨')];
+SHEETS[X.SHEET_PICKLOG] = makeSheet(X.SHEET_PICKLOG, [PH.slice()].concat(mixed));
+r = X.logNewestTopMigrate_(true);
+let order = col(X.SHEET_PICKLOG, pc('orderNo'));
+ck('依時間排：M6 M5 M3 M4 M1 M2，認不出時間的 M7 放最後', order.join() === 'M6,M5,M3,M4,M1,M2,M7', order);
+ck('空白列不見了、總數不變', SHEETS[X.SHEET_PICKLOG]._rows.slice(1).filter(x => x.some(v => String(v) !== '')).length === 7 && r.揀貨紀錄 === 7, r);
+X.logNewestTopMigrate_(true);
+ck('選單重跑：結果一樣', col(X.SHEET_PICKLOG, pc('orderNo')).join() === 'M6,M5,M3,M4,M1,M2,M7');
+// V1（倒過來那版）已經跑過、開關開著，但 V2 排序還沒做：排程要再排一次
+delete PROPS[X.LOG_NEWEST_TOP_SORT_PROP];
+SHEETS[X.SHEET_PICKLOG] = makeSheet(X.SHEET_PICKLOG, [PH.slice()].concat(mixed.slice().reverse()));
+vm.runInContext('logNewestTopScheduled_();', sandbox);
+ck('V1 倒錯了也會被 V2 排序救回來', col(X.SHEET_PICKLOG, pc('orderNo')).join() === 'M6,M5,M3,M4,M1,M2,M7', col(X.SHEET_PICKLOG, pc('orderNo')));
+setup(); X.logNewestTopMigrate_();
 
 console.log('\n【切換後寫入】都插在第 2 列');
-X.appendLogRow({orderNo: 'O4', time: '09:30', items: [{sku: 'G'}, {sku: 'H'}], requiredCount: 2});
+X.appendLogRow({orderNo: 'O4', time: '2026/12/10 上午9:30:00', items: [{sku: 'G'}, {sku: 'H'}], requiredCount: 2});
 ck('新的出貨在最上面、品項 G 在 H 前面', col(X.SHEET_LOG, lc('sku')).join() === 'G,H,D,E,F,C,A,B', col(X.SHEET_LOG, lc('sku')));
 ck('需求件數在新那組的第一列', SHEETS[X.SHEET_LOG]._rows[1][lc('requiredCount')] === 2 && SHEETS[X.SHEET_LOG]._rows[2][lc('requiredCount')] === '');
 ck('新插的列清掉沿用的表頭格式', SHEETS[X.SHEET_LOG]._fmtCleared.some(x => x[0] === 2 && x[1] === 2), SHEETS[X.SHEET_LOG]._fmtCleared);
-X.markPickDone({orderNo: 'N1', pickerId: 'S1', pickerName: '甲', time: '10:00'});
+X.markPickDone({orderNo: 'N1', pickerId: 'S1', pickerName: '甲', time: '2026/12/10 10:00:00'});
 ck('揀貨完成在最上面', col(X.SHEET_PICKLOG, pc('orderNo'))[0] === 'N1');
-X.setPickHold({orderNo: 'N2', hold: true, reason: '找不到', pickerId: 'S1', pickerName: '甲', time: '10:01'});
+X.setPickHold({orderNo: 'N2', hold: true, reason: '找不到', pickerId: 'S1', pickerName: '甲', time: '2026/12/10 10:01:00'});
 ck('緩揀在最上面', col(X.SHEET_PICKLOG, pc('action'))[0] === '緩揀');
-X.logPickScanMiss({code: 'ZZZ', orderNo: 'N2', time: '10:02'});
+X.logPickScanMiss({code: 'ZZZ', orderNo: 'N2', time: '2026/12/10 10:02:00'});
 ck('掃錯在最上面', col(X.SHEET_PICKLOG, pc('action'))[0] === '掃描不符');
 X.markPickedBatch([
-  {orderNo: 'N2', sku: 'A', action: 'pick', pickerId: 'S1', pickerName: '甲', time: '10:03'},
-  {orderNo: 'N2', sku: 'B', action: 'pick', pickerId: 'S1', pickerName: '甲', time: '10:04'}]);
+  {orderNo: 'N2', sku: 'A', action: 'pick', pickerId: 'S1', pickerName: '甲', time: '2026/12/10 10:03:00'},
+  {orderNo: 'N2', sku: 'B', action: 'pick', pickerId: 'S1', pickerName: '甲', time: '2026/12/10 10:04:00'}]);
 const times = col(X.SHEET_PICKLOG, pc('logTime'));
-ck('一批點件：最後揀的（10:04）在最上面，接著 10:03', times[0] === '10:04' && times[1] === '10:03', times.slice(0, 4));
-ck('整張揀貨紀錄由新到舊', times.join() === '10:04,10:03,10:02,10:01,10:00,08:10,08:05,08:00', times);
+const hm = times.map(t => String(t).slice(11, 16));
+ck('一批點件：最後揀的（10:04）在最上面，接著 10:03', hm[0] === '10:04' && hm[1] === '10:03', hm.slice(0, 4));
+ck('整張揀貨紀錄由新到舊', hm.join() === '10:04,10:03,10:02,10:01,10:00,08:10,08:05,08:00', hm);
 
 console.log('\n【讀的地方】');
 st = X.getState();
 ck('APP 出貨紀錄新到舊（不會被倒成舊到新）', st.log.map(l => l.orderNo).join() === 'O4,O3,O2,O1', st.log.map(l => l.orderNo));
 ck('同一次出貨的品項順序不變', st.log[0].items.map(i => i.sku).join() === 'G,H', st.log[0].items);
-X.appendLogRow({orderNo: 'O2', time: '11:00', items: [{sku: 'C'}], requiredCount: 1, });
+X.appendLogRow({orderNo: 'O2', time: '2026/12/10 上午11:00:00', items: [{sku: 'C'}], requiredCount: 1, });
 const nm = X.buildNativeStatusMap_();
-ck('同一張單出兩次：舊核對表以最新那次為準', nm.O2 && nm.O2.time === '11:00', nm.O2);
+ck('同一張單出兩次：舊核對表以最新那次為準', nm.O2 && nm.O2.time === '2026/12/10 上午11:00:00', nm.O2);
 
 console.log('\n【舊系統回寫紀錄】');
 const LGH = X.LEGACY_LEDGER_HEADER;

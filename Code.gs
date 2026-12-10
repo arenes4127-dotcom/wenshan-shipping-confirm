@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.240';
+const BACKEND_VERSION = '2026-12-10.241';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -1572,11 +1572,13 @@ const SHIPPING_LOG_BACKUP_FOLDER_ID = '1fC7kFv-6ozYmrY1S_up55R_yslcu2qYE';
 function parseTwDateTime_(str){
   const s = String(str||'').trim();
   if(!s) return null;
-  const m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})\s*(上午|下午)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  // 上午／下午（zh-TW）以外，8 月有一段是英文 AM／PM（「2026/8/13 PM 2:04:05」，223 筆），也要認得
+  const m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})\s*(上午|下午|AM|PM|am|pm)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM|am|pm)?/);
   if(!m) return null;
   let hour = parseInt(m[5], 10);
-  if(m[4] === '下午' && hour < 12) hour += 12;
-  if(m[4] === '上午' && hour === 12) hour = 0;
+  const ap = String(m[4] || m[8] || '').toUpperCase();
+  if((ap === '下午' || ap === 'PM') && hour < 12) hour += 12;
+  if((ap === '上午' || ap === 'AM') && hour === 12) hour = 0;
   const d = new Date(parseInt(m[1],10), parseInt(m[2],10)-1, parseInt(m[3],10),
                      hour, parseInt(m[6],10), m[7] ? parseInt(m[7],10) : 0);
   return isNaN(d.getTime()) ? null : d;
@@ -8469,7 +8471,7 @@ function onOpen(){
       .addSeparator()
       .addItem('整天放棄未收完的（輸入日期）', 'menuTransferCancelByDate'))
     .addSeparator()
-    .addItem('紀錄改成新的在最上面（只需一次）', 'menuLogNewestTop')
+    .addItem('紀錄依時間重排（新的在最上面）', 'menuLogNewestTop')
     .addToUi();
   try{ labelQueueEnsureLink_(); }catch(e){}
   try{ priceWatchEnsureVisible_(); }catch(e){}
@@ -9466,12 +9468,15 @@ function releaseOrder(orderNo){
 //   1. 儀表板公式原本寫 '揀貨紀錄'!$A$2:$A —— 在第 2 列插入時試算表會自動把它改成 $A$3:$A，
 //      剛寫進去的那筆就永遠算不到。改成整欄 $A:$A（表頭那一列本來就不會符合條件）。
 //   2. 出貨紀錄的顏色規則改從第 1 列框起（見 setupLogSheetColors）。
-//   3. 既有資料倒過來（出貨紀錄同一次出貨的幾列品項維持原本先後，整組一起搬）。
+//   3. 既有資料依時間排成新到舊（出貨紀錄同一次出貨的幾列品項維持原本先後，整組一起搬）。
 // 1、2 在舊的「往下接」也一樣能用，所以先做；3 跟開關在同一把鎖裡一起做，
 // 開關打開之前一律照舊往下接，不會出現一半新的在上、一半新的在下。
 // 舊系統回寫紀錄是「一個訂單＋品號一列」的對照表，不是流水帳：每次寫完整張依更新時間重排（見 legacyWriteLedger_）。
 // 價格異動紀錄本來就是一天一個區塊、最新的一天在最上面（見 writePriceLogDay_）。
 const LOG_NEWEST_TOP_PROP = 'logNewestTopV1';
+// V1 部署出去的那一版切換是「倒過來」，遇到被手動排序過的揀貨紀錄會亂掉；V2 改成依時間排序。
+// 排程看 V2：沒做過就（再）排一次——不管 V1 有沒有跑過、跑成什麼樣子，排完都對。
+const LOG_NEWEST_TOP_SORT_PROP = 'logNewestTopSortV2';
 let _logNewestTop_ = null;
 function logNewestTop_(){
   if(_logNewestTop_ === null){
@@ -9501,45 +9506,63 @@ function logWriteRows_(sh, rows, textCols){
   return start;
 }
 
-// 既有資料倒過來。keyFn 有給：相鄰而且 key 一樣的列算同一組，組內順序不動（同一次出貨的品項）。
-function logReverseRuns_(values, keyFn){
-  if(!keyFn) return values.slice().reverse();
+// 依時間排成新到舊（2026-12-10 改：原本是單純倒過來，但實際的揀貨紀錄早就被人手動排序過一次——
+// 第 2～2400 列是新到舊、之後今天的又照舊往下接，倒過來反而亂掉）。排序跟原本順序無關、重跑也一樣，
+// 所以這支可以放心多跑幾次。
+//   timeCol：時間欄（0 起算）；keyFn 有給：相鄰而且 key 一樣的列整組一起搬（同一次出貨的品項），組內順序不動。
+//   同一秒的：原本在下面的放上面（往下接的寫法裡，下面的是後來寫的）。認不出時間的放最後、照原本順序。
+//   整列空白的拿掉（排在最後＝清掉）。
+function logSortRows_(values, timeCol, keyFn){
   const runs = [];
-  values.forEach(function(v){
-    const k = keyFn(v);
+  values.forEach(function(v, i){
+    if(!v.some(function(x){ return String(x == null ? '' : x).trim() !== ''; })) return;
+    const k = keyFn ? keyFn(v) : null;
     const last = runs[runs.length - 1];
-    if(last && last.k === k) last.rows.push(v); else runs.push({k: k, rows: [v]});
+    if(keyFn && last && last.k === k && last.end === i - 1){ last.rows.push(v); last.end = i; return; }
+    const d = parseTwDateTime_(cellToText(v[timeCol], true));
+    runs.push({k: k, rows: [v], i: i, end: i, t: d ? d.getTime() : null});
+  });
+  runs.sort(function(a, b){
+    if(a.t === null || b.t === null){
+      if(a.t === null && b.t === null) return a.i - b.i;
+      return a.t === null ? 1 : -1;
+    }
+    return (b.t - a.t) || (b.i - a.i);
   });
   const out = [];
-  for(let i = runs.length - 1; i >= 0; i--) Array.prototype.push.apply(out, runs[i].rows);
+  runs.forEach(function(r){ Array.prototype.push.apply(out, r.rows); });
   return out;
 }
-function logReverseSheet_(sh, keyFn){
+function logSortSheet_(sh, timeCol, keyFn){
   const last = sh.getLastRow();
-  if(last < 3) return Math.max(last - 1, 0);
-  const rng = sh.getRange(2, 1, last - 1, sh.getLastColumn());
+  if(last < 2) return 0;
+  const w = sh.getLastColumn();
+  const rng = sh.getRange(2, 1, last - 1, w);
   const vals = rng.getValues();
-  rng.setValues(logReverseRuns_(vals, keyFn));
-  return vals.length;
+  const out = logSortRows_(vals, timeCol, keyFn);
+  if(out.length) sh.getRange(2, 1, out.length, w).setValues(out);
+  if(out.length < vals.length) sh.getRange(2 + out.length, 1, vals.length - out.length, w).clearContent();   // 空白列被排到最後
+  return out.length;
 }
 
 // 切換成「新的在最上面」。只做一次（做過就直接回）。
 // 排程（每 15 分鐘的 releaseStaleClaims_）會自己呼叫；選單「出貨系統 → 紀錄改成新的在最上面」可以馬上做。
-function logNewestTopMigrate_(){
+function logNewestTopMigrate_(force){
   const props = PropertiesService.getScriptProperties();
-  if(props.getProperty(LOG_NEWEST_TOP_PROP) === '1'){ _logNewestTop_ = true; return {ok:true, already:true}; }
+  if(!force && props.getProperty(LOG_NEWEST_TOP_SORT_PROP) === '1'){ _logNewestTop_ = true; return {ok:true, already:true}; }
   // 1、2：不碰紀錄資料，不用拿鎖（儀表板重建要好幾秒，不能讓包貨的人等）
   setupDashboardSheet_();
   setupLogSheetColors();
   // 3 ＋ 開關：一起在鎖裡
   return withScriptLock_('logNewestTopMigrate_', function(){
-    if(props.getProperty(LOG_NEWEST_TOP_PROP) === '1'){ _logNewestTop_ = true; return {ok:true, already:true}; }
+    if(!force && props.getProperty(LOG_NEWEST_TOP_SORT_PROP) === '1'){ _logNewestTop_ = true; return {ok:true, already:true}; }
     const oc = colOf(LOG_HEADER, 'orderNo') - 1, tc = colOf(LOG_HEADER, 'time') - 1;
-    const nShip = logReverseSheet_(getSheet(SHEET_LOG, LOG_HEADER), function(v){ return String(v[oc]) + '||' + String(v[tc]); });
-    const nPick = logReverseSheet_(getSheet(SHEET_PICKLOG, PICKLOG_HEADER), null);
+    const nShip = logSortSheet_(getSheet(SHEET_LOG, LOG_HEADER), tc, function(v){ return String(v[oc]) + '||' + String(v[tc]); });
+    const nPick = logSortSheet_(getSheet(SHEET_PICKLOG, PICKLOG_HEADER), colOf(PICKLOG_HEADER, 'logTime') - 1, null);
     let nLedger = 0;
     try{ const led = legacyReadLedger_(); legacyWriteLedger_(led, {}, true); nLedger = Object.keys(led.map).length; }catch(err){}
     props.setProperty(LOG_NEWEST_TOP_PROP, '1');
+    props.setProperty(LOG_NEWEST_TOP_SORT_PROP, '1');
     _logNewestTop_ = true;
     const res = {ok:true, 出貨紀錄: nShip, 揀貨紀錄: nPick, 舊系統回寫紀錄: nLedger};
     try{ appendSysLog_('紀錄改成新的在最上面', '', '', JSON.stringify(res)); }catch(e){}
@@ -9548,16 +9571,16 @@ function logNewestTopMigrate_(){
 }
 function logNewestTopScheduled_(){
   try{
-    if(PropertiesService.getScriptProperties().getProperty(LOG_NEWEST_TOP_PROP) === '1') return;
+    if(PropertiesService.getScriptProperties().getProperty(LOG_NEWEST_TOP_SORT_PROP) === '1') return;
     logNewestTopMigrate_();
   }catch(err){ try{ appendSysLog_('紀錄改成新的在最上面失敗', '', '', String(err)); }catch(e){} }
 }
 function menuLogNewestTop(){
   const ui = SpreadsheetApp.getUi();
   try{
-    const r = logNewestTopMigrate_();
-    ui.alert(r.already ? '已經是「新的在最上面」了，不用再做。'
-      : '完成：出貨紀錄 ' + r.出貨紀錄 + ' 列、揀貨紀錄 ' + r.揀貨紀錄 + ' 列已倒過來，之後新資料都會放在第 2 列。\n儀表板公式與出貨紀錄顏色規則也一起更新了。');
+    // 選單一律重排（排序重跑結果一樣，有人手動排過、插過列也能用它整理回來）
+    const r = logNewestTopMigrate_(true);
+    ui.alert('完成：出貨紀錄 ' + r.出貨紀錄 + ' 列、揀貨紀錄 ' + r.揀貨紀錄 + ' 列已依時間排成新的在最上面，之後新資料都會放在第 2 列。\n儀表板公式與出貨紀錄顏色規則也一起更新了。');
   }catch(err){ ui.alert('失敗：' + err); }
 }
 
