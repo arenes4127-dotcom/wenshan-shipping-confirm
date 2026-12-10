@@ -101,10 +101,12 @@ const _srv = http.createServer((q, r) => {
   r = await pg.evaluate(() => JSON.parse(localStorage.getItem('ssz_recent_staff')));
   ck('最近用過的人排最前面', r[0] === 'S05' && r.indexOf('S06') === 1, r);
 
-  console.log('\n【自己從選單換人】算本人確認過');
+  console.log('\n【揀貨中點頁首的名字換人】算本人確認過（揀貨中人員選單收起來了，從頁首換）');
   await pg.evaluate(() => { localStorage.removeItem('ssz_op_confirm'); });
   await pg.evaluate(() => gotoView('pick'));
-  await pg.selectOption('#pickStaffSelect', 'S07');
+  await pg.click('#headerStaffChip');
+  ck('點頁首名字：跳出選人', await shown());
+  await pg.click('#opGrid button[data-op-id="S07"]');
   r = await pg.evaluate(() => ({cur: currentStaffId, sels: STAFF_SELECT_IDS.map(id => document.getElementById(id).value)}));
   ck('換成 S07、五個選單一起換', r.cur === 'S07' && r.sels.every(v => v === 'S07'), r);
   await pg.evaluate(() => { pickCurrentOrder = ''; window.confirmLeaveOrder = async () => true; });

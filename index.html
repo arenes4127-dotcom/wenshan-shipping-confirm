@@ -66,9 +66,19 @@
   header{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--border);}
   header .title{font-size:16px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   header .app-ver{font-size:11px;font-weight:400;color:var(--muted);margin-left:6px;}
-  header .staff-chip{display:flex;align-items:center;gap:6px;background:var(--panel3);border:1px solid var(--border);border-radius:999px;padding:6px 12px;font-size:13px;color:var(--muted);white-space:nowrap;}
+  header .staff-chip{cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:6px;background:var(--panel3);border:1px solid var(--border);border-radius:999px;padding:6px 12px;font-size:13px;color:var(--muted);white-space:nowrap;}
   header .staff-chip b{color:var(--text);}
   header .badge{background:var(--blue-dim);color:var(--blue);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;white-space:nowrap;}
+  header .tag{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+  /* 小手機：標題列壓成一行（連線狀態原本會折成三、四行，佔掉快 100px） */
+  @media (max-width:430px){
+    header{gap:6px;padding:8px 10px;}
+    header .title{display:none;}
+    header .tag{max-width:34vw;font-size:11px;}
+    header .staff-chip{padding:5px 9px;font-size:12px;}
+    header .staff-chip .sc-lbl{display:none;}
+    header .badge{padding:4px 8px;}
+  }
 
   /* ---- main content ---- */
   main{flex:1 1 auto;overflow-y:auto;padding:16px;padding-bottom:90px;max-width:900px;width:100%;margin:0 auto;}
@@ -161,6 +171,22 @@
   .pk-legacy{display:block;width:fit-content;font-size:13px;font-weight:800;margin-bottom:4px;padding:1px 7px;border:1.5px solid var(--orange);border-radius:6px;color:var(--orange);background:var(--orange-dim);}
   .pk-showdone{display:block;width:100%;margin:14px 0 8px;}
   .pk-qty{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:4px 0;}
+  /* 揀貨中（單張、已開一張）：小手機上第一個畫面要看得到「要揀什麼」。
+     2026/12/10 量 360×640：控制列＋兩個掃描框＋完成鈕把整個畫面佔滿，一件商品都看不到。
+     收起狀態列（待揀／已揀／緩揀，換一張就回來）、完成鈕改成貼在底部的一條（拇指位置、隨時按得到）。
+     訂單號那格不收：現場反映過「訂單掃描、查詢不見了」。 */
+  #view-pick.pk-focus #pickTopCard{display:none !important;}
+  #view-pick.pk-focus .pk-sum .hint{font-size:13px;line-height:1.35;color:var(--text);}
+  @media (max-width:430px){ #view-pick .sku-badge{font-size:16.5px;padding:3px 6px;} }
+  .pk-donebar{position:sticky;bottom:0;z-index:5;margin-top:10px;padding:8px 10px;background:var(--panel);
+    border:1px solid var(--border);border-radius:12px;box-shadow:0 -6px 16px rgba(0,0,0,.35);}
+  .pk-donebar .btn{padding:11px 10px;font-size:15px;}
+  .pk-donebar .hint{font-size:12px;}
+  /* 卡片：數量調整、庫存、改儲位放到下面一整列，貨號跟品名拿到整個寬度（原本貨號被擠成三行、品名六行） */
+  .pk-tools{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);}
+  .pk-tools .pk-qty{margin:0;justify-content:flex-start;}
+  .pk-tools .pk-stock{flex:1;min-width:0;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .pk-tools .btn{flex:none;}
   .pk-qty .btn{min-width:38px;font-size:18px;padding:4px 8px;}
   .pk-qty b{font-size:16px;min-width:44px;text-align:center;}
   .pk-sum{display:flex;gap:8px;align-items:center;margin:2px 2px 8px;}
@@ -260,6 +286,17 @@
   #itemTable{min-width:720px;}
   #itemTable td:nth-child(3){min-width:220px;}
   #itemTable td.c-mob{display:none;}
+  #stage-items{display:block;}
+  /* 手機：掃描框（含 📷）跟「核對完成→掃運單」放在商品清單上面。原本在清單下面，
+     兩件以上就要往下滑才找得到相機鈕；核對完成時運單框也在畫面外。 */
+  @media (max-width:600px){
+    #stage-items{display:flex;flex-direction:column;}
+    #stage-items > .si-info{order:0;} #stage-items > #curSpecialNote{order:1;}
+    #stage-items > .si-scan{order:2;margin-top:12px !important;} #stage-items > #completeBox{order:3;margin-top:12px !important;}
+    #stage-items > .tbl-wrap{order:4;margin-top:12px !important;} #stage-items > .si-abort{order:5;}
+    #completeBox{padding:12px !important;}
+    #completeBox h2{margin:0 0 4px;font-size:17px;}
+  }
   /* 手機上出貨核對表改成一件一張卡：720px 寬的表格在手機上，應出／已掃、修改／找不到條碼／缺貨不出
      全部在畫面右邊外面，要橫著滑才看得到（2026/12/10 全面檢查發現）。卡片裡全部一眼看到。 */
   @media (max-width:600px){
@@ -825,7 +862,7 @@
     <span class="tag" id="connStatus">單機模式</span>
     <div class="badge" id="pendingBadge">0 張待出貨</div>
     <div class="badge" id="shipQueueChip" style="display:none;cursor:pointer;" title="點一下看細節"></div>
-    <div class="staff-chip">包貨：<b id="headerStaffName">未選擇</b></div>
+    <button type="button" class="staff-chip" id="headerStaffChip" title="點一下換人"><span class="sc-lbl">包貨：</span><b id="headerStaffName">未選擇</b></button>
     <button type="button" id="themeBtn" title="切換畫面顏色（光線太亮／太暗時）" aria-label="切換畫面顏色">🌓</button>
   </header>
   <!-- 背景送出的完成出貨，後端說「已經被別人出掉了」時的警示。
@@ -1358,7 +1395,7 @@
         </div>
 
         <div id="stage-items" style="display:none;text-align:left;">
-          <div class="row between">
+          <div class="row between si-info">
             <div style="font-size:13px;color:var(--muted);">
               訂單號 <b style="color:var(--text);" id="curOrderNo"></b>
               日期 <b style="color:var(--text);" id="curDate"></b>
@@ -1380,13 +1417,13 @@
             </table>
           </div>
 
-          <div style="margin-top:14px;">
+          <div class="si-scan" style="margin-top:14px;">
             <div class="scan-row">
               <input id="inputBarcode" class="scan-input" type="text" placeholder="請掃描商品條碼" autocomplete="off">
               <button type="button" class="btn-camera" onclick="openCameraScan(scanShipmentBarcode)" title="用相機掃描">📷</button>
             </div>
           </div>
-          <div class="row" style="margin-top:12px;">
+          <div class="row si-abort" style="margin-top:12px;">
             <button class="btn gray sm" id="btnAbort">取消此單／重新掃訂單號</button>
           </div>
 
@@ -1486,7 +1523,7 @@
     <!-- ============ 揀貨 ============ -->
     <section id="view-pick" class="view pick-compact">
       <!-- 2026-12 改成一頁式：控制項壓成幾行，品項清單一進來就看得到，不用滑來滑去 -->
-      <div class="card">
+      <div class="card" id="pickTopCard">
         <div class="pk-row">
           <select id="pickStaffSelect" style="flex:1;min-width:0;"></select>
           <div class="pk-seg">
@@ -1495,7 +1532,7 @@
           </div>
           <button class="btn gray sm pk-icon" id="btnPickRefresh" title="重新整理">↻</button>
         </div>
-        <div class="pk-row" style="margin-top:8px;">
+        <div class="pk-row" id="pickStatusRow" style="margin-top:8px;">
           <button class="btn gray sm" id="btnPickShowTodo" style="flex:1;">📋 待揀 <b id="pickTodoCount">0</b></button>
           <button class="btn gray sm" id="btnPickShowDone" style="flex:1;">✅ 已揀 <b id="pickDoneCount">0</b></button>
           <button class="btn gray sm" id="btnPickShowHold" style="flex:1;">⏸ 緩揀 <b id="pickHoldCount">0</b></button>
@@ -1544,6 +1581,7 @@
       </div>
 
       <div id="pickList"></div>
+      <div id="pickDoneBar" class="pk-donebar" style="display:none;"></div>
     </section>
 
     <section id="view-orders" class="view">
@@ -1918,7 +1956,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.36';
+const FRONTEND_VERSION = '2026-12-10.38';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3539,6 +3577,10 @@ function renderPickList(){
 
   const clr = document.getElementById('btnPickClearOrder');
   if(clr) clr.style.display = (pickMode === 'single' && pickCurrentOrder) ? '' : 'none';
+  const focusOn = pickMode === 'single' && !!pickCurrentOrder && scope.length > 0;
+  document.getElementById('view-pick').classList.toggle('pk-focus', focusOn);
+  const doneBar = document.getElementById('pickDoneBar');
+  if(doneBar){ doneBar.style.display = 'none'; doneBar.innerHTML = ''; }
   // 訂單號那格在單張模式一直留著（現場反映「訂單掃描、查詢不見了」）；在商品框掃到別張的訂單號也一樣會換單
   const sbox = document.getElementById('pickSingleBox');
   if(sbox) sbox.style.display = pickMode === 'single' ? '' : 'none';
@@ -3592,10 +3634,10 @@ function renderPickList(){
 
   const noteOrders = scope.filter(function(o){ return String(o.specialNote||'').trim(); });
   summary.textContent = (pickMode==='single'
-      ? '訂單 ' + scope[0].orderNo + '　' + (scope[0].store||'') + '　' + (scope[0].shipMethod||'')
+      ? scope[0].orderNo + '　' + (scope[0].store||'') + '・' + (scope[0].shipMethod||'')
       : '本批 ' + scope.length + ' 張訂單')
     + (zoneFilter ? '　【' + zoneLabel(zoneFilter) + '】' : '')
-    + '　共 ' + total + ' 項，已揀 ' + done + '，剩 ' + (total-done)
+    + '｜剩 ' + (total-done) + '／' + total + ' 項'
     // 有篩區域時一定要講清楚被藏了幾項，不然「剩0」會被當成整批揀完了
     + (zoneHidden ? '　（其他區還有 ' + zoneHidden + ' 項）' : '')
     + (transferRows.length ? '　⚠ ' + transferRows.length + ' 件需調撥' : '')
@@ -3665,26 +3707,28 @@ function renderPickList(){
           '<div class="sku-badge">' + escapeHtml(r.sku) + '</div>' +
           (r.spec ? specHtml(r.sku, r.spec) : '') +
           '<div style="font-weight:700;margin-top:3px;">' + escapeHtml(r.baseName) + '</div>' +
-          '<div class="hint" style="margin-top:2px;">' + escapeHtml(r.store) + orderTag + '</div>' +
+          // 單張模式不重複賣場（上面一行已經寫了），批次要看訂單號才分得回去
+          (pickMode === 'batch' ? '<div class="hint" style="margin-top:2px;">' + escapeHtml(r.store) + orderTag + '</div>' : '') +
         '</div>' +
-        '<div style="text-align:right;white-space:nowrap;">' +
-          '<div style="font-size:22px;font-weight:800;">×' + r.qty + '</div>' +
-          (Number(r.qty) > 1 ? '<div class="pk-qty" onclick="event.stopPropagation();">' +
-              '<button type="button" class="btn gray sm" onclick="setPickedQty(\'' + qn + '\',\'' + qs + '\',' + (r.pq - 1) + ')">−</button>' +
-              '<b style="' + (partial ? 'color:var(--orange);' : '') + '">' + r.pq + '／' + r.qty + '</b>' +
-              '<button type="button" class="btn gray sm" onclick="setPickedQty(\'' + qn + '\',\'' + qs + '\',' + (r.pq + 1) + ')">＋</button></div>' : '') +
-          '<div class="hint">文山 ' + escapeHtml(String(r.stockWs||'-')) + '　總倉 ' + escapeHtml(String(r.stockMain||'-')) + '</div>' +
-          // 東西不在標示的位置時，就地改掉。stopPropagation 是因為整張卡片是打勾用的
-          '<button class="btn gray sm" style="margin-top:6px;"' +
-            ' onclick="event.stopPropagation();locFromPick(\'' + escapeHtml(r.sku).replace(/'/g, "\\'") + '\')">改儲位</button>' +
-        '</div>' +
-      '</div></div>';
+        '<div style="text-align:right;white-space:nowrap;font-size:24px;font-weight:800;line-height:1.1;">×' + r.qty + '</div>' +
+      '</div>' +
+      // 下面一整列：數量調整（多件才有）、庫存、改儲位。stopPropagation 是因為整張卡片是打勾用的
+      '<div class="pk-tools" onclick="event.stopPropagation();">' +
+        (Number(r.qty) > 1 ? '<div class="pk-qty">' +
+            '<button type="button" class="btn gray sm" onclick="setPickedQty(\'' + qn + '\',\'' + qs + '\',' + (r.pq - 1) + ')">−</button>' +
+            '<b style="' + (partial ? 'color:var(--orange);' : '') + '">' + r.pq + '／' + r.qty + '</b>' +
+            '<button type="button" class="btn gray sm" onclick="setPickedQty(\'' + qn + '\',\'' + qs + '\',' + (r.pq + 1) + ')">＋</button></div>' : '') +
+        '<div class="pk-stock">文山 ' + escapeHtml(String(r.stockWs||'-')) + '　總倉 ' + escapeHtml(String(r.stockMain||'-')) + '</div>' +
+        // 東西不在標示的位置時，就地改掉
+        '<button class="btn gray sm"' +
+          ' onclick="locFromPick(\'' + escapeHtml(r.sku).replace(/'/g, "\\'") + '\')">改儲位</button>' +
+      '</div>' +
+      '</div>';
   });
   if(!showPicked && pickedRows.length && !pickSortView)
     html += '<button type="button" class="btn gray pk-showdone" onclick="pickTogglePicked(true)">🔍 查看已揀 ' + pickedRows.length + ' 項（修改揀貨單）</button>';
-  container.innerHTML = noteHtml
-    + (pickMode==='single' ? '<div class="card">' + pickDoneBoxHtml(scope[0]) + '</div>' : '')
-    + html + renderTransferSection(transferRows, scope);
+  container.innerHTML = noteHtml + html + renderTransferSection(transferRows, scope);
+  if(pickMode === 'single' && doneBar){ doneBar.innerHTML = pickDoneBoxHtml(scope[0], true); doneBar.style.display = ''; }
 }
 // 已揀區打開／收起（只對目前這張單或這一批有效，換單就回預設）
 let pickShowPicked = null, pickShowPickedKey = '';
@@ -7635,7 +7679,7 @@ function locCancel_(){
 
 // 「這張揀好了」的區塊。已完成時改成顯示時間與人，並留一個取消的出口——
 // 按錯了如果沒得改，人就會去改別的地方（或乾脆不用這個功能）。
-function pickDoneBoxHtml(o){
+function pickDoneBoxHtml(o, compact){
   if(!o) return '';
   const no = String(o.orderNo).replace(/'/g, "\\'");
   if(orderPickDone(o)){
@@ -7653,6 +7697,13 @@ function pickDoneBoxHtml(o){
       '<div class="row" style="gap:8px;"><button class="btn" style="flex:2;" onclick="markPickDone(\'' + no + '\')">' +
         '核驗完成，放到包貨區' + (left ? '（還有 ' + left + ' 件沒點）' : '') + '</button>' +
       '<button class="btn gray" style="flex:1;" onclick="pickSetHold(\'' + no + '\', false)">解除緩揀</button></div>';
+  }
+  if(compact){
+    // 貼底那一條：一行講完，拇指一按就好。「剩幾件」放前面，按之前就看得到還沒點完
+    return '<div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap;">' +
+      (left ? '<span style="flex:none;font-size:13px;color:var(--orange);font-weight:700;">剩 ' + left + ' 件</span>' : '') +
+      '<button class="btn" style="flex:2;white-space:nowrap;" onclick="markPickDone(\'' + no + '\')">✓ 揀好了，放包貨區</button>' +
+      '<button class="btn gray" style="flex:1;white-space:nowrap;" onclick="pickSetHold(\'' + no + '\', true)" title="找不到商品、等調撥到貨：先放著">⏸ 緩揀</button></div>';
   }
   return '<div class="row" style="gap:8px;"><button class="btn" style="flex:2;" onclick="markPickDone(\'' + no + '\')">' +
     '這張揀好了，放到包貨區' + (left ? '（還有 ' + left + ' 件沒點）' : '') + '</button>' +
@@ -8363,7 +8414,7 @@ async function scanOrder(code){
   current.hadSubstitute = false; // 這次出貨有沒有用過「找不到條碼，手動核對」
   current.issueLog = []; // 差異明細裡「跟特定品項無關」的訂單層級事件（目前只有：掃到不屬於這張訂單的條碼）
   document.getElementById('stage-order').style.display='none';
-  document.getElementById('stage-items').style.display='block';
+  document.getElementById('stage-items').style.display='';
   document.getElementById('curOrderNo').textContent = current.orderNo;
   document.getElementById('curDate').textContent = current.date || '-';
   document.getElementById('curStore').textContent = current.store || '-';
@@ -9415,6 +9466,13 @@ function opFinish_(staffId){
   if(retry) setTimeout(retry, 0);
 }
 document.getElementById('opYes').addEventListener('click', function(){ opFinish_(currentStaffId); });
+// 頁首的名字點一下就能換人：揀貨中人員選單是收起來的（讓小手機看得到商品），共用手機中途換人從這裡換
+document.getElementById('headerStaffChip').addEventListener('click', function(){
+  if(!staff.length){ flash('warn', '還沒有人員名單', '到「設定」新增人員', 1800); return; }
+  opPendingRetry = null;
+  opShowMask_();
+  document.getElementById('opWhy').textContent = '換人：點你的名字（是同一個人就按「是我」）';
+});
 // 只是想看看、或按錯了：關掉、剛才那個動作不做。不算確認過，下一次動作還是會再問。
 document.getElementById('opCancel').addEventListener('click', function(){
   opPendingRetry = null;

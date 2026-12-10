@@ -63,7 +63,7 @@ const _srv = http.createServer((q, r) => {
 
   console.log('\n【改回未確認也一樣不會被蓋掉】');
   await pg.evaluate(() => { SRV.writeDelay = 0; });
-  await pg.uncheck('#pickHideDone'); await pg.evaluate(() => renderPickList());
+  await pg.evaluate(() => { document.getElementById('pickHideDone').checked = false; }); await pg.evaluate(() => renderPickList());
   await pg.click('#pickList .card.pk-done:has-text("R1")');
   await refresh();
   ck('點回未確認、馬上刷新：R1 還是未確認', !(await picked('R1')));

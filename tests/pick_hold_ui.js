@@ -85,6 +85,9 @@ const _srv = http.createServer((q, r) => {
   console.log('\n【已揀完清單：可以看、可以取消完成】');
   r = await pg.evaluate(() => ({done: document.getElementById('pickDoneCount').textContent, hold: document.getElementById('pickHoldCount').textContent}));
   ck('已揀完 1 張、緩揀 0 張', r.done === '1' && r.hold === '0', r);
+  // 揀貨中狀態列收起來（小手機要看得到商品），按「換一張」就回來
+  ck('揀貨中：待揀／已揀／緩揀那列收起來', !(await pg.isVisible('#btnPickShowDone')));
+  await pg.click('#btnPickClearOrder'); await okLeave();
   await pg.click('#btnPickShowDone');
   r = await pg.evaluate(() => document.getElementById('pickStatusList').innerText);
   ck('清單列出 2612017DON0001、完成時間與人', /2612017DON0001/.test(r) && /陳/.test(r), r);
@@ -96,7 +99,7 @@ const _srv = http.createServer((q, r) => {
 
   console.log('\n【緩揀：先放著，等貨到再調出來核驗】');
   await scanOrder('1234');
-  await pg.click('#pickList button:has-text("緩揀")');
+  await pg.click('#pickDoneBar button:has-text("緩揀")');
   await pg.waitForSelector('#pickHoldMask.show');
   ck('沒選原因前「緩揀」按不下去', await pg.evaluate(() => document.getElementById('pickHoldOk').disabled));
   await pg.click('#pickHoldReasons [data-hold-reason="等調撥到貨"]');
@@ -104,7 +107,7 @@ const _srv = http.createServer((q, r) => {
   await pg.click('#pickHoldOk');
   await pg.waitForTimeout(200);
   r = await pg.evaluate(() => ({hold: orders['2612015ABC1234'].pickHold, call: window.__calls.filter(c => c.action === 'setPickHold').pop(),
-    cnt: document.getElementById('pickHoldCount').textContent, box: document.getElementById('pickList').innerText}));
+    cnt: document.getElementById('pickHoldCount').textContent, box: document.getElementById('pickDoneBar').innerText + document.getElementById('pickList').innerText}));
   ck('記下原因、送 setPickHold、緩揀數 1', r.hold && r.hold.reason === '等調撥到貨：P2 從總倉調' && r.call && r.call.p.hold === true && r.cnt === '1', r);
   ck('這張的區塊改成「緩揀中」＋核驗完成／解除緩揀', /緩揀中/.test(r.box) && /核驗完成/.test(r.box) && /解除緩揀/.test(r.box), r.box);
 
@@ -126,10 +129,10 @@ const _srv = http.createServer((q, r) => {
   r = await pg.evaluate(() => ({o: orders['2612015ABC1234'], hold: document.getElementById('pickHoldCount').textContent, done: document.getElementById('pickDoneCount').textContent,
     call: window.__calls.filter(c => c.action === 'markPickDone').pop()}));
   ck('逐件核驗到全部揀齊：自動完成（不用按）、緩揀自動解除', !!r.o.pickDoneAt && !r.o.pickHold && r.hold === '0' && r.done === '1' && r.call.p.orderNo === '2612015ABC1234' && !r.call.p.undo, r);
-  await pg.uncheck('#pickHideDone'); await pg.evaluate(() => renderPickList());
+  await pg.evaluate(() => { document.getElementById('pickHideDone').checked = false; }); await pg.evaluate(() => renderPickList());
   await pg.click('#pickList .card:has-text("P2")');
   await pg.waitForTimeout(250);
-  await pg.check('#pickHideDone'); await pg.evaluate(() => renderPickList());
+  await pg.evaluate(() => { document.getElementById('pickHideDone').checked = true; }); await pg.evaluate(() => renderPickList());
   r = await pg.evaluate(() => ({at: orders['2612015ABC1234'].pickDoneAt, call: window.__calls.filter(c => c.action === 'markPickDone').pop()}));
   ck('揀齊後又把一件改回沒揀：自動取消完成', r.at === '' && r.call.p.undo === true, r);
 
@@ -139,7 +142,7 @@ const _srv = http.createServer((q, r) => {
       items: [{sku: 'Q3', baseName: '品Q3', qty: 3, location: 'E01-1', stockWs: '9'}, {sku: 'Q1', baseName: '品Q1', qty: 1, location: 'E01-2', stockWs: '9'}]};
   });
   await scanOrder('MANY003');
-  await pg.uncheck('#pickHideDone'); await pg.evaluate(() => renderPickList());   // 揀齊的卡片也要看得到才按得到 −
+  await pg.evaluate(() => { document.getElementById('pickHideDone').checked = false; }); await pg.evaluate(() => renderPickList());   // 揀齊的卡片也要看得到才按得到 −
   await pg.fill('#pickBarcodeInput', 'Q3'); await pg.press('#pickBarcodeInput', 'Enter');
   await pg.fill('#pickBarcodeInput', 'Q3'); await pg.press('#pickBarcodeInput', 'Enter');
   await pg.waitForTimeout(200);
@@ -156,7 +159,7 @@ const _srv = http.createServer((q, r) => {
   await pg.fill('#pickBarcodeInput', 'Q1'); await pg.press('#pickBarcodeInput', 'Enter');
   await pg.waitForTimeout(150);
   ck('其他品項揀齊、Q3 還少 1 件：不會自動完成', await pg.evaluate(() => !orders['2612018MANY003'].pickDoneAt));
-  await pg.click('#pickList button:has-text("緩揀")');
+  await pg.click('#pickDoneBar button:has-text("緩揀")');
   await pg.waitForSelector('#pickHoldMask.show');
   r = await pg.evaluate(() => document.getElementById('pickHoldInfo').textContent);
   ck('緩揀框列出少的：Q3 已揀 2／3（少 1）', /Q3 已揀 2／3（少 1）/.test(r), r);
@@ -171,7 +174,7 @@ const _srv = http.createServer((q, r) => {
   ck('貨補到了按＋揀齊：自動完成、緩揀解除', !!r.pickDoneAt && !r.pickHold, {at: r.pickDoneAt, hold: r.pickHold});
 
   console.log('\n【點選確認的不消失】反灰薄霧排到最下面，整張揀完才收起來，保留查看已揀');
-  await pg.check('#pickHideDone');
+  await pg.evaluate(() => { document.getElementById('pickHideDone').checked = true; });
   await pg.evaluate(() => {
     orders['2612019TAP0003'] = {orderNo: '2612019TAP0003', status: 'pending', store: 'F店', shipMethod: '宅配',
       items: ['T1', 'T2', 'T3'].map((k, i) => ({sku: k, baseName: '品' + k, qty: 1, location: 'F0' + (i + 1) + '-1', stockWs: '3'}))};
@@ -225,7 +228,7 @@ const _srv = http.createServer((q, r) => {
   console.log('\n【緩揀送不出去】退回原狀');
   await pg.evaluate(() => { window.rawApiPost = async (action) => { if(action === 'setPickHold') throw new Error('Failed to fetch'); return {ok: true}; }; });
   await scanOrder('2612016QQQ5678');
-  await pg.click('#pickList button:has-text("緩揀")');
+  await pg.click('#pickDoneBar button:has-text("緩揀")');
   await pg.click('#pickHoldReasons [data-hold-reason="找不到商品"]');
   await pg.click('#pickHoldOk');
   await pg.waitForTimeout(300);
