@@ -1,0 +1,80 @@
+// 同款規格：後端（舊版）沒用品號規則找到時，APP 改用品號搜尋補上
+// 用法：node tests/sibling_fallback_ui.js
+// 現場（2026-12-10 截圖）：2076252I75002A 按「同款規格」說找不到，手動搜 2076252I75002 卻有 A、B、C。
+// 後端是頁面裡的假 apiPost，不連正式環境。
+const { chromium } = require('playwright');
+const path = require('path'), fs = require('fs'), http = require('http');
+const _root = path.resolve('.');
+const _srv = http.createServer((q, r) => {
+  const f = path.join(_root, decodeURIComponent(q.url.split('?')[0]).replace(/^\/+/, '') || 'index.html');
+  fs.readFile(f, (e, d) => { if(e){ r.writeHead(404); r.end(); return; }
+    r.writeHead(200, {'Content-Type': f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8'}); r.end(d); });
+}).listen(0);
+(async () => {
+  const b = await chromium.launch();
+  let fail = 0;
+  const ck = (id, cond, extra) => { if(!cond){ console.log('  FAIL', id, extra === undefined ? '' : JSON.stringify(extra)); fail++; } else console.log('  ok  ', id); };
+  const ctx = await b.newContext({viewport: {width: 412, height: 900}});
+  await ctx.route(/script\.google\.com|script\.googleusercontent\.com|docs\.google\.com|shopeesz|example\.invalid/, r => r.abort());
+  const pg = await ctx.newPage();
+  const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(() => localStorage.setItem('ssz_settings', JSON.stringify({backendUrl: 'https://example.invalid/exec'})));
+  await pg.goto('http://127.0.0.1:' + _srv.address().port + '/index.html');
+  await pg.evaluate(() => {
+    window.__calls = [];
+    window.__sib = [];   // 舊版後端：同品號前綴找不到
+    window.apiPost = async (a, p) => {
+      __calls.push([a, JSON.stringify(p)]);
+      if(a === 'findSiblingSkus') return {ok: true, sku: p.sku, siblings: __sib};
+      if(a === 'searchLocations') return {ok: true, items: [
+        {sku: '2076252I75002A', baseName: '男款雪花滑雪加絨手套 黑白', location: 'C06-2'},
+        {sku: '2076252I75002B', baseName: '男款雪花滑雪加絨手套 黑灰', location: 'C06-2'},
+        {sku: '2076252I75002C', baseName: '男款雪花滑雪加絨手套 藏藍', location: ''},
+        {sku: '2076252I750021A', baseName: '別款', location: 'A01-1'}   // 前綴相同但型號多一碼：不能算
+      ], '符合幾筆': 4};
+      return {ok: true};
+    };
+    staff = [{id: 'S1', name: '甲'}]; setCurrentStaff('S1'); opMarkConfirmed_();
+    gotoView('loc');
+    locBatch.push({uid: ++locSeq, code: '2076252I75002A', ok: true, sku: '2076252I75002A', baseName: '男款雪花滑雪加絨手套', spec: '黑白',
+      location: 'C06-2', locations: ['C06-2'], note: '', updated: '', isNew: false});
+  });
+
+  console.log('【舊版後端找不到 → 用品號搜尋補】');
+  await pg.evaluate(() => openSiblings('2076252I75002A'));
+  await pg.waitForFunction(() => document.querySelectorAll('#sibList input[type=checkbox]').length > 0, null, {timeout: 5000}).catch(() => {});
+  const calls = await pg.evaluate(() => __calls.map(c => c[0] + ' ' + c[1]));
+  ck('先問後端，沒找到再搜「型號*」', calls.some(c => c.indexOf('findSiblingSkus') === 0) && calls.some(c => c.indexOf('searchLocations {"q":"2076252I75002*"}') === 0), calls);
+  const rows = await pg.evaluate(() => sibCandidates.map(x => [x.sku, x.checked]));
+  ck('候選是 B、C（自己 A 不列、型號多一碼的別款不列）', JSON.stringify(rows.map(r => r[0]).sort()) === '["2076252I75002B","2076252I75002C"]', rows);
+  ck('有文山儲位的 B 預設勾、沒儲位的 C 不勾', JSON.stringify(rows.find(r => r[0] === '2076252I75002B')) === '["2076252I75002B",true]' && JSON.stringify(rows.find(r => r[0] === '2076252I75002C')) === '["2076252I75002C",false]', rows);
+  const shown = await pg.$$eval('#sibList input[type=checkbox]', xs => xs.map(x => x.dataset.sku));
+  ck('「只顯示文山有貨的」勾著：畫面先只列 B', JSON.stringify(shown) === '["2076252I75002B"]', shown);
+  await pg.click('#sibOnlyStock');
+  const shown2 = await pg.$$eval('#sibList input[type=checkbox]', xs => xs.map(x => x.dataset.sku).sort());
+  ck('取消勾選就看得到 C', JSON.stringify(shown2) === '["2076252I75002B","2076252I75002C"]', shown2);
+  ck('視窗有打開', await pg.isVisible('#sibMask.show'));
+  await pg.evaluate(() => closeSiblings(true));
+  const batch = await pg.evaluate(() => locBatch.map(x => x.sku));
+  ck('加入清單後有 A、B', JSON.stringify(batch) === '["2076252I75002A","2076252I75002B"]', batch);
+
+  console.log('\n【新版後端找得到 → 不再多搜一次】');
+  await pg.evaluate(() => { __calls.length = 0; __sib = [{sku: '2076252I75002C', why: '同品號前綴', baseName: 'x', spec: '藏藍', stockWs: '3', stockMain: '', location: '', inMap: true}]; });
+  await pg.evaluate(() => openSiblings('2076252I75002A'));
+  await pg.waitForFunction(() => document.querySelectorAll('#sibList input[type=checkbox]').length > 0, null, {timeout: 5000}).catch(() => {});
+  const calls2 = await pg.evaluate(() => __calls.map(c => c[0]));
+  ck('只問後端一次', JSON.stringify(calls2) === '["findSiblingSkus"]', calls2);
+  await pg.evaluate(() => closeSiblings(false));
+
+  console.log('\n【全部都已經在清單裡】');
+  await pg.evaluate(() => { __sib = []; locBatch.push({uid: ++locSeq, code: '2076252I75002C', ok: true, sku: '2076252I75002C', baseName: 'x', spec: '', location: '', locations: [], note: '', updated: '', isNew: false}); });
+  await pg.evaluate(() => openSiblings('2076252I75002A'));
+  await pg.waitForTimeout(400);
+  const flashTxt = await pg.evaluate(() => document.body.innerText);
+  ck('說「同款的都已經在清單裡了」，不是「找不到」', /同款的都已經在清單裡了/.test(flashTxt));
+
+  ck('沒有頁面錯誤', errs.length === 0, errs);
+  await b.close(); _srv.close();
+  console.log(fail ? '\n有 ' + fail + ' 項失敗' : '\n全部通過');
+  process.exit(fail ? 1 : 0);
+})();

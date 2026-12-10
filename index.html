@@ -2012,7 +2012,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.43';
+const FRONTEND_VERSION = '2026-12-10.44';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -5705,6 +5705,16 @@ function renderSibList(){
   });
 }
 
+// 同款判斷：跟後端 skuFamilyKey_ 同一套規則（見 Code.gs 的說明與實測數字）。前端備援搜尋用。
+const SKU_SPEC_TAIL_RE_FE = /^(.*[A-Z]\d{3,})(?:[A-Z]{0,3}?(?:[2-6]XL|XXL|XS|XL|LXL|SM|[2-5]L|S|M|L|F)|[A-Z]{1,3}(?:\d{2}|[2-4]\d[2-4]\d|0\d\d|1[0-3]\d)?)$/;
+function skuFamilyKeyFe_(sku){
+  const s = String(sku || '').trim().toUpperCase();
+  const m = s.match(SKU_SPEC_TAIL_RE_FE);
+  if(m && m[1].length < s.length) return m[1];
+  if(/^\d076/.test(s)) return s;
+  return s.replace(/(2XL|3XL|4XL|XXL|XS|S|M|L|XL|(?<!\d)\d{2,3})$/, '');
+}
+
 async function openSiblings(sku){
   if(!hasBackend()){ errorBeep(); flash('err','需要連線','',1600); return; }
   // 原本是閃 1.2 秒「查詢中」就消失，但查詢常常不只 1.2 秒——
@@ -5728,11 +5738,32 @@ async function openSiblings(sku){
   openSiblings._busy = false;
   // 等待期間人可能已經把視窗關了，那就不要又彈出來
   if(!document.getElementById('sibMask').classList.contains('show')) return;
-  const list = (res && res.siblings) || [];
+  const list = ((res && res.siblings) || []).slice();
+  // 備援：後端沒用品號規則找到任何一個（舊版後端只去尺寸、不去色碼，2076252I75002A 找不到 B、C），
+  // 改用跟「用品號或品名找商品」一樣的搜尋，查「型號*」，再只留型號完全一樣的。
+  // 後端更新之後這段通常用不到；但不管後端哪一版，按「同款規格」都不該比手動搜尋差。
+  if(!list.some(function(x){ return x.why === '同品號前綴'; })){
+    const fam = skuFamilyKeyFe_(sku);
+    if(fam && fam !== String(sku).trim().toUpperCase() && fam.length >= 6){
+      try{
+        const r2 = await apiPost('searchLocations', {q: fam + '*'});
+        const seen = {}; list.forEach(function(x){ seen[x.sku] = 1; });
+        ((r2 && r2.items) || []).forEach(function(it){
+          const k = String(it.sku || '').trim();
+          if(!k || seen[k] || k.toUpperCase() === String(sku).trim().toUpperCase() || skuFamilyKeyFe_(k) !== fam) return;
+          seen[k] = 1;
+          // 搜尋結果沒有庫存欄：有文山儲位＝架上有，當作有貨（預設勾）
+          list.push({sku: k, why: '同品號前綴', baseName: it.baseName || it.name || '', spec: '', stockWs: '', stockMain: '',
+                     location: it.location || '', inMap: true, _byLoc: !!String(it.location || '').trim()});
+        });
+      }catch(e){ /* 備援失敗就照原本的結果 */ }
+      if(!document.getElementById('sibMask').classList.contains('show')) return;
+    }
+  }
   const already = {};
   locBatch.forEach(function(x){ if(x.ok) already[x.sku] = 1; });
   sibCandidates = list.filter(function(x){ return !already[x.sku]; }).map(function(x){
-    const hasStock = !!(String(x.stockWs||'').trim() || String(x.stockMain||'').trim());
+    const hasStock = !!(String(x.stockWs||'').trim() || String(x.stockMain||'').trim()) || !!x._byLoc;
     // 預設只勾「文山有貨」的。沒貨的東西勾起來一起指定位置，
     // 等於在地圖上宣告一個架上其實沒有的商品——那比沒有資料更糟。
     return Object.assign({}, x, {hasStock: hasStock, checked: hasStock});
