@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.248';
+const BACKEND_VERSION = '2026-12-10.249';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -12547,27 +12547,18 @@ function checkPriceChanges_(opts){
 
   const lastCol = Math.max(src.getLastColumn(), PRICE_SRC_DEFAULT_COL.special);
   const header = src.getRange(LOC_SYNC_FIRST_ROW - 1, 1, 1, lastCol).getValues()[0];
-  const version = String(header[0]||'').trim();
-  const prevVersion = props.getProperty(PRICE_WATCH_PROP_HEADER) || '';
-  if(!opts.force && version === prevVersion){
-    // 第 1 列也要說清楚：原本這條路什麼都不寫，基準早就建好了、第 1 列卻一直停在「還沒檢查過」，
-    // 看起來像功能沒在跑（2026-12-10 使用者截圖）。只在文字不一樣時才寫（每小時一格，不會一直寫）。
-    const fullAt = Number(props.getProperty(PRICE_WATCH_PROP_FULLAT) || 0);
-    const lastTxt = fullAt ? Utilities.formatDate(new Date(fullAt), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy/MM/dd HH:mm') : '';
-    priceLogSetStatus_('來源 ' + version + ' 還沒有新版本，這小時不用比' + (lastTxt ? '（上次比對 ' + lastTxt + '）' : '')
-      + '；來源更新後一小時內會自動比對');
-    return {ok:true, skipped:true, reason:'來源沒有更新', 來源版本: version};
-  }
-
-  const col = priceSrcColumns_(header);
-  const n = src.getLastRow() - LOC_SYNC_FIRST_ROW + 1;
+  // 第 2 列不一定是表頭：2026-12 現場那一列已經是第一筆資料（01203WT21109ADTANL）。是資料就一起比，不要漏掉那一筆。
+  const headerIsData = String(header[0] || '').trim() !== '' && String(header[0] || '').trim() !== '品號' && !/定價|特惠價/.test(header.join('|'));
+  const col = priceSrcColumns_(headerIsData ? [] : header);
+  const firstRow = headerIsData ? LOC_SYNC_FIRST_ROW - 1 : LOC_SYNC_FIRST_ROW;
+  const n = src.getLastRow() - firstRow + 1;
   if(n < LOC_SYNC_MIN_SOURCE_ROWS){
     // IMPORTRANGE 還在載入時整張是空的。這時候比下去等於宣告「所有商品價格都被清掉了」。
-    priceLogSetStatus_('最後檢查：' + nowStamp_() + '　來源 ' + version + ' 還在載入（只有 ' + Math.max(n, 0) + ' 列），這次沒比，下一小時再試');
-    return {ok:false, error:'來源只有 ' + Math.max(n, 0) + ' 列，看起來還在載入，這次不比', 來源版本: version};
+    priceLogSetStatus_('最後檢查：' + nowStamp_() + '　來源還在載入（只有 ' + Math.max(n, 0) + ' 列），這次沒比，下一小時再試');
+    return {ok:false, error:'來源只有 ' + Math.max(n, 0) + ' 列，看起來還在載入，這次不比'};
   }
   const width = Math.max(col.sku, col.name, col.spec, col.list, col.special);
-  const vals = src.getRange(LOC_SYNC_FIRST_ROW, 1, n, width).getValues();
+  const vals = src.getRange(firstRow, 1, n, width).getValues();
 
   // 來源這次的價格
   const cur = {}, order = [];
@@ -12580,6 +12571,20 @@ function checkPriceChanges_(opts){
     cur[sku] = {list: lp, special: sp, name: String(r[col.name - 1]||'').trim(), spec: String(r[col.spec - 1]||'').trim()};
     order.push(sku);
   });
+
+  // 「來源有沒有更新」改看價格本身的指紋（2026-12-10）。原本看第 2 列 A 欄當版本，
+  // 但那一格後來變成第一筆品號、永遠不變——系統一直以為來源沒更新，11/27 之後一次都沒比過。
+  // 現在把每個貨號的定價／特惠價串起來算一個指紋：價格（或貨號清單）有任何變動指紋就不同，才整張比；一樣就跳過。
+  const version = priceFingerprint_(order, cur);
+  const prevVersion = props.getProperty(PRICE_WATCH_PROP_HEADER) || '';
+  if(!opts.force && version === prevVersion){
+    // 第 1 列也要說清楚，不然看起來像功能沒在跑。只在文字不一樣時才寫（每小時一格，不會一直寫）。
+    const fullAt = Number(props.getProperty(PRICE_WATCH_PROP_FULLAT) || 0);
+    const lastTxt = fullAt ? Utilities.formatDate(new Date(fullAt), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy/MM/dd HH:mm') : '';
+    priceLogSetStatus_('最後檢查：' + nowStamp_() + '　' + order.length + ' 個貨號的價格跟上次比對時一樣' + (lastTxt ? '（上次比對 ' + lastTxt + '）' : '')
+      + '；每小時檢查一次，有變就記下來');
+    return {ok:true, skipped:true, reason:'價格沒有變', 來源版本: version};
+  }
 
   // 上次的快照
   const snapSh = getSheet(SHEET_PRICE_SNAP, PRICE_SNAP_HEADER);
@@ -12631,7 +12636,7 @@ function checkPriceChanges_(opts){
     }
   }
   priceSnapShow_(snapSh);
-  priceLogSetStatus_('最後檢查：' + now + '　來源 ' + version + '　' +
+  priceLogSetStatus_('最後檢查：' + now + '　' +
     (firstRun ? '第一次執行，已建立 ' + order.length + ' 個貨號的價格基準，下次來源更新起開始記錄'
               : '比對 ' + compared + ' 個貨號，' + (changes.length ? '價格異動 ' + changes.length + ' 筆（見下方）' : '價格都沒有變動') +
                 (added ? '；新上架 ' + added + ' 個（沒有原價可比，只記進快照）' : '')));
@@ -12641,6 +12646,24 @@ function checkPriceChanges_(opts){
   return {ok:true, 來源版本: version, 比對貨號: compared, 價格異動: changes.length,
           今天新增: dayAdded, 今天再次變動: dayUpdated, 今天改回原價移除: dayReverted, 新貨號: added,
           建立基準: firstRun ? order.length : 0, 讀不懂略過: unreadable};
+}
+
+// 價格指紋：貨號＋定價＋特惠價全部串起來取雜湊。Apps Script 有內建 MD5 就用（快），沒有（離線測試）用簡單的字串雜湊。
+function priceFingerprint_(order, cur){
+  const text = order.map(function(k){ return k + '|' + cur[k].list + '|' + cur[k].special; }).join('\n');
+  let hex = '';
+  try{
+    if(typeof Utilities !== 'undefined' && Utilities.computeDigest){
+      hex = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, text, Utilities.Charset.UTF_8)
+        .map(function(b){ return ((b + 256) % 256).toString(16).padStart(2, '0'); }).join('');
+    }
+  }catch(err){ hex = ''; }
+  if(!hex){
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for(let i = 0; i < text.length; i++){ const c = text.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619) >>> 0; h2 = Math.imul(h2 + c, 2654435761) >>> 0; }
+    hex = h1.toString(16) + h2.toString(16);
+  }
+  return '指紋' + hex.slice(0, 10) + '／' + order.length + '筆';
 }
 
 // 手動執行：不管來源有沒有更新都整張比一次（沒有底線結尾，編輯器選單看得到）。

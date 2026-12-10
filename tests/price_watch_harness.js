@@ -119,12 +119,12 @@ ck('回報建立基準 1200 筆', r.ok && r.建立基準 === 1200, r);
 ck('沒有任何異動紀錄', logRows().length === 0, logRows().length);
 ck('快照分頁有 1200 列、看得到、編輯會跳警告（不擋）', SHEETS[X.SHEET_PRICE_SNAP]._rows.length === 1201 && !SHEETS[X.SHEET_PRICE_SNAP]._hidden &&
   SHEETS[X.SHEET_PRICE_SNAP]._prot && SHEETS[X.SHEET_PRICE_SNAP]._prot[0].warn === true);
-ck('異動紀錄分頁一開始就建立，第一列寫已建立基準', SHEETS[X.SHEET_PRICE_LOG] && /最後檢查：.*1124更.*已建立 1200 個貨號的價格基準/.test(String(SHEETS[X.SHEET_PRICE_LOG]._rows[0][0])),
+ck('異動紀錄分頁一開始就建立，第一列寫已建立基準', SHEETS[X.SHEET_PRICE_LOG] && /最後檢查：.*已建立 1200 個貨號的價格基準/.test(String(SHEETS[X.SHEET_PRICE_LOG]._rows[0][0])),
   SHEETS[X.SHEET_PRICE_LOG] && SHEETS[X.SHEET_PRICE_LOG]._rows[0]);
 ck('快照的貨號保留開頭的 0', SHEETS[X.SHEET_PRICE_SNAP]._rows[1][0] === '0100000', SHEETS[X.SHEET_PRICE_SNAP]._rows[1]);
 ck('來源一格都沒寫', SRC._writes === 0);
 
-console.log('\n【來源沒更新】A2 一樣、也還沒到整張重比的時間 → 直接跳過');
+console.log('\n【價格沒變】指紋一樣 → 直接跳過');
 r = X.checkPriceChanges_({});
 ck('跳過', r.skipped === true, r);
 
@@ -138,7 +138,7 @@ rows2.push(srcRow('NEW001', 300, 250));   // 新貨號
 buildSource('1125更', rows2);
 r = X.checkPriceChanges_({});
 ck('偵測到 3 筆異動、1 個新貨號', r.ok && r.價格異動 === 3 && r.新貨號 === 1, r);
-ck('第一列狀態：來源 1125更、異動 3 筆、新上架 1 個', /最後檢查：.*1125更.*價格異動 3 筆.*新上架 1 個/.test(String(SHEETS[X.SHEET_PRICE_LOG]._rows[0][0])), SHEETS[X.SHEET_PRICE_LOG]._rows[0][0]);
+ck('第一列狀態：異動 3 筆、新上架 1 個', /最後檢查：.*價格異動 3 筆.*新上架 1 個/.test(String(SHEETS[X.SHEET_PRICE_LOG]._rows[0][0])), SHEETS[X.SHEET_PRICE_LOG]._rows[0][0]);
 const L = logRows();
 const H = ['priceDate','priceSku','baseName','spec','kind','oldListPrice','oldSpecialPrice','newListPrice','newSpecialPrice'];
 const row = sku => L.find(x => x[H.indexOf('priceSku')] === sku);
@@ -147,7 +147,7 @@ ck('定價改了：原始 1005 → 現行 1999，特惠價兩邊都是 905', r5 
    && r5[H.indexOf('oldSpecialPrice')] === '905' && r5[H.indexOf('newSpecialPrice')] === '905', r5);
 ck('有日期、品名、規格', r5 && r5[H.indexOf('priceDate')] === '2026/11/24' && r5[H.indexOf('baseName')] === '商品0100005' && r5[H.indexOf('spec')] === '規格0100005', r5);
 let B = blocks();
-ck('一個區塊：標題列有日期、筆數、來源版本', B.length === 1 && B[0].title.indexOf('2026/11/24　價格異動 3 筆（定價有變 1、只改特惠價 2）') === 0 && B[0].title.indexOf('來源：1125更') > 0, B[0] && B[0].title);
+ck('一個區塊：標題列有日期、筆數、價格指紋', B.length === 1 && B[0].title.indexOf('2026/11/24　價格異動 3 筆（定價有變 1、只改特惠價 2）') === 0 && B[0].title.indexOf('來源：指紋') > 0, B[0] && B[0].title);
 ck('區塊第二列是欄位名稱', B[0].header.join(',') === '日期,貨號,品名,規格,變動項目,原始定價,原始特惠價,現行定價,現行特惠價', B[0].header);
 ck('定價有變的排最前面', B[0].rows[0][1] === '0100005' && B[0].rows[0][4] === '定價', B[0].rows.map(x => x[1] + x[4]));
 ck('定價有變：整列紅底，原始／現行定價格子深紅粗體', r5._bg[0] === X.PRICE_COLOR.listRow && r5._bg[5] === X.PRICE_COLOR.listCell && r5._bg[7] === X.PRICE_COLOR.listCell
@@ -166,26 +166,37 @@ r = X.checkPriceChanges_({force:true});
 ck('0 筆異動', r.ok && r.價格異動 === 0, r);
 ck('紀錄還是 3 筆', logRows().length === 3, logRows().length);
 
-console.log('\n【A2 沒變】山物地圖一天只更新一次：A2 沒換日期就不整張比，過再久都一樣');
+console.log('\n【看價格本身，不看 A2】2026-12-10：A2 變成第一筆品號、永遠不變，系統以為來源沒更新，兩週一次都沒比');
 const rows3 = rows2.map(x=>x.slice()); rows3[8][12] = 2222;
-buildSource('1125更', rows3);
-PROPS[X.PRICE_WATCH_PROP_FULLAT] = String(Date.now() - 20 * 3600000);
+buildSource('1125更', rows3);   // A2 沒變、但有一個價格變了
 r = X.checkPriceChanges_({});
-ck('A2 一樣：跳過', r.skipped === true, r);
-buildSource('1126更', rows3);
+ck('A2 一樣、價格變了：照樣整張比，抓到 1 筆', r.ok && !r.skipped && r.價格異動 === 1, r);
 r = X.checkPriceChanges_({});
-ck('A2 換成隔天：整張比，抓到 1 筆', r.ok && !r.skipped && r.價格異動 === 1, r);
+ck('價格都沒再變：跳過', r.skipped === true, r);
+ck('跳過時第一列寫「價格跟上次比對時一樣」', /價格跟上次比對時一樣/.test(String(SHEETS[X.SHEET_PRICE_LOG]._rows[0][0])), SHEETS[X.SHEET_PRICE_LOG]._rows[0][0]);
+buildSource('1126更', rows3);   // A2 換了、價格沒變
+r = X.checkPriceChanges_({});
+ck('A2 換了但價格沒變：一樣跳過（不白跑）', r.skipped === true, r);
+
+console.log('\n【現場的樣子：第 2 列已經是第一筆資料（沒有表頭）】那一筆也要比到');
+const rowsNoHdr = rows3.map(x => x.slice()); rowsNoHdr[0][12] = 3333;   // 改的正好是第一筆
+SRC = makeSheet('山物地圖(快取)', [['人工表頭（過期）']].concat(rowsNoHdr));
+r = X.checkPriceChanges_({});
+ck('第 2 列那一筆（第一筆品號）的改價也抓得到', r.ok && !r.skipped && r.價格異動 === 1 && logRows().some(x => x[1] === rowsNoHdr[0][0]), r);
+buildSource('1126更', rowsNoHdr);   // 回到有表頭的樣子，後面的測試照舊
+X.checkPriceChanges_({force: true});
 
 console.log('\n【來源還沒載入完】');
+const nBefore = logRows().length;
 buildSource('1127更', baseRows().slice(0, 10));
 r = X.checkPriceChanges_({});
-ck('只有 10 列：不比、不記', r.ok === false && logRows().length === 4, {r, n: logRows().length});
+ck('只有 10 列：不比、不記', r.ok === false && logRows().length === nBefore, {r, n: logRows().length});
 r = X.checkPriceChanges_({});
-ck('上一輪被擋下沒記 A2：下一小時同一個 A2 會再試，不會跳過一整天', r.skipped !== true, r);
+ck('上一輪被擋下沒記指紋：下一小時會再試，不會被當成「沒變」跳過', r.skipped !== true, r);
 const blankRows = baseRows().map(x => { const y = x.slice(); y[12] = ''; y[13] = ''; return y; });
 buildSource('1127更', blankRows);
 r = X.checkPriceChanges_({});
-ck('一大片價格同時變空白：判斷是讀到一半，不記', r.ok === false && logRows().length === 4, {r, n: logRows().length});
+ck('一大片價格同時變空白：判斷是讀到一半，不記', r.ok === false && logRows().length === nBefore, {r, n: logRows().length});
 const loading = baseRows().map(x => { const y = x.slice(); y[12] = 'Loading...'; return y; });
 buildSource('1127更', loading);
 r = X.checkPriceChanges_({});
