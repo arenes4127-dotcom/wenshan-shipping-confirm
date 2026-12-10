@@ -1631,9 +1631,9 @@
       <div class="card" id="shopeeCard">
         <h2>把蝦皮匯出檔拖進來</h2>
         <p class="hint" style="margin-top:0;">蝦皮賣家中心「批次更新」匯出的 <b>銷售資訊</b>（價格、規格、貨號）、<b>媒體資訊</b>（選項圖片），
-          可以一次拖好幾個檔。系統會自己認是哪個賣場、哪種檔案，不用選賣場；先預覽，按「確認更新」才會寫進去。</p>
-        <label id="shopeeDrop" class="drop-zone">📂 把 .xlsx 檔拖到這裡，或點這裡選檔
-          <input type="file" id="shopeeFiles" accept=".xlsx,.xls" multiple style="display:none;"></label>
+          可以一次拖好幾個檔，蝦皮打包下載的 .zip 也可以直接拖（會自己解開）。系統會自己認是哪個賣場、哪種檔案，不用選賣場；先預覽，按「確認更新」才會寫進去。</p>
+        <label id="shopeeDrop" class="drop-zone">📂 把 .xlsx 或 .zip 檔拖到這裡，或點這裡選檔
+          <input type="file" id="shopeeFiles" accept=".xlsx,.xls,.zip" multiple style="display:none;"></label>
         <div id="shopeeList" style="margin-top:10px;"></div>
         <div class="row" style="gap:8px;margin-top:10px;">
           <button class="btn" id="btnShopeeApply" style="flex:2;" disabled>確認更新</button>
@@ -2012,7 +2012,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.47';
+const FRONTEND_VERSION = '2026-12-10.48';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -6180,8 +6180,25 @@ function loadXlsxLib(){
   return _xlsxLibPromise;
 }
 let shopeeFiles_ = [];   // [{name, values, status, preview, result, error}]
-async function shopeeReadFile_(file){
-  const buf = await file.arrayBuffer();
+// zip 解開：蝦皮檔案大時會把銷售資訊拆成 1.xlsx～5.xlsx 打包成一個 zip。
+// SheetJS 本身就會讀 zip（xlsx 本來就是 zip），用它內建的 CFB，不用另外載解壓縮的程式。
+// 回傳 [{name, zipBytes}]；裡面沒有 xlsx 就回空陣列。
+function shopeeUnzip_(buf){
+  const c = XLSX.CFB.read(new Uint8Array(buf), {type: 'array'});
+  const out = [];
+  c.FileIndex.forEach(function(f, i){
+    const full = String(c.FullPaths[i] || '');
+    const base = full.split('/').pop();
+    if(f.type !== 2 || !f.content || !/\.xlsx?$/i.test(base) || /(^|\/)(__MACOSX|\.)/.test(full.replace(/^Root Entry\//, ''))) return;
+    out.push({name: base, zipBytes: f.content});
+  });
+  out.sort(function(a, b){ return a.name.localeCompare(b.name, 'zh-TW', {numeric: true}); });
+  return out;
+}
+async function shopeeReadFile_(src){
+  // src：使用者拖進來的檔案（File），或 zip 裡解出來的 {zipBytes}。
+  // 不能叫 bytes：新版 Chrome 的 File 自己就有 bytes() 方法，判斷會永遠成立、把函式當檔案內容讀。
+  const buf = src.zipBytes ? src.zipBytes : await src.arrayBuffer();
   const wb = XLSX.read(buf, {type: 'array'});
   const ws = wb.Sheets[wb.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(ws, {header: 1, raw: false, defval: ''});
@@ -6220,10 +6237,19 @@ function renderShopeeList_(){
 }
 async function shopeeAddFiles_(fileList){
   if(!hasBackend()){ errorBeep(); flash('err', '需要連線', '蝦皮資料更新要連上後端', 1800); return; }
-  const files = Array.from(fileList || []).filter(function(f){ return /\.xlsx?$/i.test(f.name); });
-  if(!files.length){ errorBeep(); flash('err', '請拖 .xlsx 檔', '蝦皮賣家中心「批次更新」匯出的檔案', 2000); return; }
+  const files = Array.from(fileList || []).filter(function(f){ return /\.(xlsx?|zip)$/i.test(f.name); });
+  if(!files.length){ errorBeep(); flash('err', '請拖 .xlsx 或 .zip 檔', '蝦皮賣家中心「批次更新」匯出的檔案', 2000); return; }
   try{ await loadXlsxLib(); }catch(err){ errorBeep(); flash('err', '讀檔元件載入失敗', err.message || '', 2500); return; }
-  const added = files.map(function(f){ const o = {name: f.name, file: f, status: 'reading'}; shopeeFiles_.push(o); return o; });
+  const added = [];
+  for(const f of files){
+    if(!/\.zip$/i.test(f.name)){ const o = {name: f.name, file: f, status: 'reading'}; shopeeFiles_.push(o); added.push(o); continue; }
+    // zip：解開，裡面每個 xlsx 各算一個檔（名稱前面帶 zip 檔名，看得出是從哪包來的）
+    try{
+      const inner = shopeeUnzip_(await f.arrayBuffer());
+      if(!inner.length){ shopeeFiles_.push({name: f.name, error: '壓縮檔裡沒有 .xlsx 檔'}); continue; }
+      inner.forEach(function(x){ const o = {name: f.name + ' › ' + x.name, file: {zipBytes: x.zipBytes}, status: 'reading'}; shopeeFiles_.push(o); added.push(o); });
+    }catch(err){ shopeeFiles_.push({name: f.name, error: '解不開這個壓縮檔：' + (err.message || err)}); }
+  }
   renderShopeeList_();
   for(const f of added){
     try{ f.values = await shopeeReadFile_(f.file); }

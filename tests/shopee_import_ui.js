@@ -73,6 +73,24 @@ const _srv = http.createServer((q, r) => {
   const imp = await pg.evaluate(() => __calls.filter(c => c[0] === 'shopeeImport').map(c => [c[1], c[4]]));
   ck('先寫銷售資訊、再寫媒體資訊', imp.length === 2 && /sales/.test(imp[0][0]) && /media/.test(imp[1][0]), imp);
   ck('寫入時等候時間 6 分鐘（不是一般的 40 秒）', imp.every(x => x[1] === 360000), imp);
+
+  console.log('\n【直接拖 .zip：蝦皮把銷售資訊拆成 1.xlsx～N.xlsx 打包下載】');
+  const zc = XLSX.CFB.utils.cfb_new();
+  const salesBuf = fs.readFileSync(f1);
+  XLSX.CFB.utils.cfb_add(zc, '2.xlsx', salesBuf);
+  XLSX.CFB.utils.cfb_add(zc, '1.xlsx', salesBuf);
+  XLSX.CFB.utils.cfb_add(zc, 'readme.txt', Buffer.from('not xlsx'));
+  const fz = path.join(tmp, 'mass_update_sales_info_875898924.zip');
+  fs.writeFileSync(fz, XLSX.CFB.write(zc, {fileType: 'zip', type: 'buffer'}));
+  await pg.click('#btnShopeeClear');
+  await pg.evaluate(() => { __calls.length = 0; });
+  await pg.setInputFiles('#shopeeFiles', [fz]);
+  await pg.waitForFunction(() => document.querySelectorAll('#shopeeList .sh-file').length === 2 && !/讀取中|預覽中/.test(document.getElementById('shopeeList').textContent), null, {timeout: 15000})
+    .catch(async e => { console.log('LIST:', await pg.evaluate(() => document.getElementById('shopeeList').innerText)); throw e; });
+  const zl = await pg.evaluate(() => ({txt: document.getElementById('shopeeList').innerText, calls: __calls.filter(c => c[0] === 'shopeeImportPreview').map(c => c[1])}));
+  ck('解開 zip：裡面兩個 xlsx 各自預覽（readme.txt 不算），照 1、2 排', JSON.stringify(zl.calls) === '["mass_update_sales_info_875898924.zip › 1.xlsx","mass_update_sales_info_875898924.zip › 2.xlsx"]', zl.calls);
+  ck('清單寫出是從哪個 zip 來的、預覽結果正常', /\.zip › 1\.xlsx/.test(zl.txt) && /價格有變 1/.test(zl.txt), zl.txt);
+  ck('拖檔區寫「.xlsx 或 .zip」、選檔也收 .zip', /\.zip/.test(await pg.textContent('#shopeeDrop')) && /\.zip/.test(await pg.getAttribute('#shopeeFiles', 'accept')));
   ck('沒有頁面錯誤', errs.length === 0, errs);
   console.log(fail ? '\n有 ' + fail + ' 項失敗' : '\n介面全部通過');
   await b.close(); _srv.close(); fs.rmSync(tmp, {recursive: true, force: true});

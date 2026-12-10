@@ -456,6 +456,10 @@ ERP 調撥單〔品名不同、數量合併〕。掃描先扣前一份，後一�
   測試：`tests/shopee_dialog_ui.js`（把 `shopeeDialogHtml_()` 放進瀏覽器、假的 google.script.run）。
 - **舊的貼上流程拿掉**：控制面板＋兩個貼上分頁＋onEdit 勾選、`importShopeeUpdateStage_` 等全刪。
   四個舊分頁（含使用者手動複製的「「蝦皮資料更新-圖片資料」的副本」）由 5 分鐘排程刪一次（`shopeeRemoveOldTabsOnce_`，開關 `shopeeOldTabsRemovedV1`）。
+- **直接拖 .zip**（蝦皮檔案大時把銷售資訊拆成 1.xlsx～N.xlsx 打包下載）：APP 與後端視窗都用 SheetJS 內建的 `XLSX.CFB` 解開
+  （xlsx 本來就是 zip，不用另外載解壓縮程式），裡面每個 xlsx 各算一個檔、照檔名數字排，`__MACOSX`、隱藏檔、非 xlsx 略過。
+  坑：解出來的內容一開始放在 `{bytes}`，結果新版 Chrome 的 File 自己就有 `bytes()` 方法，「是不是 zip 解出來的」判斷永遠成立，
+  一般 xlsx 全部讀壞 → 改名 `zipBytes`。用使用者的真實 zip 實測：解出 5 個檔大小跟原檔一模一樣，比對結果跟分開拖相同。
 
 ### 同款規格的品號規則（2026/12/10）
 

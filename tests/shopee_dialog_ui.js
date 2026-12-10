@@ -75,6 +75,21 @@ const HTML = sb.__html;
   await pg.click('#close');
   ck('關閉鍵關掉視窗', await pg.evaluate(() => window.__closed));
 
+  console.log('\n【直接拖 .zip】');
+  const zc = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(zc, '2.xlsx', fs.readFileSync(fSales));
+  XLSX.CFB.utils.cfb_add(zc, '1.xlsx', fs.readFileSync(fSales));
+  XLSX.CFB.utils.cfb_add(zc, 'readme.txt', Buffer.from('x'));
+  const fz = path.join(tmp, 'sales.zip'); fs.writeFileSync(fz, XLSX.CFB.write(zc, {fileType: 'zip', type: 'buffer'}));
+  const pg2 = pg;   // 同一頁重新載入：假的 google.script.run 會重新裝上
+  await pg2.goto('http://dialog.test/');
+  await pg2.setInputFiles('#pick', [fz]);
+  await pg2.waitForFunction(() => document.querySelectorAll('#list .f').length === 2 && !/讀取中|預覽中/.test(document.getElementById('list').textContent), null, {timeout: 15000})
+    .catch(async e => { console.log('LIST2:', await pg2.evaluate(() => document.getElementById('list').innerText)); throw e; });
+  const zcalls = await pg2.evaluate(() => __calls.filter(c => c[0] === 'shopeeDialogPreview').map(c => c[1]));
+  ck('視窗也能解 zip：兩個 xlsx 各自預覽、照 1、2 排', JSON.stringify(zcalls) === '["sales.zip › 1.xlsx","sales.zip › 2.xlsx"]', zcalls);
+  ck('確認鍵寫「2 個檔」', (await pg2.textContent('#apply')) === '確認更新（2 個檔）');
+
   console.log('\n【選單與舊分頁】');
   ck('選單有「蝦皮資料更新（拖檔案）」', /addItem\('🛒 蝦皮資料更新（拖檔案）', 'menuShopeeImportDialog'\)/.test(src));
   ck('舊的貼上流程程式拿掉了', !/function importShopeeUpdateStage_|function setupShopeeUpdateStageSheet_|SHEET_SHOPEE_STAGE_SALES/.test(src));
