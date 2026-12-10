@@ -47,12 +47,13 @@ const _srv = http.createServer((q, r) => {
   r = await pg.evaluate(() => {
     const heads = Array.from(document.querySelectorAll('#pickList .loc-badge:not(.l2):not(.l3)')).map(e => e.textContent);
     const groups = Array.from(document.querySelectorAll('#pickList .loc-badges')).map(g => Array.from(g.querySelectorAll('.loc-badge')).map(e => e.textContent + ':' + (e.classList.contains('l2') ? 'l2' : e.classList.contains('l3') ? 'l3' : 'l1')).join(' '));
-    const big = Array.from(document.querySelectorAll('#pickList .loc-badges .loc-badge')).map(e => getComputedStyle(e).fontSize);
+    // 同一組裡幾個儲位字一樣大（組跟組之間會依儲位個數縮小，好讓一排放得下）
+    const big = Array.from(document.querySelectorAll('#pickList .loc-badges')).map(g => new Set(Array.from(g.querySelectorAll('.loc-badge')).map(e => getComputedStyle(e).fontSize)).size);
     return {heads, groups, big, route: Array.from(document.querySelectorAll('#pickList .sku-badge')).map(e => e.textContent)};
   });
   ck('S1：B05-1下（第一個、藍）＋ B03-4（第二個、同樣大小的框換顏色）', r.groups.indexOf('B05-1下:l1 B03-4:l2') >= 0, r.groups);
   ck('三個儲位（層數低的在前）：D01-1 → C06-2上 → C06-3下，第三個也是同樣的框、另一個顏色', r.groups.indexOf('D01-1:l1 C06-2上:l2 C06-3下:l3') >= 0, r.groups);
-  ck('第二、第三個字一樣大', new Set(r.big).size === 1, r.big);
+  ck('同一組裡第二、第三個跟第一個字一樣大', r.big.every(n => n === 1), r.big);
   ck('S3（B03-3、M45-3）標題是 M45-3（M 展售排最前）', r.heads.indexOf('M45-3') >= 0 && r.heads.indexOf('B03-3') < 0, r.heads);
   ck('揀貨路線照第一個儲位排（M 區先走：M45-3 → B04-2 → B05-1下 → D01-1）', r.route.join(',') === 'S3,S2,S1,S4', r.route);
   ck('條碼板也照這個順序印', await pg.evaluate(() => lblLocList_('B03-4、M45-3、B05-1下').join('、')) === 'M45-3、B05-1下、B03-4');
