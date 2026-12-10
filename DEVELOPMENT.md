@@ -450,6 +450,12 @@ ERP 調撥單〔品名不同、數量合併〕。掃描先扣前一份，後一�
   - `shopeeImport` 列進 `NO_LOCK_ACTIONS`，改用文件鎖（`shopeeImportLocked_`，`getDocumentLock` 跟 script lock 是不同的兩把），只擋兩個匯入同時跑。
   - APP 這個動作等 6 分鐘（`apiPost(..., {timeoutMs})`），逾時講清楚「後端可能還在寫，等一下再拖一次預覽看是不是沒變」。
   - 多個檔一起按：銷售資訊先、媒體資訊最後（現場先跑了媒體檔，後面銷售檔新增的 2,563 列沒圖）。
+- **後端試算表選單「🛒 蝦皮資料更新（拖檔案）」**（`menuShopeeImportDialog`）：HtmlService 視窗，跟 APP 同一套後端。
+  SheetJS 從 GitHub Pages 載專案裡那一份（`APP_WEB_URL + 'xlsx.mini.min.js'`），載不到退 cdnjs。
+  google.script.run 叫不到底線結尾的函式，入口是 `shopeeDialogPreview`／`shopeeDialogImport`。視窗的 JS 是純字串陣列（不用 template literal）。
+  測試：`tests/shopee_dialog_ui.js`（把 `shopeeDialogHtml_()` 放進瀏覽器、假的 google.script.run）。
+- **舊的貼上流程拿掉**：控制面板＋兩個貼上分頁＋onEdit 勾選、`importShopeeUpdateStage_` 等全刪。
+  四個舊分頁（含使用者手動複製的「「蝦皮資料更新-圖片資料」的副本」）由 5 分鐘排程刪一次（`shopeeRemoveOldTabsOnce_`，開關 `shopeeOldTabsRemovedV1`）。
 
 ### 同款規格的品號規則（2026/12/10）
 

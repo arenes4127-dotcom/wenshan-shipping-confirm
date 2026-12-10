@@ -20,7 +20,7 @@ function makeSheet(name, rows){
   return sh;
 }
 const H = ['賣場ID','賣場名稱','商品ID','商品名稱','商品選項ID','商品規格名稱','選項序號','選項名稱','選項圖片','第二階規格','商品選項貨號','價格','對應方式'];
-const TARGET = {}, BACKEND = {}, CACHE = {};
+const TARGET = {}, BACKEND = {}, CACHE = {}, PROPS = {};
 const LOCKS = {script: 0, doc: 0, released: 0, docBusy: false};
 const sandbox = { console, Logger: {log(){}}, Date,
   Utilities: { formatDate: () => '2026/12/10 12:00:00', sleep(){} },
@@ -28,14 +28,15 @@ const sandbox = { console, Logger: {log(){}}, Date,
     getAll: () => ({}), putAll(){} }) },
   LockService: { getScriptLock: () => { LOCKS.script++; return { tryLock: () => true, releaseLock(){} }; },
                  getDocumentLock: () => { LOCKS.doc++; return { tryLock: () => !LOCKS.docBusy, releaseLock(){ LOCKS.released++; } }; } },
-  PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty(){} }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: k => (PROPS[k] === undefined ? null : PROPS[k]), setProperty: (k, v) => { PROPS[k] = String(v); } }) },
   ScriptApp: { getProjectTriggers: () => [] }, ContentService: { createTextOutput: t => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } }, HtmlService: {}, DriveApp: {},
-  SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => BACKEND[n] || null, insertSheet: n => (BACKEND[n] = makeSheet(n, [])), getSpreadsheetTimeZone: () => 'Asia/Taipei' }),
+  SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => BACKEND[n] || null, insertSheet: n => (BACKEND[n] = makeSheet(n, [])), getSpreadsheetTimeZone: () => 'Asia/Taipei',
+      getSheets: () => Object.values(BACKEND), deleteSheet: sh => { delete BACKEND[sh.getName()]; } }),
     openById: () => ({ getSheetByName: n => TARGET[n] || null, getSheets: () => Object.values(TARGET) }), flush(){} },
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(process.argv[2], 'utf8') + '\n;globalThis.__x = {shopeeApplyFile_, shopeeDetect_, SPEC_IMAGE_TAB, doPost, NO_LOCK_ACTIONS};', sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8') + '\n;globalThis.__x = {shopeeApplyFile_, shopeeDetect_, SPEC_IMAGE_TAB, doPost, NO_LOCK_ACTIONS, shopeeRemoveOldTabsOnce_};', sandbox);
 const X = sandbox.__x;
 let fail = 0;
 const ck = (c, m, x) => { console.log((c ? '✅ ' : '❌ ') + m + (c || x === undefined ? '' : '　' + JSON.stringify(x))); if(!c) fail++; };
@@ -141,5 +142,14 @@ out = X.doPost({postData: {contents: JSON.stringify({action: 'shopeeImport', nam
 body = JSON.parse(out);
 ck(!body.ok && /另一個蝦皮檔還在寫入/.test(body.error), '另一個匯入還在跑：明講請等它寫完', body);
 LOCKS.docBusy = false;
+
+console.log('\n【舊的蝦皮貼上分頁刪一次】');
+['蝦皮資料更新', '蝦皮資料更新-銷售資料', '蝦皮資料更新-圖片資料', '「蝦皮資料更新-圖片資料」的副本', '訂單', '價格快照'].forEach(n => { BACKEND[n] = makeSheet(n, [['x']]); });
+X.shopeeRemoveOldTabsOnce_();
+ck(!BACKEND['蝦皮資料更新'] && !BACKEND['蝦皮資料更新-銷售資料'] && !BACKEND['蝦皮資料更新-圖片資料'] && !BACKEND['「蝦皮資料更新-圖片資料」的副本'], '四個舊分頁（含手動複製的那份）都刪了');
+ck(BACKEND['訂單'] && BACKEND['價格快照'], '其他分頁沒被動到');
+BACKEND['蝦皮資料更新'] = makeSheet('蝦皮資料更新', [['有人自己又建了一個']]);
+X.shopeeRemoveOldTabsOnce_();
+ck(!!BACKEND['蝦皮資料更新'], '只做一次：之後有人自己建同名分頁不會又被刪');
 console.log(fail ? '\n失敗 ' + fail + ' 項' : '\n全部通過');
 process.exit(fail ? 1 : 0);
