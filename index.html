@@ -1075,7 +1075,7 @@
         <button class="btn gray sm" id="sibAll">全選</button>
         <button class="btn gray sm" id="sibNone">全不選</button>
         <label class="hint" style="display:flex;align-items:center;gap:6px;margin:0;">
-          <input type="checkbox" id="sibOnlyStock" checked> 只顯示文山有貨的
+          <input type="checkbox" id="sibOnlyStock"> 只顯示文山有貨的
         </label>
       </div>
       <div class="confirm-list" id="sibList"></div>
@@ -2012,7 +2012,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.45';
+const FRONTEND_VERSION = '2026-12-10.46';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -4115,7 +4115,8 @@ function renderLocBatch(){
       // 查無資料的列也要能找同款：這個規格沒庫存、主檔沒建（107620FB124AM），同款其他尺寸顏色多半在架上
       const sibLine = it.sibCount === undefined ? ''
         : (it.sibCount > 0
-            ? '<div class="hint" style="margin-top:4px;color:var(--orange);font-weight:700;">同款有 ' + it.sibCount + ' 個其他規格，按「同款規格」挑要搬的</div>'
+            ? '<div class="hint" style="margin-top:4px;color:var(--orange);font-weight:700;">同款有 ' + it.sibCount + ' 個其他規格'
+              + (it.sibLoc ? '，放在 ' + escapeHtml(it.sibLoc) : '') + '；按「同款規格」一起調，或「當新品建檔」先放上架</div>'
             : '');
       return '<div class="loc-row bad"><div class="body"><div class="sku-badge">' + escapeHtml(it.code)
         + '</div><div class="hint" style="margin-top:4px;color:var(--danger);">' + escapeHtml(it.error||'查無資料')
@@ -4123,12 +4124,13 @@ function renderLocBatch(){
         + '<div class="loc-act" style="display:flex;flex-direction:column;gap:5px;">'
         + '<button class="btn gray sm" onclick="locRemove(' + it.uid + ')">移除</button>'
         + (it.sibCount === 0 ? '' : '<button class="btn gray sm" onclick="openSiblings(\'' + escapeHtml(it.code).replace(/'/g, "\\'") + '\')">同款規格</button>')
+        + (it.canPre ? '<button class="btn gray sm" onclick="locPreCreate_(' + it.uid + ')">當新品建檔</button>' : '')
         + '</div></div>';
     }
     return '<div class="loc-row">' + thumbHtml(it.sku, it.baseName) +
       '<div class="body">' +
         '<div class="sku-badge">' + skuEmphHtml_(it.sku, peerSkus) + '</div>' +
-        (it.isNew ? '<span class="tag-new">新品·將建檔</span>' : '') +
+        (it.isNew ? '<span class="tag-new">' + (it.pre ? '預先建檔（主檔還沒有）' : '新品·將建檔') + '</span>' : '') +
         (it.spec ? specHtml(it.sku, it.spec) : '') +
         '<div style="font-weight:700;margin-top:3px;font-size:13px;">' + (it.baseName ? nameEmphHtml_(it.baseName, peerNames) : '（無品名）') + '</div>' +
         (it.isNew ? '' : '<div style="margin-top:2px;">' + locChipsHtml(it.location) + '</div>') +
@@ -4194,6 +4196,33 @@ function renderLocHistory(){
 // 掃一筆。國際條碼一碼可能對到多個貨號（實測13,597個條碼裡有28個是這樣，
 // 其中就有同款三個顏色共用一個條碼的），批次移動時那幾件本來就會一起搬，
 // 所以全部帶進清單、再讓人自己把不搬的移掉，比默默挑一個安全。
+// 跟後端 locPreSkuError_ 同一套：全數字＝商品條碼不是品號；要同時有英文和數字
+function locPreSkuErrorFe_(sku){
+  const s = String(sku || '').trim();
+  if(/^\d+$/.test(s)) return '「' + s + '」是商品條碼（全數字），不是品號；請改輸入品號';
+  if(s.length < 6 || s.length > 40) return '品號長度不對';
+  if(!/^[0-9A-Za-z._-]+$/.test(s)) return '品號只能有英文、數字';
+  if(!/\d/.test(s) || !/[A-Za-z]/.test(s)) return '品號要同時有英文和數字';
+  return '';
+}
+// 新品號預先上架：主檔隔天才有，今天貨到就要放。品名可以留空，隔天庫存表有了會自動換成正式品名。
+function locPreCreate_(uid){
+  const row = locBatch.find(function(x){ return x.uid === uid; });
+  if(!row || row.ok) return;
+  const sku = String(row.code || '').trim();
+  const bad = locPreSkuErrorFe_(sku);
+  if(bad){ errorBeep(); flash('err', '不能建檔', bad, 2600); return; }
+  if(locBatch.some(function(x){ return x.ok && x.sku === sku; })){ errorBeep(); flash('err', '已經在清單裡了', sku, 1400); return; }
+  // 建議品名：同款的品名拿掉最後一段規格（「KSHIDA 男薄款單層防風抗水衝鋒衣 彩藍/3XL」→ 前面那段）
+  const guess = String(row.sibName || '').replace(/\s+\S+$/, '').trim();
+  const name = window.prompt('新品號 ' + sku + ' 的品名（可以留空；隔天庫存表有了會自動換成正式品名）', guess);
+  if(name === null) return;
+  Object.assign(row, {ok: true, sku: sku, baseName: String(name).trim(), spec: '', location: '', locations: [], note: '', updated: '',
+    isNew: true, pre: true, error: undefined});
+  renderLocBatch();
+  flash('ok', '預先建檔', sku + (row.sibLoc ? '　同款放在 ' + row.sibLoc : ''), 1800);
+}
+
 async function locScan(code){
   const raw = String(code||'').trim();
   if(!raw) return;
@@ -4236,8 +4265,8 @@ async function locScan(code){
   // 貨就在手上、位置也放好了，沒有理由叫人等到明天——當場建檔。
   const fresh = (res && res.newItems) || [];
   if(!found.length && !fresh.length){
-    locBatch[idx] = {uid: uid, code: raw, ok: false,
-      error: '儲位主檔和庫存主檔都沒有這個貨號（這個規格可能沒有庫存、還沒建檔），或是掃錯'};
+    locBatch[idx] = {uid: uid, code: raw, ok: false, canPre: !locPreSkuErrorFe_(raw),
+      error: '儲位主檔和庫存主檔都沒有這個貨號（新品號隔天才進主檔、或這個規格沒庫存），或是掃錯'};
     renderLocBatch(); errorBeep();
     flash('err','查不到這個貨號', '「' + raw + '」連庫存主檔也沒有；正在找同款其他規格…', 2400);
     // 背景找同款：找到就在這一列寫「同款有 N 個」，不用等人想到去按
@@ -4245,6 +4274,11 @@ async function locScan(code){
       const row = locBatch.find(function(x){ return x.uid === uid; });
       if(!row || row.ok) return;
       row.sibCount = list.length;
+      // 同款現在最多放在哪：新品預先上架時照著放
+      const cnt = {};
+      list.forEach(function(x){ parseLocList(x.location).list.forEach(function(l){ cnt[l] = (cnt[l] || 0) + 1; }); });
+      row.sibLoc = Object.keys(cnt).sort(function(a, b){ return cnt[b] - cnt[a]; })[0] || '';
+      row.sibName = (list.find(function(x){ return x.baseName; }) || {}).baseName || '';
       renderLocBatch();
     }).catch(function(){ /* 找不到同款不影響原本的錯誤訊息；按鈕還在，可以再按 */ });
     return;
@@ -4320,6 +4354,11 @@ async function locSubmit(){
   // 清單裡有新品才開建檔。平常不開，是為了讓「掃錯的貨號」還是走查無資料被擋下來，
   // 而不是默默在主檔生出一列。
   if(items.some(function(x){ return x.isNew; })) payload.createIfMissing = true;
+  const pre = items.filter(function(x){ return x.pre; });
+  if(pre.length){
+    payload.preItems = {};
+    pre.forEach(function(x){ payload.preItems[x.sku] = x.baseName || ''; });
+  }
   let res;
   const doneBusy = withBusy(document.getElementById('btnLocSubmit'));
   try{
@@ -5689,6 +5728,16 @@ wireScanInput(document.getElementById('transferScanInput'), transferScan);
 let sibCandidates = [];
 let sibResolve = null;
 
+// 庫存：文山（網購庫存倉＋總倉）一眼看到；山物獵人網購倉不算文山貨架上的（可能調撥回來），另外標
+function sibStockHtml_(x){
+  const ws = Number(x.stockWs) || 0, main = Number(x.stockMain) || 0, hunter = Number(x.stockHunter) || 0;
+  const parts = [];
+  if(ws + main > 0) parts.push('文山 ' + (ws + main));
+  if(hunter > 0) parts.push('<span style="color:var(--orange);">山物獵人 ' + hunter + '</span>');
+  if(!parts.length) parts.push('<span style="color:var(--muted);">' + (x._byLoc ? '有儲位' : '沒庫存') + '</span>');
+  return parts.join('<br>');
+}
+
 function renderSibList(){
   const onlyStock = document.getElementById('sibOnlyStock').checked;
   const box = document.getElementById('sibList');
@@ -5709,7 +5758,7 @@ function renderSibList(){
         '<div style="color:var(--muted);">' + (x.spec ? '<span class="name-tail" style="font-size:1.1em;">' + escapeHtml(x.spec) + '</span>' : '') +
           (x.location ? '　現在：' + escapeHtml(x.location) : '') + '</div>' +
       '</div>' +
-      '<div class="qty' + (x.hasStock ? ' has' : '') + '">文山 ' + escapeHtml(x.stockWs || '0') + '</div>' +
+      '<div class="qty' + (x.hasStock ? ' has' : '') + '">' + sibStockHtml_(x) + '</div>' +
     '</label>';
   }).join('');
   box.querySelectorAll('input[type=checkbox]').forEach(function(cb){
@@ -5784,10 +5833,10 @@ async function openSiblings(sku){
   const already = {};
   locBatch.forEach(function(x){ if(x.ok) already[x.sku] = 1; });
   sibCandidates = list.filter(function(x){ return !already[x.sku]; }).map(function(x){
-    const hasStock = !!(String(x.stockWs||'').trim() || String(x.stockMain||'').trim()) || !!x._byLoc;
-    // 預設只勾「文山有貨」的。沒貨的東西勾起來一起指定位置，
-    // 等於在地圖上宣告一個架上其實沒有的商品——那比沒有資料更糟。
-    return Object.assign({}, x, {hasStock: hasStock, checked: hasStock});
+    const hasStock = !!(Number(x.stockWs) > 0 || Number(x.stockMain) > 0) || !!x._byLoc;
+    // 預設全部勾（2026-12-10 使用者：同商品不同規格在倉庫裡都放在一起，沒庫存的一樣要跟著調儲位，
+    // 之後進貨才知道放哪）。原本只勾文山有庫存的，現場整箱搬時要一個一個補勾。
+    return Object.assign({}, x, {hasStock: hasStock, checked: true});
   });
   if(!sibCandidates.length){
     document.getElementById('sibMask').classList.remove('show');
@@ -5796,8 +5845,8 @@ async function openSiblings(sku){
   }
   document.getElementById('sibTitle').textContent = '同款其他規格（' + sibCandidates.length + ' 個）';
   document.getElementById('sibHint').textContent =
-    '整箱搬動時，把這箱裡真的有的規格一起勾起來，就不用一件一件掃。預設只勾了文山有庫存的。';
-  document.getElementById('sibOnlyStock').checked = sibCandidates.some(function(x){ return x.hasStock; });
+    '同款不同規格放在一起，預設全部勾（沒庫存的也一起調，之後進貨就知道放哪）。不要的取消勾選。';
+  document.getElementById('sibOnlyStock').checked = false;
   renderSibList();
   document.getElementById('sibMask').classList.add('show');
 }

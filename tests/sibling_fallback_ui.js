@@ -47,16 +47,17 @@ const _srv = http.createServer((q, r) => {
   ck('先問後端，沒找到再搜「型號*」', calls.some(c => c.indexOf('findSiblingSkus') === 0) && calls.some(c => c.indexOf('searchLocations {"q":"2076252I75002*"}') === 0), calls);
   const rows = await pg.evaluate(() => sibCandidates.map(x => [x.sku, x.checked]));
   ck('候選是 B、C（自己 A 不列、型號多一碼的別款不列）', JSON.stringify(rows.map(r => r[0]).sort()) === '["2076252I75002B","2076252I75002C"]', rows);
-  ck('有文山儲位的 B 預設勾、沒儲位的 C 不勾', JSON.stringify(rows.find(r => r[0] === '2076252I75002B')) === '["2076252I75002B",true]' && JSON.stringify(rows.find(r => r[0] === '2076252I75002C')) === '["2076252I75002C",false]', rows);
-  const shown = await pg.$$eval('#sibList input[type=checkbox]', xs => xs.map(x => x.dataset.sku));
-  ck('「只顯示文山有貨的」勾著：畫面先只列 B', JSON.stringify(shown) === '["2076252I75002B"]', shown);
+  ck('同款放在一起：沒庫存、沒儲位的 C 也預設勾', JSON.stringify(rows) === '[["2076252I75002B",true],["2076252I75002C",true]]', rows);
+  const shown = await pg.$$eval('#sibList input[type=checkbox]', xs => xs.map(x => x.dataset.sku).sort());
+  ck('「只顯示文山有貨的」預設不勾：全部看得到', JSON.stringify(shown) === '["2076252I75002B","2076252I75002C"]', shown);
   await pg.click('#sibOnlyStock');
-  const shown2 = await pg.$$eval('#sibList input[type=checkbox]', xs => xs.map(x => x.dataset.sku).sort());
-  ck('取消勾選就看得到 C', JSON.stringify(shown2) === '["2076252I75002B","2076252I75002C"]', shown2);
+  const shown2 = await pg.$$eval('#sibList input[type=checkbox]', xs => xs.map(x => x.dataset.sku));
+  ck('要的話勾起來只看文山有貨（有儲位）的', JSON.stringify(shown2) === '["2076252I75002B"]', shown2);
+  await pg.click('#sibOnlyStock');
   ck('視窗有打開', await pg.isVisible('#sibMask.show'));
   await pg.evaluate(() => closeSiblings(true));
   const batch = await pg.evaluate(() => locBatch.map(x => x.sku));
-  ck('加入清單後有 A、B', JSON.stringify(batch) === '["2076252I75002A","2076252I75002B"]', batch);
+  ck('加入清單後有 A、B、C', JSON.stringify(batch) === '["2076252I75002A","2076252I75002B","2076252I75002C"]', batch);
 
   console.log('\n【新版後端找得到 → 不再多搜一次】');
   await pg.evaluate(() => { __calls.length = 0; __sib = [{sku: '2076252I75002C', why: '同品號前綴', baseName: 'x', spec: '藏藍', stockWs: '3', stockMain: '', location: '', inMap: true}]; });
@@ -93,7 +94,7 @@ const _srv = http.createServer((q, r) => {
   ck('用掃到的貨號本身去找同款', await pg.evaluate(() => __calls.some(c => c[0] === 'findSiblingSkus' && c[1] === JSON.stringify({sku: '107620FB124AM'}))));
   await pg.evaluate(() => [...document.querySelectorAll('#locBatchList .loc-row.bad button')].find(b => b.textContent === '同款規格').click());
   await pg.waitForFunction(() => typeof sibCandidates !== 'undefined' && sibCandidates.length === 2, null, {timeout: 5000}).catch(() => {});
-  ck('按下去列出 A3XL、BXL，有庫存的預設勾', JSON.stringify(await pg.evaluate(() => sibCandidates.map(x => [x.sku, x.checked]))) === '[["107620FB124A3XL",true],["107620FB124BXL",true]]');
+  ck('按下去列出 A3XL、BXL，全部預設勾', JSON.stringify(await pg.evaluate(() => sibCandidates.map(x => [x.sku, x.checked]))) === '[["107620FB124A3XL",true],["107620FB124BXL",true]]');
   await pg.evaluate(() => closeSiblings(true));
   ck('加入清單後可以一起指定新儲位', JSON.stringify(await pg.evaluate(() => locBatch.filter(x => x.ok).map(x => x.sku))) === '["107620FB124A3XL","107620FB124BXL"]');
 
@@ -102,6 +103,53 @@ const _srv = http.createServer((q, r) => {
   await pg.evaluate(() => locScan('ZZZ999999XYZ'));
   await pg.waitForTimeout(500);
   ck('沒有同款時不放同款按鈕', await pg.evaluate(() => ![...document.querySelectorAll('#locBatchList .loc-row.bad button')].some(b => b.textContent === '同款規格')));
+
+  console.log('\n【山物獵人網購倉：不算文山，但要看得到】');
+  await pg.evaluate(() => { locBatch.length = 0; window.apiPost = async (a, p) => a === 'findSiblingSkus' ? {ok: true, siblings: [
+      {sku: '107620FB124A2XL', why: '同品號前綴', baseName: 'KSHIDA 男薄款單層防風抗水衝鋒衣 彩藍/2XL', spec: '彩藍', stockWs: '', stockMain: '', stockHunter: '2', location: '', inMap: false},
+      {sku: '107620FB124B3XL', why: '同品號前綴', baseName: 'x', spec: '紅色', stockWs: '1', stockMain: '', stockHunter: '', location: 'C06-2', inMap: true},
+      {sku: '107620FB124C2XL', why: '同品號前綴', baseName: 'x', spec: '黑色', stockWs: '', stockMain: '', stockHunter: '', location: 'C06-2', inMap: true}]} : {ok: true}; });
+  await pg.evaluate(() => openSiblings('107620FB124AM'));
+  await pg.waitForFunction(() => document.querySelectorAll('#sibList input[type=checkbox]').length === 3, null, {timeout: 5000}).catch(() => {});
+  const stockTxt = await pg.evaluate(() => document.getElementById('sibList').innerText);
+  ck('寫出「山物獵人 2」「文山 1」「沒庫存」', /山物獵人 2/.test(stockTxt) && /文山 1/.test(stockTxt) && /沒庫存/.test(stockTxt), stockTxt);
+  ck('三個都預設勾（沒庫存的也一起調）', await pg.evaluate(() => sibCandidates.every(x => x.checked)));
+  await pg.evaluate(() => closeSiblings(false));
+
+  console.log('\n【新品號預先上架：主檔隔天才有】');
+  await pg.evaluate(() => {
+    locBatch.length = 0; __calls.length = 0;
+    window.apiPost = async (a, p) => {
+      __calls.push([a, JSON.stringify(p)]);
+      if(a === 'lookupLocations') return {ok: true, found: [], newItems: []};
+      if(a === 'findSiblingSkus') return {ok: true, siblings: [
+        {sku: '107620FB126AL', why: '同品號前綴', baseName: 'KSHIDA 新款外套 彩藍/L', spec: '彩藍', stockWs: '', stockMain: '', location: 'C07-1', inMap: true},
+        {sku: '107620FB126AXL', why: '同品號前綴', baseName: 'KSHIDA 新款外套 彩藍/XL', spec: '彩藍', stockWs: '', stockMain: '', location: 'C07-1,D01-1', inMap: true}]};
+      if(a === 'changeLocation' || a === 'changeLocationBatch') return {ok: true, okCount: 1, results: [{ok: true, sku: '107620FB126AM', from: '', to: 'C07-1', created: true}], sku: '107620FB126AM', from: '', to: 'C07-1', created: true};
+      return {ok: true};
+    };
+    window.prompt = (msg, def) => { window.__promptDef = def; return def; };
+    window.confirmWithImage = async () => true;   // 送出前的確認視窗：測試直接按確定
+  });
+  await pg.evaluate(() => locScan('107620FB126AM'));
+  await pg.waitForFunction(() => /放在 C07-1/.test(document.getElementById('locBatchList').innerText), null, {timeout: 5000}).catch(() => {});
+  ck('查無資料的列寫出同款放在 C07-1', /同款有 2 個其他規格，放在 C07-1/.test(await pg.evaluate(() => document.getElementById('locBatchList').innerText)));
+  ck('有「當新品建檔」按鈕', await pg.evaluate(() => [...document.querySelectorAll('#locBatchList .loc-row.bad button')].some(b => b.textContent === '當新品建檔')));
+  await pg.evaluate(() => [...document.querySelectorAll('#locBatchList .loc-row.bad button')].find(b => b.textContent === '當新品建檔').click());
+  ck('品名建議用同款的品名拿掉規格', await pg.evaluate(() => window.__promptDef) === 'KSHIDA 新款外套', await pg.evaluate(() => window.__promptDef));
+  const preRow = await pg.evaluate(() => locBatch.map(x => [x.sku, x.ok, x.pre, x.baseName]));
+  ck('變成可以送出的一列（預先建檔）', JSON.stringify(preRow) === '[["107620FB126AM",true,true,"KSHIDA 新款外套"]]', preRow);
+  ck('畫面標「預先建檔（主檔還沒有）」', /預先建檔（主檔還沒有）/.test(await pg.evaluate(() => document.getElementById('locBatchList').innerText)));
+  await pg.evaluate(async () => { window.locTargetValue = () => 'C07-1'; __calls.length = 0; await locSubmit(); });
+  await pg.waitForTimeout(150);
+  const sent = await pg.evaluate(() => __calls.filter(c => /changeLocation/.test(c[0])).map(c => JSON.parse(c[1])));
+  ck('送出帶 createIfMissing ＋ preItems（品號→品名）', sent.length === 1 && sent[0].createIfMissing === true && sent[0].preItems && sent[0].preItems['107620FB126AM'] === 'KSHIDA 新款外套', sent);
+
+  console.log('\n【掃到商品條碼（全數字）不給當新品建檔】');
+  await pg.evaluate(() => { locBatch.length = 0; });
+  await pg.evaluate(() => locScan('4710000000017'));
+  await pg.waitForTimeout(300);
+  ck('全數字條碼：沒有「當新品建檔」', await pg.evaluate(() => ![...document.querySelectorAll('#locBatchList .loc-row.bad button')].some(b => b.textContent === '當新品建檔')));
 
   ck('沒有頁面錯誤', errs.length === 0, errs);
   await b.close(); _srv.close();

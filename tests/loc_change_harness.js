@@ -44,7 +44,7 @@ const sandbox = { console, Logger: {log(){}}, Date,
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(process.argv[2], 'utf8')
-  + "\n;globalThis.__x = {changeLocation, changeLocationBatch, parseLocList_, removeLocFromCell_, mergeLocNote_, buildLocNote_, validateLocBody_, SHEET_LOCLOG, LOCLOG_HEADER, HEADER_LABELS, locIndexCacheClear_, locIndexCacheGet_, locIndex_, getLocMapSheet_, LOCMAP_RECENT_TAB, LOCMAP_RECENT_MAX};\n",
+  + "\n;globalThis.__x = {changeLocation, changeLocationBatch, parseLocList_, removeLocFromCell_, mergeLocNote_, buildLocNote_, validateLocBody_, SHEET_LOCLOG, LOCLOG_HEADER, HEADER_LABELS, locIndexCacheClear_, locIndexCacheGet_, locIndex_, getLocMapSheet_, LOCMAP_RECENT_TAB, LOCMAP_RECENT_MAX, locPreNameFill_, LOC_PRE_NAME_MARK};\n",
   sandbox, {filename: 'Code.gs'});
 const X = sandbox.__x;
 let fail = 0;
@@ -152,6 +152,30 @@ MAP[X.LOCMAP_RECENT_TAB] = makeSheet(X.LOCMAP_RECENT_TAB, [['時間', '品號']]
 r = X.changeLocation(Object.assign({sku: 'S3', toLocation: 'C09-9', mode: 'replace'}, base));
 rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
 ck('超過上限：最舊的刪掉、總數維持上限＋表頭', rec.length === X.LOCMAP_RECENT_MAX + 1 && rec[1][1] === 'S3' && rec[rec.length - 1][1] === 'OLD' + (X.LOCMAP_RECENT_MAX - 2), [rec.length, rec[rec.length - 1]]);
+
+console.log('\n【新品號預先上架】主檔、庫存表都還沒有，APP 明確按了「當新品建檔」才建');
+reset();
+r = X.changeLocation(Object.assign({sku: '107620FB126AM', toLocation: 'C07-1', mode: 'replace', createIfMissing: true}, base));
+ck('沒帶 preItems：照舊擋下（不建檔）', !r.ok && r.reason === 'not_in_erp' && !bySku('107620FB126AM'), r);
+r = X.changeLocation(Object.assign({sku: '107620FB126AM', toLocation: 'C07-1', mode: 'replace', createIfMissing: true, preItems: {'107620FB126AM': 'KSHIDA 新款外套'}}, base));
+ck('帶 preItems：建檔成功、儲位 C07-1', r.ok && r.created && bySku('107620FB126AM') && bySku('107620FB126AM')[2] === 'C07-1', [r, bySku('107620FB126AM')]);
+ck('品名掛「（預先建檔）」', bySku('107620FB126AM')[1] === 'KSHIDA 新款外套' + X.LOC_PRE_NAME_MARK, bySku('107620FB126AM')[1]);
+ck('一樣搬到最上面', map()[1][0] === '107620FB126AM');
+r = X.changeLocation(Object.assign({sku: '4710000000017', toLocation: 'C07-1', mode: 'replace', createIfMissing: true, preItems: {'4710000000017': ''}}, base));
+ck('全數字的商品條碼：不准當品號建檔', !r.ok && r.reason === 'bad_pre_sku' && /商品條碼/.test(r.error) && !bySku('4710000000017'), r);
+r = X.changeLocationBatch(Object.assign({skus: ['107620FB126AL', 'S3'], toLocation: 'C07-2', mode: 'replace', createIfMissing: true, preItems: {'107620FB126AL': ''}}, base));
+ck('批次：一件預先建檔＋一件既有的，兩件都成功', r.ok && r.okCount === 2 && bySku('107620FB126AL')[2] === 'C07-2' && bySku('S3')[2] === 'C07-2', r);
+ck('品名留空也行：只有「（預先建檔）」', bySku('107620FB126AL')[1] === X.LOC_PRE_NAME_MARK, bySku('107620FB126AL')[1]);
+
+console.log('\n【隔天庫存表有了：品名換成正式的】');
+MAP['山物地圖(快取)'] = makeSheet('山物地圖(快取)', [['舊表頭'], ['品號','品名','規格','','','','','','網購庫存倉','總倉'],
+  ['107620FB126AM', 'KSHIDA 男薄款單層防風抗水衝鋒衣 彩藍/M', '20FB126-A-M 彩藍', '', '', '', '', '', '1', '']]);
+Object.keys(CACHE).forEach(k => delete CACHE[k]);
+const fr = X.locPreNameFill_();
+ck('有的補上、沒有的繼續等', fr.ok && fr.filled === 1 && fr.waiting === 1, fr);
+ck('AM 品名換成庫存表的正式品名', bySku('107620FB126AM')[1] === 'KSHIDA 男薄款單層防風抗水衝鋒衣 彩藍/M', bySku('107620FB126AM')[1]);
+ck('AL 還掛著（預先建檔），看得出來還沒進主檔', bySku('107620FB126AL')[1] === X.LOC_PRE_NAME_MARK);
+ck('儲位沒被動到', bySku('107620FB126AM')[2] === 'C07-1');
 
 console.log(fail ? '\n有 ' + fail + ' 項失敗' : '\n儲位異動全部通過');
 process.exit(fail ? 1 : 0);

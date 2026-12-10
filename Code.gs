@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.242';
+const BACKEND_VERSION = '2026-12-10.243';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -6188,7 +6188,7 @@ function findSiblingSkus(body){
     const c = info[k] || {};
     const r = rows[k];
     return {sku: k, why: sib[k], baseName: c.baseName || '', spec: c.spec || '',
-            stockWs: c.stockWs || '', stockMain: c.stockMain || '',
+            stockWs: c.stockWs || '', stockMain: c.stockMain || '', stockHunter: c.stockHunter || '',
             location: r ? r.location : '', inMap: !!r};
   });
   // 文山有貨的排前面：那些才是這箱裡真的會有的東西
@@ -6624,6 +6624,7 @@ function syncMissingLocationRowsDaily_(){
   return withScriptLock_('syncMissingLocationRowsDaily_', function(){
     const r = syncMissingLocationRows_({dryRun: false});
     Logger.log('儲位主檔補列：' + JSON.stringify(r));
+    try{ r.預先建檔品名 = locPreNameFill_(); }catch(err){ r.預先建檔品名 = {ok:false, error: String(err)}; }
     return r;
   });
 }
@@ -6793,7 +6794,9 @@ function cacheInfoFor_(skus){
     const v = byRow[it.row];
     if(!v) return;
     out[it.sku] = {sku: v[0], baseName: String(v[1]||'').trim(), spec: String(v[2]||'').trim(),
-                   stockWs: String(v[8]||'').trim(), stockMain: String(v[9]||'').trim()};
+                   stockWs: String(v[8]||'').trim(), stockMain: String(v[9]||'').trim(),
+                   // F 山物獵人網購倉：不算文山貨架上的（有可能調撥回來），只給畫面看
+                   stockHunter: String(v[5]||'').trim()};
   });
   return out;
 }
@@ -7296,6 +7299,54 @@ function validateLocBody_(body){
 // 新品建檔：在主檔尾巴補一列，然後照一般流程指派儲位。
 // 型別處理跟補列排程同一套——setValues 會重新解析內容，
 // 品號「3204E204」不鎖成文字就會被存成科學記號。
+// ---- 預先上架：主檔還沒有的新品號（2026-12-10）----
+// 新品號要隔天才會進山物地圖（庫存表），但貨今天就到、今天就要放上架。原本主檔查不到就一律擋下，
+// 現場只能先放著、隔天再來掃一次。改成 APP 明確按「當新品建檔」才准建：品名後面掛「（預先建檔）」，
+// 每天補列時庫存表有了這個品號，就把品名換成正式的（locPreNameFill_）。
+// 一直沒被換掉的＝品號打錯或 ERP 沒建，看品名就知道。
+const LOC_PRE_NAME_MARK = '（預先建檔）';
+function locPreSkuError_(sku){
+  const s = String(sku || '').trim();
+  if(/^\d+$/.test(s)) return '「' + s + '」是商品條碼（全數字），不是品號；請改輸入品號';
+  if(s.length < 6 || s.length > 40) return '品號長度不對（' + s + '）';
+  if(!/^[0-9A-Za-z._-]+$/.test(s)) return '品號只能有英文、數字（' + s + '）';
+  if(!/\d/.test(s) || !/[A-Za-z]/.test(s)) return '品號要同時有英文和數字（' + s + '）';
+  return '';
+}
+// body.preItems = {品號: 品名}：APP 按了「當新品建檔」的那幾件。沒列在裡面的照舊：庫存主檔查不到就不建
+function locPreName_(body, sku){
+  const m = body && body.preItems;
+  if(!m || typeof m !== 'object' || !Object.prototype.hasOwnProperty.call(m, sku)) return null;
+  return String(m[sku] == null ? '' : m[sku]).replace(LOC_PRE_NAME_MARK, '').trim().slice(0, 120);
+}
+// 每天補列之後：「（預先建檔）」的列，庫存表有了就換成正式品名
+function locPreNameFill_(){
+  const sh = getLocMapSheet_();
+  if(!sh) return {ok:false, error:'找不到儲位主檔'};
+  const last = sh.getLastRow();
+  if(last < 2) return {ok:true, filled: 0, waiting: 0};
+  const vals = sh.getRange(2, LOCMAP_COL.sku, last - 1, 2).getValues();
+  const pend = [];
+  vals.forEach(function(v, i){
+    const sku = String(v[0] || '').trim(), name = String(v[1] || '');
+    if(sku && name.indexOf(LOC_PRE_NAME_MARK) >= 0) pend.push({row: i + 2, sku: sku});
+  });
+  if(!pend.length) return {ok:true, filled: 0, waiting: 0};
+  const info = cacheInfoFor_(pend.map(function(p){ return p.sku; }));
+  let filled = 0;
+  const done = [];
+  pend.forEach(function(p){
+    const c = info[p.sku];
+    if(!c || !c.baseName) return;
+    // 寫之前再確認那一列還是同一個品號（中間有人搬過列就跳過，明天再補）
+    if(String(sh.getRange(p.row, LOCMAP_COL.sku).getValue() || '').trim() !== p.sku) return;
+    sh.getRange(p.row, LOCMAP_COL.name).setValue(c.baseName);
+    filled++; done.push(p.sku);
+  });
+  if(filled){ try{ appendSysLog_('預先建檔品名補上', '', '', filled + ' 筆：' + done.slice(0, 30).join('、')); }catch(e){} }
+  return {ok:true, filled: filled, waiting: pend.length - filled};
+}
+
 function appendLocRow_(sh, sku, baseName){
   let lastSkuRow = 1;
   const last = sh.getLastRow();
@@ -7325,9 +7376,16 @@ function changeLocation(body){
     // 一定要在 ERP 的庫存主檔查得到才准建檔。查不到多半是掃錯或打錯，
     // 這時候建一列出來，主檔就多一個永遠對不到任何東西的品號。
     const info = cacheInfoFor_([sku])[sku];
-    if(!info) return {ok:false, reason:'not_in_erp',
+    const preName = info ? null : locPreName_(body, sku);
+    if(!info && preName === null) return {ok:false, reason:'not_in_erp',
       error:'庫存主檔裡也沒有品號 ' + sku + '，不建檔。請確認條碼是否掃錯'};
-    row = appendLocRow_(sh, info.sku, body.baseName || info.baseName || '');
+    if(!info){
+      const bad = locPreSkuError_(sku);
+      if(bad) return {ok:false, reason:'bad_pre_sku', error: bad};
+      row = appendLocRow_(sh, sku, preName + LOC_PRE_NAME_MARK);
+    } else {
+      row = appendLocRow_(sh, info.sku, body.baseName || info.baseName || '');
+    }
     created = true;
   }
   if(!row) return {ok:false, reason:'not_found', error:'文山地圖裡找不到品號 ' + sku};
@@ -7368,12 +7426,20 @@ function changeLocationBatch(body){
     let created = false;
     if(!row && create){
       const c = info[sku];
-      if(!c){
+      const preName = c ? null : locPreName_(body, sku);
+      if(!c && preName === null){
         results.push({ok:false, sku: sku, reason:'not_in_erp',
           error:'庫存主檔裡也沒有這個品號，不建檔'});
         return;
       }
-      row = appendLocRow_(sh, c.sku, c.baseName || '');
+      if(!c){
+        const bad = locPreSkuError_(sku);
+        if(bad){ results.push({ok:false, sku: sku, reason:'bad_pre_sku', error: bad}); return; }
+        row = appendLocRow_(sh, sku, preName + LOC_PRE_NAME_MARK);
+        idx[sku] = row;
+      } else {
+        row = appendLocRow_(sh, c.sku, c.baseName || '');
+      }
       created = true;
     }
     if(!row){ results.push({ok:false, sku: sku, reason:'not_found', error:'文山地圖裡找不到這個品號'}); return; }
