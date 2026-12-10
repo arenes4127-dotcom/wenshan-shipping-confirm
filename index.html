@@ -107,6 +107,13 @@
   .btn.danger{background:var(--danger);color:var(--on-color);}
   .btn.ghost{background:transparent;color:var(--muted);border:1px solid var(--border);}
   .btn.sm{padding:7px 12px;font-size:12px;border-radius:8px;}
+  /* 手機、平板（手指點）：小按鈕至少 40px 高，戴手套、邊走邊按也點得到。
+     2026/12/10 全面檢查量到調撥列的「確認1件／撤銷／放棄」只有 31～33px、揀貨的重新整理 37×31。 */
+  @media (pointer:coarse){
+    .btn.sm{min-height:40px;}
+    .tr-actions .btn{min-height:42px;font-size:13px;}
+    #btnPickRefresh{min-width:44px;}
+  }
   .btn.block{width:100%;}
   .btn[disabled]{opacity:.4;pointer-events:none;}
   /* 統一的「處理中」轉圈：加在按鈕文字後面，不覆蓋原本內容，圖示按鈕也能用。
@@ -145,7 +152,7 @@
   .pk-seg .btn:last-child{border-radius:0 8px 8px 0;}
   .pk-icon{flex:none;font-size:16px;padding:6px 10px;}
   .pk-chk{flex:none;display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);white-space:nowrap;}
-  .pk-chk input{width:auto;margin:0;}
+  .pk-chk input{width:20px;height:20px;margin:0;}
   /* 已揀的卡片：反灰、蒙一層薄霧，排在最下面；看得出揀過了，要改時點一下就回來 */
   .card.pk-done{position:relative;background:var(--panel2);filter:grayscale(1);opacity:.5;}
   .card.pk-done::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--bg);opacity:.25;pointer-events:none;}
@@ -252,6 +259,27 @@
   td .sku-text{font-size:16px;white-space:nowrap;word-break:normal;}
   #itemTable{min-width:720px;}
   #itemTable td:nth-child(3){min-width:220px;}
+  #itemTable td.c-mob{display:none;}
+  /* 手機上出貨核對表改成一件一張卡：720px 寬的表格在手機上，應出／已掃、修改／找不到條碼／缺貨不出
+     全部在畫面右邊外面，要橫著滑才看得到（2026/12/10 全面檢查發現）。卡片裡全部一眼看到。 */
+  @media (max-width:600px){
+    #itemTable{min-width:0;width:100%;}
+    #itemTable thead{display:none;}
+    #itemTable, #itemTable tbody{display:block;}
+    #itemTable tr{display:grid;grid-template-columns:58px 1fr;column-gap:10px;row-gap:4px;padding:10px 10px 10px 12px;
+      border-bottom:1px solid var(--border);}
+    #itemTable tr.ok{box-shadow:inset 4px 0 0 var(--accent);}
+    #itemTable tr.pending{box-shadow:inset 4px 0 0 var(--warn);}
+    #itemTable tr.over{box-shadow:inset 4px 0 0 var(--danger);}
+    #itemTable tr td:first-child{box-shadow:none;}
+    #itemTable td{display:block;padding:0;border:none;min-width:0 !important;}
+    #itemTable td.c-img{grid-row:1 / span 3;}
+    #itemTable td.c-qty, #itemTable td.c-scan, #itemTable td.c-st{display:none;}
+    #itemTable td.c-mob{display:block;font-size:15px;}
+    #itemTable td.c-mob b{font-size:18px;}
+    #itemTable td.c-act{grid-column:1 / -1;white-space:normal !important;display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;}
+    #itemTable td.c-act .btn{flex:1 1 auto;}
+  }
   /* 窄螢幕上14碼的貨號會被擠到換行，最後一兩個字元單獨掉到第二行——
      那正是最需要看清楚的位置（同款商品往往只差最後一碼）。
      縮一級字並收掉字距，讓它在手機上也排得下一行。 */
@@ -1026,6 +1054,7 @@
         <p class="hint" style="margin:14px 0 8px;">不是的話，點你的名字：</p>
       </div>
       <div class="op-grid" id="opGrid"></div>
+      <button type="button" class="btn gray block" id="opCancel" style="margin-top:12px;">取消這個動作</button>
     </div>
   </div>
 
@@ -1289,7 +1318,7 @@
       <div class="stat-grid">
         <div class="stat-tile" style="cursor:pointer;" onclick="homeGotoPick_('done')"><div class="num" id="statPickDone">0</div><div class="lbl">完成揀貨</div>
           <div class="note">待包貨的單（含前期）　點我看清單</div></div>
-        <div class="stat-tile" style="cursor:pointer;" onclick="homeGotoPick_('')"><div class="num" id="statPickTodo">0</div><div class="lbl">未完成揀貨</div>
+        <div class="stat-tile" style="cursor:pointer;" onclick="homeGotoPick_('todo')"><div class="num" id="statPickTodo">0</div><div class="lbl">未完成揀貨</div>
           <div class="note warn">還沒揀或揀到一半</div></div>
         <div class="stat-tile" style="cursor:pointer;" onclick="homeGotoPick_('hold')"><div class="num" id="statPickHold">0</div><div class="lbl">緩揀中</div>
           <div class="note warn">缺貨、數量不足、等調撥　點我看清單</div></div>
@@ -1431,9 +1460,9 @@
             <button type="button" class="btn-camera" onclick="openCameraScan(countScan)" title="用相機掃描">📷</button>
           </div>
         </label>
-        <label class="field" style="margin:10px 0 0;flex-direction:row;align-items:center;gap:8px;">
-          <input type="checkbox" id="countIncludeUnscanned" style="width:auto;">
-          <span style="font-weight:400;">也列出「庫存表有、現場沒掃到」的品項（只有全店盤點才勾）</span>
+        <label class="field" style="margin:10px 0 0;display:flex;flex-direction:row;align-items:center;gap:10px;cursor:pointer;">
+          <input type="checkbox" id="countIncludeUnscanned" style="width:22px;height:22px;flex:none;margin:0;">
+          <span style="font-weight:400;margin:0;">也列出「庫存表有、現場沒掃到」的品項（只有全店盤點才勾）</span>
         </label>
         <p class="hint" style="margin:4px 0 0;">中華門市有兩萬多個品項有庫存。只盤一區卻勾這個，
           會拿到一張兩萬多列、幾乎全是假盤虧的表，真正的差異反而被埋住。</p>
@@ -1467,8 +1496,9 @@
           <button class="btn gray sm pk-icon" id="btnPickRefresh" title="重新整理">↻</button>
         </div>
         <div class="pk-row" style="margin-top:8px;">
-          <button class="btn gray sm" id="btnPickShowDone" style="flex:1;">✅ 已揀完 <b id="pickDoneCount">0</b></button>
-          <button class="btn gray sm" id="btnPickShowHold" style="flex:1;">⏸ 緩揀中 <b id="pickHoldCount">0</b></button>
+          <button class="btn gray sm" id="btnPickShowTodo" style="flex:1;">📋 待揀 <b id="pickTodoCount">0</b></button>
+          <button class="btn gray sm" id="btnPickShowDone" style="flex:1;">✅ 已揀 <b id="pickDoneCount">0</b></button>
+          <button class="btn gray sm" id="btnPickShowHold" style="flex:1;">⏸ 緩揀 <b id="pickHoldCount">0</b></button>
           <label class="pk-chk" title="整張（整批）都揀齊後，清單收起來"><input type="checkbox" id="pickHideDone" checked> 揀完收起</label>
         </div>
         <div id="pickStatusList" style="display:none;margin-top:8px;"></div>
@@ -1888,7 +1918,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-09.34';
+const FRONTEND_VERSION = '2026-12-10.36';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -2387,7 +2417,12 @@ async function gotoView(name){
   document.querySelectorAll('nav.tabbar button').forEach(b=>b.classList.toggle('active', b.dataset.goto===name));
   if(name==='home') renderHome();
   if(name==='orders') renderPending();
-  if(name==='pick') renderPickList();
+  if(name==='pick'){
+    renderPickList();
+    // 掃描槍是鍵盤輸入：進頁面就把游標放進該掃的框，不用先點一下（出貨、調撥、儲位頁本來就這樣）。
+    // 單張還沒選單＝掃訂單號；已經開著一張或在批次裡＝掃商品。
+    if(pickMode === 'single' && !pickCurrentOrder) focusPickOrder_(); else focusPickScan();
+  }
   if(name==='loc'){
     renderLocKinds();
     renderStaffSelects();
@@ -7722,19 +7757,36 @@ function orderOnHold(o){ return !!(o && o.pickHold && !orderPickDone(o)); }
 let pickStatusTab = '';
 function pickDoneOrders_(){ return pickableOrders().filter(orderPickDone); }
 function pickHoldOrders_(){ return pickableOrders().filter(orderOnHold); }
+// 還沒開始揀或揀到一半的（不含已揀完、緩揀）。沒有紙本出貨單在手上時，從這裡點開，不用打訂單號。
+// 舊的在前面（先進先出），同一天照訂單號。
+function pickTodoOrders_(){
+  return pickableOrders().filter(function(o){ return !orderPickDone(o) && !orderOnHold(o); })
+    .sort(function(a, b){
+      const da = parseYmdKey_(a.date), db = parseYmdKey_(b.date);
+      return (da - db) || (String(a.orderNo) < String(b.orderNo) ? -1 : 1);
+    });
+}
+function parseYmdKey_(d){
+  const m = /^(\d{4})\/(\d{1,2})\/(\d{1,2})/.exec(String(d || ''));
+  return m ? (+m[1]) * 10000 + (+m[2]) * 100 + (+m[3]) : 99999999;
+}
 function renderPickStatus_(){
   const done = pickDoneOrders_(), held = pickHoldOrders_();
   const dc = document.getElementById('pickDoneCount'), hc = document.getElementById('pickHoldCount');
   if(!dc) return;
+  const todo = pickTodoOrders_();
   dc.textContent = done.length; hc.textContent = held.length;
+  document.getElementById('pickTodoCount').textContent = todo.length;
+  document.getElementById('btnPickShowTodo').className = 'btn sm' + (pickStatusTab === 'todo' ? '' : ' gray');
   document.getElementById('btnPickShowDone').className = 'btn sm' + (pickStatusTab === 'done' ? '' : ' gray');
   document.getElementById('btnPickShowHold').className = 'btn sm' + (pickStatusTab === 'hold' ? '' : ' gray');
   const box = document.getElementById('pickStatusList');
   if(!pickStatusTab){ box.style.display = 'none'; box.innerHTML = ''; return; }
   box.style.display = '';
-  const list = pickStatusTab === 'done' ? done : held;
+  const list = pickStatusTab === 'done' ? done : pickStatusTab === 'todo' ? todo : held;
   if(!list.length){
-    box.innerHTML = '<p class="hint" style="margin:0;">' + (pickStatusTab === 'done' ? '目前沒有已揀完、等包貨的訂單。' : '目前沒有緩揀中的訂單。') + '</p>';
+    box.innerHTML = '<p class="hint" style="margin:0;">' + (pickStatusTab === 'done' ? '目前沒有已揀完、等包貨的訂單。'
+      : pickStatusTab === 'todo' ? '目前沒有待揀的訂單。' : '目前沒有緩揀中的訂單。') + '</p>';
     return;
   }
   box.innerHTML = list.map(function(o){
@@ -7743,6 +7795,14 @@ function renderPickStatus_(){
     const waitT = (o.items || []).filter(function(it){ const a = itemAlloc(it); return a.pickQty <= 0 && a.transferQty > 0 && !it.picked; }).length;
     const head = '<div style="font-weight:700;">' + escapeHtml(o.orderNo) + '<span class="hint" style="margin-left:8px;font-weight:400;">' +
       escapeHtml(o.store || '') + '　' + escapeHtml(o.shipMethod || '') + '</span></div>';
+    if(pickStatusTab === 'todo'){
+      const total = (o.items || []).length, picked = (o.items || []).filter(function(it){ return it.picked; }).length;
+      return '<div class="card" style="padding:10px;margin-bottom:6px;' + (o.orderNo === pickCurrentOrder ? 'border-color:var(--accent);' : '') + '">' + head +
+        '<div class="hint" style="margin:2px 0 6px;">' + escapeHtml(o.date || '') + '　' + total + ' 項' +
+          (picked ? '，已揀 ' + picked + ' 項' : '') + (waitT ? '　<span style="color:var(--orange);">調撥未到 ' + waitT + ' 項</span>' : '') +
+          (o.orderNo === pickCurrentOrder ? '　<b style="color:var(--accent);">← 正在揀</b>' : '') + '</div>' +
+        '<button class="btn sm block" onclick="pickOpenOrder(\'' + no + '\')">開始揀這張</button></div>';
+    }
     if(pickStatusTab === 'done'){
       return '<div class="card" style="padding:10px;margin-bottom:6px;">' + head +
         '<div class="hint" style="margin:2px 0 6px;">✅ ' + escapeHtml(o.pickDoneAt || '') + '　' + escapeHtml(o.pickDoneBy || '') +
@@ -8513,9 +8573,11 @@ function renderItemTable(){
     // 手動CSV匯入的品項沒有 baseName/spec，就退回原本的 name 整串。
     const specCell = i.spec ? specHtml(i.sku, i.spec) : '';
     const nameText = i.baseName || i.name || '';
-    tr.innerHTML = `<td>${thumbHtml(i.sku, i.baseName || i.name)}</td>`+
-      `<td><span class="sku-text">${escapeHtml(i.sku)}</span>${specCell}</td><td>${escapeHtml(nameText)}</td><td>${i.qty}</td><td>${i.scanned}</td><td>${label}</td>`+
-      `<td style="white-space:nowrap;">`+
+    tr.innerHTML = `<td class="c-img">${thumbHtml(i.sku, i.baseName || i.name)}</td>`+
+      `<td class="c-sku"><span class="sku-text">${escapeHtml(i.sku)}</span>${specCell}</td><td class="c-name">${escapeHtml(nameText)}</td>`+
+      `<td class="c-qty">${i.qty}</td><td class="c-scan">${i.scanned}</td><td class="c-st">${label}</td>`+
+      `<td class="c-mob">應出 <b>${i.qty}</b>　已掃 <b>${i.scanned}</b>　${label}</td>`+
+      `<td class="c-act" style="white-space:nowrap;">`+
       `<button class="btn gray sm" onclick="adjustScanned('${skuEsc}')">修改</button> `+
       `<button class="btn gray sm" onclick="confirmNoBarcode('${skuEsc}')">找不到條碼</button> `+
       `<button class="btn gray sm" onclick="confirmShortShip('${skuEsc}')">${i.shortShip?'取消缺貨':'缺貨不出'}</button>`+
@@ -9353,6 +9415,11 @@ function opFinish_(staffId){
   if(retry) setTimeout(retry, 0);
 }
 document.getElementById('opYes').addEventListener('click', function(){ opFinish_(currentStaffId); });
+// 只是想看看、或按錯了：關掉、剛才那個動作不做。不算確認過，下一次動作還是會再問。
+document.getElementById('opCancel').addEventListener('click', function(){
+  opPendingRetry = null;
+  document.getElementById('opMask').classList.remove('show');
+});
 document.getElementById('opGrid').addEventListener('click', function(e){
   const b = e.target.closest('button[data-op-id]');
   if(b) opFinish_(b.getAttribute('data-op-id'));
@@ -10513,6 +10580,7 @@ function pickChooseDone_(o){
   if(r) r(o || null);
 }
 document.getElementById('pickChooseCancel').addEventListener('click', function(){ pickChooseDone_(null); });
+document.getElementById('btnPickShowTodo').addEventListener('click', function(){ pickStatusTab = pickStatusTab === 'todo' ? '' : 'todo'; renderPickStatus_(); });
 document.getElementById('btnPickShowDone').addEventListener('click', function(){ pickStatusTab = pickStatusTab === 'done' ? '' : 'done'; renderPickStatus_(); });
 document.getElementById('btnPickShowHold').addEventListener('click', function(){ pickStatusTab = pickStatusTab === 'hold' ? '' : 'hold'; renderPickStatus_(); });
 document.getElementById('btnPickClearOrder').addEventListener('click', async ()=>{
@@ -10631,6 +10699,52 @@ document.getElementById('setScanNoKbd').addEventListener('change', function(e){
   applyScanKbdMode_();
   flash('ok', e.target.checked ? '掃描框不跳鍵盤' : '掃描框會跳鍵盤', e.target.checked ? '要打字時按 ⌨' : '', 1000);
 });
+
+// ---- 手機「返回鍵」／鍵盤 Esc：關掉最上層的視窗，而不是離開整個 APP ----
+// 2026/12/10 全面檢查發現：所有彈出視窗都只能按畫面上的按鈕關。Android 的返回鍵（或返回手勢）
+// 會直接離開這個網頁，正在做的事就斷掉。做法：視窗打開時塞一筆瀏覽紀錄，按返回＝把那筆用掉，
+// 這裡接到之後幫人按視窗自己的「取消／關閉」鈕（走原本的收尾流程，例如相機會關掉）。
+// 沒有取消鈕的（產生 PDF 中）就留著。用按鈕關掉的，順手把那筆紀錄退掉，不會累積。
+(function(){
+  const EXIT_RE = /關閉|取消|返回|先不要|不變更/;
+  const masks = Array.from(document.querySelectorAll('[id$="Mask"]'));
+  const stack = [];
+  let ignorePop = 0;
+  const isShown = function(m){ return m.classList.contains('show'); };
+  function exitBtn(m){
+    const btns = Array.from(m.querySelectorAll('button')).filter(function(b){ return b.offsetParent !== null && !b.disabled; });
+    return btns.find(function(b){ return /(Cancel|Close)$/.test(b.id); }) || btns.find(function(b){ return EXIT_RE.test(b.textContent); });
+  }
+  function push(m){ try{ history.pushState({sszMask: m.id}, ''); }catch(e){} }
+  const obs = new MutationObserver(function(muts){
+    muts.forEach(function(mu){
+      const m = mu.target, shown = isShown(m), i = stack.indexOf(m);
+      if(shown && i < 0){ stack.push(m); push(m); }
+      else if(!shown && i >= 0){
+        stack.splice(i, 1);
+        if(m._sszByBack){ m._sszByBack = false; return; }
+        if(history.state && history.state.sszMask === m.id){ ignorePop++; try{ history.back(); }catch(e){ ignorePop--; } }
+      }
+    });
+  });
+  masks.forEach(function(m){ obs.observe(m, {attributes: true, attributeFilter: ['class']}); });
+  window.addEventListener('popstate', function(){
+    if(ignorePop){ ignorePop--; return; }
+    const m = stack[stack.length - 1];
+    if(!m) return;
+    const b = exitBtn(m);
+    if(!b){ push(m); return; }
+    m._sszByBack = true;
+    b.click();
+    setTimeout(function(){ if(isShown(m)){ m._sszByBack = false; push(m); } }, 60);
+  });
+  document.addEventListener('keydown', function(e){
+    if(e.key !== 'Escape' || !stack.length) return;
+    e.preventDefault();
+    try{ history.back(); }catch(err){}
+  });
+  window.__sszMaskStack = stack;
+})();
 
 // 從後端試算表列印條碼板：選單「🖨️ 列印條碼板」或「條碼板待印」分頁上的連結，會開 ?print=labels。
 // 這裡直接打開條碼板、讀共用清單、開預覽，電腦上按「列印」或「轉PDF」就好。
