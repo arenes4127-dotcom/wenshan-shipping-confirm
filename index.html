@@ -13,6 +13,7 @@
     --danger:#ef4b52; --danger-dim:#3d1f21; --warn:#e0a72f; --warn-dim:#3a2f16;
     --orange:#e69138; --orange-dim:rgba(230,145,56,.12); --orange2:#d98324;
     --sky:#8ab4f8; --sky-dim:rgba(138,180,248,.12); --spec:#5fd3ad; --gold:#f0b429;
+    --loc2:#f0b429; --loc2-dim:rgba(240,180,41,.13); --loc3:#c58af9; --loc3-dim:rgba(197,138,249,.14);
     --on-color:#fff; --issue-bg:#5a1d1d;
     --radius:14px; --radius-sm:9px;
   }
@@ -26,6 +27,7 @@
     --danger:#c62828; --danger-dim:#fbe3e3; --warn:#9a6a00; --warn-dim:#fbf0d6;
     --orange:#b35500; --orange-dim:rgba(230,120,30,.12); --orange2:#a14d00;
     --sky:#1b5fb8; --sky-dim:rgba(29,99,216,.10); --spec:#00796b; --gold:#8a6100;
+    --loc2:#8a5a00; --loc2-dim:rgba(160,110,0,.10); --loc3:#7b1fa2; --loc3-dim:rgba(123,31,162,.09);
     --on-color:#fff; --issue-bg:#fbe3e3;
   }
   :root[data-theme="hc-light"]{
@@ -35,6 +37,7 @@
     --danger:#b00000; --danger-dim:#ffd6d6; --warn:#7a4f00; --warn-dim:#ffe9b0;
     --orange:#8a3c00; --orange-dim:#ffe3c4; --orange2:#7a3500;
     --sky:#0033a0; --sky-dim:#d0dcff; --spec:#005a4f; --gold:#6b4b00;
+    --loc2:#6b4b00; --loc2-dim:#ffe9b0; --loc3:#5b0f8a; --loc3-dim:#ecd9ff;
     --on-color:#fff; --issue-bg:#ffd6d6;
   }
   :root[data-theme="hc-dark"]{
@@ -44,6 +47,7 @@
     --danger:#ff5c5c; --danger-dim:#3a0b0b; --warn:#ffd23f; --warn-dim:#3a2f00;
     --orange:#ffad42; --orange-dim:rgba(255,173,66,.18); --orange2:#ffb84d;
     --sky:#9fd0ff; --sky-dim:rgba(159,208,255,.15); --spec:#5ff5c9; --gold:#ffd84d;
+    --loc2:#ffd84d; --loc2-dim:rgba(255,216,77,.16); --loc3:#e0b3ff; --loc3-dim:rgba(224,179,255,.17);
     --on-color:#000; --issue-bg:#3a0b0b;
   }
   /* 高對比：框線加粗、說明文字加粗，強光或暗處都看得清楚邊界 */
@@ -330,6 +334,11 @@
     border-radius:8px;padding:4px 14px;line-height:1.25;}
   .loc-badge.none{color:var(--muted2);background:transparent;border-color:var(--border);
     font-size:16px;letter-spacing:0;}
+  /* 第二、第三個儲位：跟第一個一樣大、一樣的框，只換顏色（第一個藍＝揀貨儲位，第二個琥珀、第三個紫）。
+     原本只用一行小字「另存於…」，架上沒貨要找另一個位置時，那行字在走動中根本看不到。 */
+  .loc-badge.l2{color:var(--loc2);background:var(--loc2-dim);border-color:var(--loc2);}
+  .loc-badge.l3{color:var(--loc3);background:var(--loc3-dim);border-color:var(--loc3);}
+  .loc-badges{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
   /* 揀貨清單的貨號再加一級：比品名更大、外框標紅。
      揀貨時人是邊走邊掃視的，貨號要在還沒細看整張卡片之前就先跳出來。
      紅框在這套介面裡本來代表錯誤，這裡刻意只用「框線」不用紅字——
@@ -486,6 +495,8 @@
     font-size:13px;font-weight:700;color:var(--blue);border:1px solid var(--blue);
     border-radius:6px;padding:1px 7px;margin:3px 4px 0 0;}
   .loc-chip.alt{color:var(--muted);border-color:var(--border);}
+  .loc-chip.l2{color:var(--loc2);border-color:var(--loc2);background:var(--loc2-dim);}
+  .loc-chip.l3{color:var(--loc3);border-color:var(--loc3);background:var(--loc3-dim);}
 
   /* 兩張圖並排：換貨、商品不符都是「這個 vs 那個」的判斷，
      分開看要靠記憶比對，並排看一眼就知道是不是同一款。 */
@@ -1956,7 +1967,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.38';
+const FRONTEND_VERSION = '2026-12-10.39';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3682,12 +3693,11 @@ function renderPickList(){
       // 其餘的照樣列出來——架上沒貨時，知道「另一個地方也有」就不用整倉亂找。
       const locParsed = parseLocList(r.location);
       const primary = locParsed.list[0] || '';
-      html += '<div style="margin:18px 0 8px;"><span class="loc-badge' + (primary ? '' : ' none') + '">'
-        + escapeHtml(primary || '（無儲位）') + '</span>'
-        + (locParsed.list.length > 1
-            ? '<span class="hint" style="margin-left:8px;">另存於 '
-              + locParsed.list.slice(1).map(escapeHtml).join('、') + '</span>' : '')
-        + (locParsed.extra ? '<span class="hint" style="margin-left:8px;">' + escapeHtml(locParsed.extra) + '</span>' : '')
+      html += '<div class="loc-badges" style="margin:18px 0 8px;">'
+        + (primary ? locParsed.list.map(function(x, i){
+            return '<span class="loc-badge' + (i === 0 ? '' : i === 1 ? ' l2' : ' l3') + '">' + escapeHtml(x) + '</span>';
+          }).join('') : '<span class="loc-badge none">（無儲位）</span>')
+        + (locParsed.extra ? '<span class="hint">' + escapeHtml(locParsed.extra) + '</span>' : '')
         + '</div>';
     }
     // 批次模式一定要顯示訂單號——回到分揀台要靠它把貨分回各張訂單
@@ -3813,7 +3823,7 @@ function locChipsHtml(cell){
   const p = parseLocList(cell);
   if(!p.list.length) return '<span class="loc-chip alt">（尚未建立儲位）</span>';
   return p.list.map(function(x, i){
-    return '<span class="loc-chip' + (i ? ' alt' : '') + '">' + escapeHtml(x) + '</span>';
+    return '<span class="loc-chip' + (i === 0 ? '' : i === 1 ? ' l2' : ' l3') + '">' + escapeHtml(x) + '</span>';
   }).join('') + (p.extra ? '<span class="hint">　' + escapeHtml(p.extra) + '</span>' : '');
 }
 
