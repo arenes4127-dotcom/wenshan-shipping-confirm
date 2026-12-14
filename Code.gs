@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-10.250';
+const BACKEND_VERSION = '2026-12-14.251';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -3779,6 +3779,7 @@ function legacyPickSyncScheduled_(){
   // 部署後第一次跑到這裡：紀錄分頁切換成「新的在最上面」（做過就直接回，見 logNewestTopMigrate_）
   logNewestTopScheduled_();
   shopeeRemoveOldTabsOnce_();   // 舊的蝦皮貼上分頁刪一次（做過就直接回）
+  transferStageEnsureCheckbox_(null);   // 調撥單匯入的「確認匯入」勾選框不見了就補回來
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
   const h = Number(Utilities.formatDate(new Date(), tz, 'H'));
   if(h < 7 || h > 21) return;
@@ -4644,6 +4645,24 @@ function importTransferStage_(sh, staffName){
 
   try{ mirrorTransferToWorkspace_(); }catch(err){ /* 鏡射失敗不影響匯入本身已經成功寫進我們後端 */ }
   return '✅ 已匯入 ' + items.length + ' 個品項，批次編號 ' + batchId;
+}
+
+// 「確認匯入」E2 的勾選框不見了（2026-12-14 截圖：只剩一格空白，沒辦法勾）。
+// 匯入本身只清內容、不會拿掉勾選框；會不見多半是有人把資料貼到第 2 列（貼上連驗證一起蓋掉）、
+// 或用了「清除格式／資料驗證」。不追是誰弄掉的，改成自己補回來：
+// 這一頁只要有人編輯就檢查一次（onEdit），開試算表、每 5 分鐘排程也各檢查一次。
+function transferStageEnsureCheckbox_(sh){
+  try{
+    if(!sh) sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_TRANSFER_STAGE);
+    if(!sh) return false;
+    const cell = sh.getRange('E2');
+    const dv = cell.getDataValidation();
+    const isBox = !!dv && dv.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX;
+    if(isBox) return false;
+    cell.insertCheckboxes();
+    cell.setValue(false);
+    return true;
+  }catch(e){ return false; }
 }
 
 // ---- 調撥單重複匯入：預防＋清理 ----
@@ -8612,6 +8631,7 @@ function onOpen(){
     .addToUi();
   try{ labelQueueEnsureLink_(); }catch(e){}
   try{ priceWatchEnsureVisible_(); }catch(e){}
+  transferStageEnsureCheckbox_(null);
 }
 // 條碼板：試算表本身畫不出條碼，所以「從後端列印」＝在這裡一鍵打開前端的列印頁，
 // 網址帶 ?print=labels，前端會自動讀「條碼板待印」這張清單並直接開預覽（版面跟 APP 裡印的一模一樣）。
@@ -8660,6 +8680,7 @@ function onEdit(e){
     if(!e || !e.range) return;
     const sh = e.range.getSheet();
     if(sh.getName() === SHEET_TRANSFER_STAGE){
+      transferStageEnsureCheckbox_(sh);   // 貼資料蓋掉勾選框的話當場補回來
       if(e.range.getA1Notation() !== 'E2') return;
       if(e.range.getValue() !== true) return;
       // 包鎖：勾選框連點（勾→取消→再勾）會觸發兩次 onEdit，兩次同時讀到還沒清掉的暫存區，
