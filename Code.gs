@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-14.251';
+const BACKEND_VERSION = '2026-12-14.252';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -4559,6 +4559,7 @@ function setupTransferStageSheet_(){
 }
 
 // 把暫存分頁貼上的資料轉成正式的調撥單記錄，然後清空暫存分頁。
+// 解析、防重複、寫入都在 transferImportRows_（後端選單的拖檔視窗也用同一套）。
 function importTransferStage_(sh, staffName){
   if(!staffName) return '❌ 請先選擇匯入人員';
   const lastRow = sh.getLastRow();
@@ -4566,38 +4567,51 @@ function importTransferStage_(sh, staffName){
   if(lastRow < headerRow + 1) return '⚠️ 沒有偵測到貼上的資料，請先貼上ERP調撥單資料再勾選';
   const lastCol = sh.getLastColumn();
   const headers = sh.getRange(headerRow, 1, 1, lastCol).getDisplayValues()[0];
+  const values = sh.getRange(headerRow + 1, 1, lastRow - headerRow, lastCol).getValues();
+  const allowDup = sh.getRange(TRANSFER_ALLOW_DUP_CELL).getValue() === true;
+  const r = transferImportRows_(headers, values, staffName, allowDup, false);
+  if(r.blocked) transferEnsureAllowDupBox_(sh);
+  if(r.ok){
+    // 清空暫存區準備下一批（只清貼上的範圍，說明／勾選框那幾列不動）
+    sh.getRange(headerRow, 1, lastRow - headerRow + 1, lastCol).clearContent();
+    if(allowDup) sh.getRange(TRANSFER_ALLOW_DUP_CELL).setValue(false);   // 只放行這一次
+  }
+  return r.msg;
+}
 
+// 調撥單的核心：表頭＋資料列 → 解析 → 防重複 →（dryRun 以外）寫進調撥單。
+// 回 {ok, msg, n, batchId, blocked, sample}。blocked＝被防重複擋下（勾「允許重複匯入」可以放行）。
+function transferImportRows_(headers, values, staffName, allowDup, dryRun){
+  if(!staffName) return {ok:false, msg:'❌ 請先選擇匯入人員'};
+  headers = (headers || []).map(function(h){ return String(h == null ? '' : h).trim(); });
   const colMap = {};
   Object.keys(TRANSFER_FIELD_ALIASES).forEach(function(field){
     const aliases = TRANSFER_FIELD_ALIASES[field];
     for(let c = 0; c < headers.length; c++){
-      if(aliases.indexOf(String(headers[c]||'').trim()) >= 0){ colMap[field] = c; break; }
+      if(aliases.indexOf(headers[c]) >= 0){ colMap[field] = c; break; }
     }
   });
   if(colMap.sku === undefined){
-    return '❌ 找不到「品號」欄，請確認貼上的資料含表頭列（品號/品名/規格/數量…）';
+    return {ok:false, msg:'❌ 找不到「品號」欄，請確認資料含表頭列（品號/品名/規格/數量…）'};
   }
-
-  const dataRows = lastRow - headerRow;
-  const values = sh.getRange(headerRow + 1, 1, dataRows, lastCol).getValues();
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
   const batchId = 'TR' + Utilities.formatDate(new Date(), tz, 'yyyyMMddHHmmss');
   const now = nowStamp_();
   const items = [];
-  values.forEach(function(r){
+  (values || []).forEach(function(r){
     const sku = String(r[colMap.sku] || '').trim();
     if(!sku) return;   // 空列跳過，貼上範圍常常比實際資料寬
     const extra = [];
     headers.forEach(function(h, c){
       const known = Object.keys(colMap).some(function(f){ return colMap[f] === c; });
-      const v = String(r[c] || '').trim();
-      if(!known && v) extra.push(String(h).trim() + ':' + v);
+      const v = String(r[c] == null ? '' : r[c]).trim();
+      if(!known && v) extra.push(h + ':' + v);
     });
     items.push({
       batchId: batchId, sku: sku,
       baseName: colMap.baseName !== undefined ? String(r[colMap.baseName] || '').trim() : '',
       spec: colMap.spec !== undefined ? String(r[colMap.spec] || '').trim() : '',
-      qty: colMap.qty !== undefined ? (Number(r[colMap.qty]) || 0) : 0,
+      qty: colMap.qty !== undefined ? (Number(String(r[colMap.qty]).replace(/,/g, '')) || 0) : 0,
       unit: colMap.unit !== undefined ? String(r[colMap.unit] || '').trim() : '',
       reason: colMap.reason !== undefined ? String(r[colMap.reason] || '').trim() : '',
       price: colMap.price !== undefined ? r[colMap.price] : '',
@@ -4606,29 +4620,34 @@ function importTransferStage_(sh, staffName){
       importedAt: now, importedBy: staffName, doneAt: ''
     });
   });
-  if(!items.length) return '⚠️ 沒有解析到任何品項，請確認貼上的內容裡「品號」欄有資料';
+  if(!items.length) return {ok:false, msg:'⚠️ 沒有解析到任何品項，請確認「品號」欄有資料'};
+  const totalQty = items.reduce(function(n, it){ return n + (Number(it.qty) || 0); }, 0);
+  const sample = items.slice(0, 3).map(function(it){ return it.sku + '×' + it.qty; });
 
   // 2026/12/8 同一張調撥單被匯入兩次：第二份的列永遠收不滿（掃描都先扣第一份），變成掛單。
-  // 跟最近匯入過、還沒全部放棄的某一批一模一樣，就先擋下來（暫存區不清，資料還在）。
-  // 真的是另一張內容相同的調撥單，勾 B3「允許重複匯入」再送一次。
-  const allowDup = sh.getRange(TRANSFER_ALLOW_DUP_CELL).getValue() === true;
+  // 跟最近匯入過、還沒全部放棄的某一批一模一樣，就先擋下來。
+  // 真的是另一張內容相同的調撥單，勾「允許重複匯入」再送一次。
   if(!allowDup){
     const same = transferFindSameRun_(items);
     if(same){
-      transferEnsureAllowDupBox_(sh);
-      return '⚠️ 沒有匯入：這份內容跟 ' + same.batchId + '（' + same.importedAt + '　' + (same.importedBy || '') + ' 匯入，'
-        + same.rows.length + ' 項）一模一樣，看起來是重複匯入。'
-        + '如果真的是另一張內容相同的調撥單，勾 B3「允許重複匯入」後再勾一次確認匯入。';
+      return {ok:false, blocked:true, n: items.length, totalQty: totalQty, sample: sample,
+        msg: '⚠️ 沒有匯入：這份內容跟 ' + same.batchId + '（' + same.importedAt + '　' + (same.importedBy || '') + ' 匯入，'
+          + same.rows.length + ' 項）一模一樣，看起來是重複匯入。'
+          + '如果真的是另一張內容相同的調撥單，勾「允許重複匯入」後再送一次。'};
     }
     // 格式不同但其實是同一批貨（12/7：一份依訂單、一份 ERP 調撥單）：一半以上的品項
     // 已經被 24 小時內的匯入涵蓋，就擋下來。
     const ov = transferOverlapOfNew_(items, now);
     if(ov.n && ov.n * 2 >= items.length){
-      transferEnsureAllowDupBox_(sh);
-      return '⚠️ 沒有匯入：這份 ' + items.length + ' 項裡有 ' + ov.n + ' 項，24 小時內已經匯入過（' + ov.from.join('、') + '），'
-        + '例如 ' + ov.sample.join('、') + '。同一批貨匯兩次，多出來的那份會一直收不滿。'
-        + '如果確定是另一批貨，勾 B3「允許重複匯入」後再勾一次確認匯入。';
+      return {ok:false, blocked:true, n: items.length, totalQty: totalQty, sample: sample,
+        msg: '⚠️ 沒有匯入：這份 ' + items.length + ' 項裡有 ' + ov.n + ' 項，24 小時內已經匯入過（' + ov.from.join('、') + '），'
+          + '例如 ' + ov.sample.join('、') + '。同一批貨匯兩次，多出來的那份會一直收不滿。'
+          + '如果確定是另一批貨，勾「允許重複匯入」後再送一次。'};
     }
+  }
+  if(dryRun){
+    return {ok:true, dryRun:true, n: items.length, totalQty: totalQty, sample: sample,
+            msg: '預覽：' + items.length + ' 個品項、共 ' + totalQty + ' 件（例：' + sample.join('、') + '）'};
   }
 
   const dst = getSheet(SHEET_TRANSFER, TRANSFER_HEADER);
@@ -4638,13 +4657,9 @@ function importTransferStage_(sh, staffName){
   dst.getRange(start, colOf(TRANSFER_HEADER, 'importedAt'), items.length, 1).setNumberFormat('@');
   dst.getRange(start, 1, items.length, TRANSFER_HEADER.length)
      .setValues(items.map(function(o){ return TRANSFER_HEADER.map(function(h){ return o[h]; }); }));
-
-  // 清空暫存區準備下一批（只清貼上的範圍，說明／勾選框那幾列不動）
-  sh.getRange(headerRow, 1, lastRow - headerRow + 1, lastCol).clearContent();
-  if(allowDup) sh.getRange(TRANSFER_ALLOW_DUP_CELL).setValue(false);   // 只放行這一次
-
   try{ mirrorTransferToWorkspace_(); }catch(err){ /* 鏡射失敗不影響匯入本身已經成功寫進我們後端 */ }
-  return '✅ 已匯入 ' + items.length + ' 個品項，批次編號 ' + batchId;
+  return {ok:true, n: items.length, totalQty: totalQty, batchId: batchId, sample: sample,
+          msg: '✅ 已匯入 ' + items.length + ' 個品項，批次編號 ' + batchId};
 }
 
 // 「確認匯入」E2 的勾選框不見了（2026-12-14 截圖：只剩一格空白，沒辦法勾）。
@@ -8615,7 +8630,7 @@ function onOpen(){
     .addItem('套用訂單修改', 'menuApplyAmend')
     .addSeparator()
     .addItem('🖨️ 列印條碼板（開啟列印頁）', 'menuOpenLabelPrint')
-    .addItem('🛒 蝦皮資料更新（拖檔案）', 'menuShopeeImportDialog')
+    .addItem('📂 拖檔案匯入（調撥單、蝦皮資料）', 'menuFileImportDialog')
     .addSeparator()
     .addSubMenu(SpreadsheetApp.getUi().createMenu('舊揀貨系統回寫')
       .addItem('預覽（不寫入）', 'menuLegacyPreview')
@@ -10664,62 +10679,277 @@ function shopeeRemoveOldTabsOnce_(){
   }catch(err){ try{ appendSysLog_('刪除舊的蝦皮貼上分頁失敗', '', '', String(err)); }catch(e){} }
 }
 
-// ---- 後端試算表選單：拖檔視窗（跟 APP 同一套後端：shopeeApplyFile_／shopeeImportLocked_）----
+// ---- 後端試算表選單：拖檔案匯入（調撥單＋蝦皮資料）----
 // Google 試算表不能跑 VB／VBA，只有 Apps Script；這個視窗就是它的「圖形介面」。
-// xlsx 在瀏覽器裡用 SheetJS 讀（跟 APP 用同一份、放在 GitHub Pages 上），讀完只把儲存格文字送回後端。
-// google.script.run 叫不到底線結尾的函式，所以另外開兩個沒底線的入口。
-function menuShopeeImportDialog(){
-  const html = HtmlService.createHtmlOutput(shopeeDialogHtml_()).setWidth(760).setHeight(620);
-  SpreadsheetApp.getUi().showModalDialog(html, '蝦皮資料更新（拖檔案）');
+// 拖進來的檔案在瀏覽器裡用 SheetJS 讀（.xlsx／.xls／.csv／.zip），只把儲存格文字送回後端，後端自己判斷是哪一種：
+//   - 蝦皮「批次更新」匯出檔（第 2 列有 sales_info／media_info）→ shopeeApplyFile_／shopeeImportLocked_（跟 APP 同一套）
+//   - 其他有「品號」表頭的 → ERP 調撥單 → transferImportRows_（跟「調撥單匯入」分頁貼上同一套解析與防重複）
+// 「調撥單匯入」分頁貼上照舊可以用（2026-12-14 使用者：兩種都保留）。
+// google.script.run 叫不到底線結尾的函式，所以入口（fileDialog*）都沒有底線。
+function menuFileImportDialog(){
+  const html = HtmlService.createHtmlOutput(fileDialogHtml_()).setWidth(780).setHeight(660);
+  SpreadsheetApp.getUi().showModalDialog(html, '拖檔案匯入（調撥單、蝦皮資料）');
 }
-function shopeeDialogPreview(body){ return shopeeApplyFile_(body, true); }
-function shopeeDialogImport(body){ return shopeeImportLocked_(body); }
-function shopeeDialogHtml_(){
-  const libs = [APP_WEB_URL + 'xlsx.mini.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'];
+function menuShopeeImportDialog(){ return menuFileImportDialog(); }   // 舊選單名稱，已開著的試算表按下去也還能用
+
+function fileDialogStaff(){
+  return readRows(SHEET_STAFF, STAFF_HEADER).map(function(r){ return String(r.name || '').trim(); }).filter(function(x){ return x; });
+}
+// 調撥單：表頭不一定在第 1 列（ERP 匯出常有標題列），前 20 列裡找有「品號／貨號」的那一列
+function fileTransferSplit_(values){
+  const aliases = TRANSFER_FIELD_ALIASES.sku;
+  for(let r = 0; r < Math.min((values || []).length, 20); r++){
+    const row = values[r] || [];
+    if(row.some(function(c){ return aliases.indexOf(String(c == null ? '' : c).trim()) >= 0; })){
+      return {headers: row, rows: values.slice(r + 1)};
+    }
+  }
+  return null;
+}
+function fileDialogRun_(body, dryRun){
+  const values = body && body.values;
+  const fname = String((body && body.name) || '').slice(0, 80);
+  if(!Array.isArray(values) || values.length < 2) return {ok:false, name: fname, error:'檔案是空的'};
+  if(shopeeDetect_(values)){
+    const r = dryRun ? shopeeApplyFile_(body, true) : shopeeImportLocked_(body);
+    if(r) r.kind = 'shopee';
+    return r;
+  }
+  const t = fileTransferSplit_(values);
+  if(!t) return {ok:false, name: fname, error:'認不得這個檔案：不是蝦皮「批次更新」匯出檔，前幾列也找不到「品號」表頭（調撥單要含表頭列）'};
+  const staff = String((body && body.staffName) || '').trim();
+  const run = function(){ return transferImportRows_(t.headers, t.rows, staff || (dryRun ? '（預覽）' : ''), !!(body && body.allowDup), dryRun); };
+  // 寫入跟 APP 的調撥驗收（掃描）寫同一張調撥單 → 要拿寫入鎖；預覽只讀不用
+  const r = dryRun ? run() : withScriptLock_('fileDialogTransfer', run, 25000);
+  const out = {ok: r.ok, kind:'transfer', name: fname, typeName:'調撥單', msg: r.msg, n: r.n || 0, totalQty: r.totalQty || 0,
+               sample: r.sample || [], blocked: !!r.blocked, batchId: r.batchId || '', dryRun: !!dryRun};
+  if(!r.ok && !r.blocked) out.error = r.msg;
+  if(!dryRun && r.ok){ try{ appendSysLog_('拖檔案匯入調撥單', '', staff, fname + '　' + r.msg); }catch(e){} }
+  return out;
+}
+function fileDialogPreview(body){ return fileDialogRun_(body, true); }
+function fileDialogImport(body){ return fileDialogRun_(body, false); }
+
+function fileDialogHtml_(){
+  // 完整版 SheetJS 才讀得了舊版 .xls；載不到退回 GitHub Pages 上 APP 用的那一份（讀 .xlsx／.csv／.zip 夠用）
+  const libs = ['https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', APP_WEB_URL + 'xlsx.mini.min.js'];
   return '<!doctype html><html><head><meta charset="utf-8"><style>'
     + 'body{font-family:system-ui,"Noto Sans TC",sans-serif;font-size:14px;margin:0;padding:4px 6px;color:#202124}'
-    + '#drop{border:2px dashed #9aa0a6;border-radius:10px;padding:26px;text-align:center;font-size:16px;font-weight:700;cursor:pointer;background:#f8f9fa}'
+    + '#drop{border:2px dashed #9aa0a6;border-radius:10px;padding:24px;text-align:center;font-size:16px;font-weight:700;cursor:pointer;background:#f8f9fa}'
     + '#drop.over{border-color:#1a73e8;background:#e8f0fe}'
+    + '.bar{display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap}.bar select{font-size:15px;padding:6px 8px;border-radius:8px;border:1px solid #dadce0}'
     + '.sum{position:sticky;top:0;z-index:2;border:2px solid;border-radius:10px;padding:10px 12px;margin:10px 0 4px;line-height:1.6}'
-    + '.f{border-bottom:1px solid #e0e0e0;padding:8px 2px}.f b{font-size:14px}.err{color:#c5221f}.hint{color:#5f6368}.ok{color:#188038}.warn{color:#b06000;font-weight:700}'
+    + '.f{border-bottom:1px solid #e0e0e0;padding:8px 2px}.f>b{font-size:14px}.err{color:#c5221f}.hint{color:#5f6368}.ok{color:#188038}.warn{color:#b06000;font-weight:700}'
+    + '.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:9px;background:#e8f0fe;color:#1a73e8;margin-right:6px}.tag.tr{background:#fef7e0;color:#b06000}'
     + '.row{display:flex;gap:10px;margin-top:12px}button{flex:1;font-size:15px;padding:10px;border-radius:8px;border:1px solid #dadce0;background:#fff;cursor:pointer}'
     + 'button.main{background:#1a73e8;color:#fff;border-color:#1a73e8}button:disabled{opacity:.45;cursor:default}'
     + '</style></head><body>'
-    + '<p class="hint" style="margin:4px 0 10px;">蝦皮賣家中心「批次更新」匯出的 <b>銷售資訊</b>（價格、規格、貨號）、<b>媒體資訊</b>（選項圖片），可以一次拖好幾個檔，蝦皮打包下載的 .zip 也可以直接拖（會自己解開）。'
-    + '會自己認賣場與檔案種類；先預覽，按「確認更新」才寫入。多個檔時一律先寫銷售資訊、最後寫媒體資訊。</p>'
-    + '<div id="drop">📂 把 .xlsx 或 .zip 檔拖到這裡，或點這裡選檔<input type="file" id="pick" accept=".xlsx,.zip" multiple style="display:none"></div>'
+    + '<p class="hint" style="margin:4px 0 8px;">可以拖 <b>ERP 調撥單</b>（.xlsx／.xls／.csv，要含「品號」表頭）、蝦皮「批次更新」匯出的 <b>銷售資訊</b>、<b>媒體資訊</b>（.xlsx 或打包的 .zip）。'
+    + '會自己認是哪一種；先預覽，按「確認匯入」才寫入。「調撥單匯入」分頁貼上的方式照舊可以用。</p>'
+    + '<div class="bar"><b>匯入人員</b><select id="staff"><option value="">（調撥單要選）</option></select><span class="hint">蝦皮資料不用選</span></div>'
+    + '<div id="drop">📂 把檔案拖到這裡，或點這裡選檔<input type="file" id="pick" accept=".xlsx,.xls,.csv,.zip" multiple style="display:none"></div>'
     + '<div id="sum"></div><div id="list"></div>'
-    + '<div class="row"><button class="main" id="apply" disabled>確認更新</button><button id="clear">清除</button><button id="close">關閉</button></div>'
+    + '<div class="row"><button class="main" id="apply" disabled>確認匯入</button><button id="clear">清除</button><button id="close">關閉</button></div>'
     + '<script>var LIBS=' + JSON.stringify(libs) + ';</script>'
-    + '<script>' + shopeeDialogJs_() + '</script></body></html>';
+    + '<script>(' + fileDialogClient_.toString() + ')();</script></body></html>';
 }
-function shopeeDialogJs_(){
-  // 純字串（不是 template literal），避免裡面的 ${} 被誤解
-  return [
-    'var files=[];var busy=false;var prog=null;var done=null;',
-    'function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c];});}',
-    'function fmt(n){return Number(n||0).toLocaleString("zh-TW");}',
-    'function loadLib(i){return new Promise(function(ok,no){if(window.XLSX)return ok();if(i>=LIBS.length)return no(new Error("讀 xlsx 的程式載不進來（網路？）"));var s=document.createElement("script");s.src=LIBS[i];s.onload=function(){ok();};s.onerror=function(){loadLib(i+1).then(ok,no);};document.head.appendChild(s);});}',
-    'function run(fn,body){return new Promise(function(ok,no){google.script.run.withSuccessHandler(ok).withFailureHandler(function(e){no(e);})[fn](body);});}',
-    'function ord(f){var p=f.result||f.preview;var t=p?(p.type==="media_info"?1:0):2;return t;}',
-    'function sortFiles(){files.sort(function(a,b){return (ord(a)-ord(b))||String(a.name).localeCompare(String(b.name),"zh-TW",{numeric:true});});}',
-    'function sumHtml(){if(prog)return "<div class=sum style=background:#e8f0fe;border-color:#1a73e8>⏳ 寫入中　第 "+prog.i+"／"+prog.n+" 個檔：<b>"+esc(prog.name)+"</b><br><span class=hint>請不要關掉這個視窗；大檔一個約 1 分鐘</span></div>";if(!done)return "";var s=done;var head=s.bad?"<div class=sum style=background:#fce8e6;border-color:#c5221f><b style=color:#c5221f>⚠ 有 "+s.bad+" 個檔沒成功</b>（其他 "+s.ok+" 個已寫好），看下面紅字":"<div class=sum style=background:#e6f4ea;border-color:#188038><b style=color:#188038;font-size:16px>✅ 全部更新完成（"+s.ok+" 個檔）</b>";var parts=[];if(s.sales)parts.push("銷售資訊 "+s.sales+" 個檔：更新 "+fmt(s.updated)+"、新增 "+fmt(s.added)+"、價格有變 "+fmt(s.price));if(s.media)parts.push("媒體資訊 "+s.media+" 個檔：圖片 "+fmt(s.img)+" 張"+(s.cover?"（其中 "+fmt(s.cover)+" 列用主商品圖補）":""));return head+(parts.length?"<br>"+parts.join("<br>"):"")+"<br><span class=hint>完成時間 "+esc(s.at)+"　賣場："+esc(s.shops)+"</span></div>";}',
-    'function render(){sortFiles();var h="";files.forEach(function(f){var b="";if(f.error)b="<span class=err>✕ "+esc(f.error)+"</span>";else if(f.st)b="<span class=hint>"+esc(f.st)+"</span>";else{var p=f.result||f.preview;if(p){b="<b>"+esc(p.shop)+"</b>　"+esc(p.typeName)+"　"+fmt(p.rows)+(p.type==="media_info"?" 個商品":" 列")+"<br>"+(f.result?"<span class=ok>✅ 已更新：</span>":"預覽：")+(p.type==="media_info"?"圖片 "+fmt(p.imageUpdated)+" 張"+(p.coverFilled?"（其中 "+fmt(p.coverFilled)+" 列用主商品圖補）":"")+(!p.imageUpdated?"<span class=hint>（圖都一樣；或這個賣場的銷售資訊還沒匯入）</span>":""):"更新 "+fmt(p.updated)+"、新增 "+fmt(p.added)+"、沒變 "+fmt(p.unchanged)+"、<span class=warn>價格有變 "+fmt(p.priceChanged)+"</span>"+(p.noSku?"、沒貨號略過 "+fmt(p.noSku):""))+(!f.result&&p.priceSamples&&p.priceSamples.length?"<div class=hint>例："+p.priceSamples.slice(0,4).map(esc).join("　")+"</div>":"");}}h+="<div class=f><b>"+esc(f.name)+"</b><br>"+b+"</div>";});document.getElementById("sum").innerHTML=sumHtml();document.getElementById("list").innerHTML=h;var ready=files.filter(function(f){return f.preview&&!f.result&&!f.error;});var btn=document.getElementById("apply");btn.disabled=busy||!ready.length||files.some(function(f){return f.st;});btn.textContent=busy?"寫入中…":(ready.length?"確認更新（"+ready.length+" 個檔）":(done&&!done.bad?"已全部更新完成":"確認更新"));}',
-    // zip：用 SheetJS 內建的 CFB 解開（跟 APP 的 shopeeUnzip_ 同一套），裡面每個 xlsx 各算一個檔
-    'function unzip(buf){var c=XLSX.CFB.read(new Uint8Array(buf),{type:"array"});var out=[];c.FileIndex.forEach(function(f,i){var full=String(c.FullPaths[i]||"");var base=full.split("/").pop();if(f.type!==2||!f.content||!/\\.xlsx?$/i.test(base)||/(^|\\/)(__MACOSX|\\.)/.test(full.replace(/^Root Entry\\//,"")))return;out.push({name:base,zipBytes:f.content});});out.sort(function(a,b){return a.name.localeCompare(b.name,"zh-TW",{numeric:true});});return out;}',
-    'async function readFile(file){var buf=file.zipBytes?file.zipBytes:await file.arrayBuffer();var wb=XLSX.read(buf,{type:"array"});var ws=wb.Sheets[wb.SheetNames[0]];var rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:""});return rows.map(function(r){var n=r.length;while(n>0&&String(r[n-1])==="")n--;return r.slice(0,n).map(function(v){return String(v);});});}',
-    'async function add(list){list=Array.prototype.slice.call(list||[]);if(!list.length)return;try{await loadLib(0);}catch(e){alert(e.message);return;}var items=[];for(var j=0;j<list.length;j++){var z=list[j];if(/\\.zip$/i.test(z.name)){try{var inner=unzip(await z.arrayBuffer());if(!inner.length)files.push({name:z.name,error:"壓縮檔裡沒有 .xlsx 檔"});inner.forEach(function(x){items.push({name:z.name+" › "+x.name,src:{zipBytes:x.zipBytes}});});}catch(e){files.push({name:z.name,error:"解不開這個壓縮檔："+(e&&e.message||e)});}}else items.push({name:z.name,src:z});}render();for(var i=0;i<items.length;i++){var file=items[i].src;var f={name:items[i].name,st:"讀取中…"};files.push(f);render();if(!/\\.xlsx?$/i.test(items[i].name)){f.st="";f.error="不是 .xlsx 或 .zip 檔";render();continue;}try{f.values=await readFile(file);f.st="預覽中…";render();var r=await run("shopeeDialogPreview",{name:f.name,values:f.values});if(r&&r.ok)f.preview=r;else f.error=(r&&r.error)||"預覽失敗";}catch(e){f.error="讀取或預覽失敗："+(e&&e.message||e);}f.st="";render();}}',
-    'async function apply(){var ready=files.filter(function(f){return f.preview&&!f.result&&!f.error;});if(!ready.length)return;var shops=ready.map(function(f){return f.preview.shop;}).filter(function(v,i,a){return a.indexOf(v)===i;}).join("、");if(!confirm("確定把 "+ready.length+" 個檔寫進「貨號對應選項」？\\n賣場："+shops+"\\n（查售價、商品圖、同款規格都用這份資料）"))return;busy=true;done=null;ready.sort(function(a,b){return (ord(a)-ord(b))||String(a.name).localeCompare(String(b.name),"zh-TW",{numeric:true});});var s={ok:0,bad:0,sales:0,media:0,updated:0,added:0,price:0,img:0,cover:0,shops:shops,at:""};for(var i=0;i<ready.length;i++){var f=ready[i];prog={i:i+1,n:ready.length,name:f.name};f.st="更新中…（大檔約 1 分鐘，請不要關掉這個視窗）";render();try{var r=await run("shopeeDialogImport",{name:f.name,values:f.values});if(r&&r.ok){f.result=r;f.values=null;}else f.error=(r&&r.error)||"更新失敗";}catch(e){f.error="更新失敗："+(e&&e.message||e)+"（可以再按一次確認，已經寫進去的不會重複）";}f.st="";if(f.result){s.ok++;if(f.result.type==="media_info"){s.media++;s.img+=f.result.imageUpdated||0;s.cover+=f.result.coverFilled||0;}else{s.sales++;s.updated+=f.result.updated||0;s.added+=f.result.added||0;s.price+=f.result.priceChanged||0;}}else s.bad++;render();}s.at=new Date().toLocaleString("zh-TW",{hour12:false});prog=null;done=s;busy=false;render();document.getElementById("sum").scrollIntoView({block:"start"});}',
-    'var drop=document.getElementById("drop"),pick=document.getElementById("pick");',
-    'drop.addEventListener("click",function(){pick.click();});pick.addEventListener("change",function(){add(pick.files);pick.value="";});',
-    '["dragenter","dragover"].forEach(function(ev){drop.addEventListener(ev,function(e){e.preventDefault();drop.classList.add("over");});});',
-    '["dragleave","drop"].forEach(function(ev){drop.addEventListener(ev,function(e){e.preventDefault();drop.classList.remove("over");});});',
-    'drop.addEventListener("drop",function(e){add(e.dataTransfer&&e.dataTransfer.files);});',
-    'document.getElementById("apply").addEventListener("click",apply);',
-    'document.getElementById("clear").addEventListener("click",function(){if(busy)return;files=[];done=null;render();});',
-    'document.getElementById("close").addEventListener("click",function(){if(busy&&!confirm("還在寫入中，關掉視窗不會中斷後端，但看不到結果。確定要關？"))return;google.script.host.close();});',
-    'render();'
-  ].join('\n');
+
+// 視窗裡跑的程式（瀏覽器端）。整個函式原封不動送進 HTML（toString），伺服器端不會執行它。
+function fileDialogClient_(){
+  var files = [], busy = false, prog = null, done = null;
+  var $ = function(id){ return document.getElementById(id); };
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function fmt(n){ return Number(n || 0).toLocaleString('zh-TW'); }
+  function staff(){ return $('staff').value; }
+  function loadLib(i){
+    return new Promise(function(ok, no){
+      if(window.XLSX) return ok();
+      if(i >= LIBS.length) return no(new Error('讀檔的程式載不進來（網路？）'));
+      var s = document.createElement('script'); s.src = LIBS[i];
+      s.onload = function(){ ok(); }; s.onerror = function(){ loadLib(i + 1).then(ok, no); };
+      document.head.appendChild(s);
+    });
+  }
+  function run(fn, body){
+    return new Promise(function(ok, no){ google.script.run.withSuccessHandler(ok).withFailureHandler(no)[fn](body); });
+  }
+  // 種類排序：調撥單 → 蝦皮銷售 → 蝦皮媒體 → 認不得的；同類照檔名數字
+  function ord(f){
+    var p = f.result || f.preview;
+    if(!p) return 3;
+    if(p.kind === 'transfer') return 0;
+    return p.type === 'media_info' ? 2 : 1;
+  }
+  function sortFiles(list){ return list.sort(function(a, b){ return (ord(a) - ord(b)) || String(a.name).localeCompare(String(b.name), 'zh-TW', {numeric: true}); }); }
+  function isReady(f){ return f.preview && f.preview.ok && !f.result && !f.error; }
+  function fileBody(f){
+    if(f.error) return '<span class="err">✕ ' + esc(f.error) + '</span>';
+    if(f.st) return '<span class="hint">' + esc(f.st) + '</span>';
+    var p = f.result || f.preview;
+    if(!p) return '';
+    if(p.kind === 'transfer'){
+      var h = '<span class="tag tr">調撥單</span>';
+      if(f.result) return h + '<span class="ok">✅ 已匯入：' + fmt(p.n) + ' 個品項、共 ' + fmt(p.totalQty) + ' 件，批次編號 ' + esc(p.batchId) + '</span>';
+      if(p.blocked){
+        return h + '<span class="warn">' + esc(p.msg) + '</span><br><label class="hint"><input type="checkbox" data-dup="' + esc(f.id) + '"'
+          + (f.allowDup ? ' checked' : '') + '> 允許重複匯入（真的是另一張內容相同的調撥單才勾）</label>';
+      }
+      return h + '預覽：' + fmt(p.n) + ' 個品項、共 ' + fmt(p.totalQty) + ' 件' + (p.sample && p.sample.length ? '<div class="hint">例：' + p.sample.map(esc).join('、') + '</div>' : '')
+        + (staff() ? '' : '<div class="warn">要先在上面選「匯入人員」</div>');
+    }
+    var b = '<span class="tag">蝦皮</span><b>' + esc(p.shop) + '</b>　' + esc(p.typeName) + '　' + fmt(p.rows) + (p.type === 'media_info' ? ' 個商品' : ' 列') + '<br>'
+      + (f.result ? '<span class="ok">✅ 已更新：</span>' : '預覽：');
+    if(p.type === 'media_info'){
+      b += '圖片 ' + fmt(p.imageUpdated) + ' 張' + (p.coverFilled ? '（其中 ' + fmt(p.coverFilled) + ' 列用主商品圖補）' : '')
+        + (!p.imageUpdated ? '<span class="hint">（圖都一樣；或這個賣場的銷售資訊還沒匯入）</span>' : '');
+    } else {
+      b += '更新 ' + fmt(p.updated) + '、新增 ' + fmt(p.added) + '、沒變 ' + fmt(p.unchanged) + '、<span class="warn">價格有變 ' + fmt(p.priceChanged) + '</span>'
+        + (p.noSku ? '、沒貨號略過 ' + fmt(p.noSku) : '');
+    }
+    if(!f.result && p.priceSamples && p.priceSamples.length) b += '<div class="hint">例：' + p.priceSamples.slice(0, 4).map(esc).join('　') + '</div>';
+    return b;
+  }
+  function sumHtml(){
+    if(prog) return '<div class="sum" style="background:#e8f0fe;border-color:#1a73e8">⏳ 寫入中　第 ' + prog.i + '／' + prog.n + ' 個檔：<b>' + esc(prog.name) + '</b><br><span class="hint">請不要關掉這個視窗；蝦皮大檔一個約 1 分鐘</span></div>';
+    if(!done) return '';
+    var s = done, parts = [];
+    if(s.tr) parts.push('調撥單 ' + s.tr + ' 個檔：' + fmt(s.trItems) + ' 個品項、共 ' + fmt(s.trQty) + ' 件');
+    if(s.sales) parts.push('蝦皮銷售資訊 ' + s.sales + ' 個檔：更新 ' + fmt(s.updated) + '、新增 ' + fmt(s.added) + '、價格有變 ' + fmt(s.price));
+    if(s.media) parts.push('蝦皮媒體資訊 ' + s.media + ' 個檔：圖片 ' + fmt(s.img) + ' 張' + (s.cover ? '（其中 ' + fmt(s.cover) + ' 列用主商品圖補）' : ''));
+    var head = s.bad
+      ? '<div class="sum" style="background:#fce8e6;border-color:#c5221f"><b style="color:#c5221f">⚠ 有 ' + s.bad + ' 個檔沒成功</b>（其他 ' + s.ok + ' 個已寫好），看下面紅字'
+      : '<div class="sum" style="background:#e6f4ea;border-color:#188038"><b style="color:#188038;font-size:16px">✅ 全部匯入完成（' + s.ok + ' 個檔）</b>';
+    return head + (parts.length ? '<br>' + parts.join('<br>') : '') + '<br><span class="hint">完成時間 ' + esc(s.at) + '</span></div>';
+  }
+  function render(){
+    sortFiles(files);
+    $('sum').innerHTML = sumHtml();
+    $('list').innerHTML = files.map(function(f){ return '<div class="f"><b>' + esc(f.name) + '</b><br>' + fileBody(f) + '</div>'; }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-dup]'), function(cb){
+      cb.addEventListener('change', function(){
+        var f = files.filter(function(x){ return x.id === cb.getAttribute('data-dup'); })[0];
+        if(!f) return;
+        f.allowDup = cb.checked;
+        if(cb.checked) preview(f);
+      });
+    });
+    var ready = files.filter(isReady);
+    var needStaff = ready.some(function(f){ return f.preview.kind === 'transfer'; }) && !staff();
+    var btn = $('apply');
+    btn.disabled = busy || !ready.length || needStaff || files.some(function(f){ return f.st; });
+    btn.textContent = busy ? '寫入中…' : (ready.length ? (needStaff ? '先選匯入人員' : '確認匯入（' + ready.length + ' 個檔）')
+      : (done && !done.bad ? '已全部匯入完成' : '確認匯入'));
+  }
+  // CSV：ERP 常匯出 Big5。先當 UTF-8 解，解不了（不是合法 UTF-8）就當 Big5
+  function csvText(buf){
+    try{ return new TextDecoder('utf-8', {fatal: true}).decode(buf); }
+    catch(e){ return new TextDecoder('big5').decode(buf); }
+  }
+  function toRows(wb){
+    var ws = wb.Sheets[wb.SheetNames[0]];
+    var rows = XLSX.utils.sheet_to_json(ws, {header: 1, raw: false, defval: ''});
+    return rows.map(function(r){ var n = r.length; while(n > 0 && String(r[n - 1]) === '') n--; return r.slice(0, n).map(function(v){ return String(v); }); });
+  }
+  function readOne(name, buf){
+    if(/\.csv$/i.test(name)) return toRows(XLSX.read(csvText(buf), {type: 'string'}));
+    return toRows(XLSX.read(buf, {type: 'array'}));
+  }
+  function unzip(buf){
+    var c = XLSX.CFB.read(new Uint8Array(buf), {type: 'array'}), out = [];
+    c.FileIndex.forEach(function(f, i){
+      var full = String(c.FullPaths[i] || ''), base = full.split('/').pop();
+      if(f.type !== 2 || !f.content || !/\.(xlsx?|csv)$/i.test(base) || /(^|\/)(__MACOSX|\.)/.test(full.replace(/^Root Entry\//, ''))) return;
+      out.push({name: base, zipBytes: f.content});
+    });
+    return out.sort(function(a, b){ return a.name.localeCompare(b.name, 'zh-TW', {numeric: true}); });
+  }
+  var seq = 0;
+  async function preview(f){
+    f.st = '預覽中…'; f.preview = null; f.error = null; render();
+    try{
+      var r = await run('fileDialogPreview', {name: f.name, values: f.values, staffName: staff(), allowDup: !!f.allowDup});
+      if(r && (r.ok || r.blocked)) f.preview = r; else f.error = (r && r.error) || '預覽失敗';
+    }catch(e){ f.error = '預覽失敗：' + (e && e.message || e); }
+    f.st = ''; render();
+  }
+  async function add(list){
+    list = Array.prototype.slice.call(list || []);
+    if(!list.length) return;
+    try{ await loadLib(0); }catch(e){ alert(e.message); return; }
+    var items = [];
+    for(var j = 0; j < list.length; j++){
+      var z = list[j];
+      if(/\.zip$/i.test(z.name)){
+        try{
+          var inner = unzip(await z.arrayBuffer());
+          if(!inner.length) files.push({id: 'f' + (++seq), name: z.name, error: '壓縮檔裡沒有 .xlsx／.xls／.csv 檔'});
+          inner.forEach(function(x){ items.push({name: z.name + ' › ' + x.name, bytes: x.zipBytes}); });
+        }catch(e){ files.push({id: 'f' + (++seq), name: z.name, error: '解不開這個壓縮檔：' + (e && e.message || e)}); }
+      } else items.push({name: z.name, file: z});
+    }
+    render();
+    for(var i = 0; i < items.length; i++){
+      var it = items[i], f = {id: 'f' + (++seq), name: it.name, st: '讀取中…'};
+      files.push(f); render();
+      if(!/\.(xlsx?|csv)$/i.test(it.name)){ f.st = ''; f.error = '只收 .xlsx／.xls／.csv／.zip 檔'; render(); continue; }
+      try{ f.values = readOne(it.name, it.bytes ? it.bytes : await it.file.arrayBuffer()); }
+      catch(e){ f.st = ''; f.error = '讀不了這個檔：' + (e && e.message || e) + (/\.xls$/i.test(it.name) ? '（舊版 .xls 要能連到 cdnjs 才讀得了，或在 Excel 另存成 .xlsx）' : ''); render(); continue; }
+      await preview(f);
+    }
+  }
+  async function apply(){
+    var ready = sortFiles(files.filter(isReady));
+    if(!ready.length) return;
+    var trN = ready.filter(function(f){ return f.preview.kind === 'transfer'; }).length;
+    if(!confirm('確定匯入 ' + ready.length + ' 個檔？' + (trN ? '\n調撥單 ' + trN + ' 個（匯入人員：' + staff() + '）' : '')
+      + (ready.length - trN ? '\n蝦皮資料 ' + (ready.length - trN) + ' 個（寫進「貨號對應選項」）' : ''))) return;
+    busy = true; done = null;
+    var s = {ok: 0, bad: 0, tr: 0, trItems: 0, trQty: 0, sales: 0, media: 0, updated: 0, added: 0, price: 0, img: 0, cover: 0, at: ''};
+    for(var i = 0; i < ready.length; i++){
+      var f = ready[i];
+      prog = {i: i + 1, n: ready.length, name: f.name};
+      f.st = '匯入中…'; render();
+      try{
+        var r = await run('fileDialogImport', {name: f.name, values: f.values, staffName: staff(), allowDup: !!f.allowDup});
+        if(r && r.ok){ f.result = r; f.values = null; }
+        else if(r && r.blocked){ f.preview = r; }
+        else f.error = (r && (r.error || r.msg)) || '匯入失敗';
+      }catch(e){ f.error = '匯入失敗：' + (e && e.message || e) + '（可以再按一次確認，已經寫進去的不會重複）'; }
+      f.st = '';
+      if(f.result){
+        s.ok++;
+        if(f.result.kind === 'transfer'){ s.tr++; s.trItems += f.result.n || 0; s.trQty += f.result.totalQty || 0; }
+        else if(f.result.type === 'media_info'){ s.media++; s.img += f.result.imageUpdated || 0; s.cover += f.result.coverFilled || 0; }
+        else { s.sales++; s.updated += f.result.updated || 0; s.added += f.result.added || 0; s.price += f.result.priceChanged || 0; }
+      } else s.bad++;
+      render();
+    }
+    s.at = new Date().toLocaleString('zh-TW', {hour12: false});
+    prog = null; done = s; busy = false; render();
+    $('sum').scrollIntoView({block: 'start'});
+  }
+  var drop = $('drop'), pick = $('pick');
+  drop.addEventListener('click', function(){ pick.click(); });
+  pick.addEventListener('change', function(){ add(pick.files); pick.value = ''; });
+  ['dragenter', 'dragover'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('over'); }); });
+  drop.addEventListener('drop', function(e){ add(e.dataTransfer && e.dataTransfer.files); });
+  $('staff').addEventListener('change', function(){ try{ localStorage.setItem('fileDialogStaff', staff()); }catch(e){} render(); });
+  $('apply').addEventListener('click', apply);
+  $('clear').addEventListener('click', function(){ if(busy) return; files = []; done = null; render(); });
+  $('close').addEventListener('click', function(){
+    if(busy && !confirm('還在寫入中，關掉視窗不會中斷後端，但看不到結果。確定要關？')) return;
+    google.script.host.close();
+  });
+  // 人員名單（記住上次選的人）
+  run('fileDialogStaff', null).then(function(list){
+    var sel = $('staff'), last = '';
+    try{ last = localStorage.getItem('fileDialogStaff') || ''; }catch(e){}
+    (list || []).forEach(function(n){ var o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o); });
+    if(last && (list || []).indexOf(last) >= 0) sel.value = last;
+    render();
+  }, function(){});
+  render();
 }
 
 // 賣場清單跟[[reference_shopee_shop_ids]]記的一致，這裡另外存一份給下拉選單用

@@ -453,7 +453,7 @@ ERP 調撥單〔品名不同、數量合併〕。掃描先扣前一份，後一�
 - **後端試算表選單「🛒 蝦皮資料更新（拖檔案）」**（`menuShopeeImportDialog`）：HtmlService 視窗，跟 APP 同一套後端。
   SheetJS 從 GitHub Pages 載專案裡那一份（`APP_WEB_URL + 'xlsx.mini.min.js'`），載不到退 cdnjs。
   google.script.run 叫不到底線結尾的函式，入口是 `shopeeDialogPreview`／`shopeeDialogImport`。視窗的 JS 是純字串陣列（不用 template literal）。
-  測試：`tests/shopee_dialog_ui.js`（把 `shopeeDialogHtml_()` 放進瀏覽器、假的 google.script.run）。
+  測試：`tests/file_dialog_ui.js`（2026/12/14 起視窗改成「拖檔案匯入」，見下面）。
 - **舊的貼上流程拿掉**：控制面板＋兩個貼上分頁＋onEdit 勾選、`importShopeeUpdateStage_` 等全刪。
   四個舊分頁（含使用者手動複製的「「蝦皮資料更新-圖片資料」的副本」）由 5 分鐘排程刪一次（`shopeeRemoveOldTabsOnce_`，開關 `shopeeOldTabsRemovedV1`）。
 - **直接拖 .zip**（蝦皮檔案大時把銷售資訊拆成 1.xlsx～N.xlsx 打包下載）：APP 與後端視窗都用 SheetJS 內建的 `XLSX.CFB` 解開
@@ -496,6 +496,20 @@ ERP 調撥單〔品名不同、數量合併〕。掃描先扣前一份，後一�
 - 送出帶 `preItems: {品號: 品名}`；後端只有列在裡面的才准在庫存主檔查不到時建檔，品名掛「（預先建檔）」。
 - 每天 7:30 補列之後 `locPreNameFill_`：庫存表有了就換成正式品名（寫之前核對那一列的品號）；一直沒換掉的＝品號打錯或 ERP 沒建。
 - 測試：`tests/loc_change_harness.js`、`tests/sibling_fallback_ui.js`。
+
+### 拖檔案匯入：調撥單＋蝦皮資料（2026/12/14）
+
+後端選單「📂 拖檔案匯入（調撥單、蝦皮資料）」（`menuFileImportDialog`，舊的 `menuShopeeImportDialog` 轉過來）取代原本只收蝦皮的視窗。
+- 後端自己判斷種類（`fileDialogRun_`）：第 2 列有 sales_info／media_info＝蝦皮（照舊 `shopeeApplyFile_`／`shopeeImportLocked_`）；
+  否則前 20 列找「品號／貨號」表頭＝ERP 調撥單（ERP 匯出常有標題列）。
+- 調撥單解析、防重複、寫入抽成 `transferImportRows_`，「調撥單匯入」分頁貼上（`importTransferStage_`）也改用它——**兩種都保留、行為一樣**
+  （14 天內一模一樣擋、24 小時內重疊一半以上擋，勾「允許重複匯入」放行）。拖檔寫入拿寫入鎖（跟 APP 調撥驗收寫同一張表），預覽不拿。
+- 視窗：匯入人員下拉（`fileDialogStaff`，記住上次選的），有調撥單沒選人員按鈕不能按；清單順序 調撥單→蝦皮銷售→蝦皮媒體。
+- 檔案：.xlsx／.xls／.csv／.zip。完整版 SheetJS 從 cdnjs 載（舊版 .xls 要它），載不到退 GitHub Pages 的 mini（讀不了 .xls 會講清楚）。
+  CSV 先當 UTF-8 解、不合法就當 Big5（台灣 ERP 常見）。
+- 視窗程式改寫成一般函式 `fileDialogClient_`，用 `toString()` 整段送進 HTML（原本是一長串字串拼，難維護）。
+- 測試：`tests/file_dialog_ui.js`（取代 shopee_dialog_ui.js：混拖、Big5 CSV、重複被擋再放行、zip）、`tests/transfer_dedupe_harness.js`（拖檔寫入）。
+  Playwright 的 setInputFiles 選不進中文檔名的檔，測試檔名一律英文。
 
 ### 調撥單匯入：「確認匯入」勾選框不見了（2026/12/14）
 

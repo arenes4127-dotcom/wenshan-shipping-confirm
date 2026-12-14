@@ -222,5 +222,28 @@ const logs4 = sandbox.readRows('調撥驗收紀錄', sandbox.TRANSFERLOG_HEADER)
 ck(logs4.length === 2 && logs4.every(l => l.checkResult === 'cancelled' && /2026\/12\/07 匯入的整批放棄/.test(l.note)), '驗收紀錄 2 筆', logs4);
 ck(sandbox.transferCancelByDate_('12/7', true).列數 === 0, '再跑一次：沒有要放棄的');
 
+console.log('\n【拖檔案匯入（後端選單的視窗）：跟貼上分頁同一套解析與防重複】');
+delete SHEETS['調撥單']; delete SHEETS['調撥驗收紀錄'];
+clock += 3 * 86400000;
+const ERP = [['ERP 調撥單 2026/12/14'], ['品號', '品名', '規格', '轉撥數量', '轉出庫', '轉入庫', '庫別名稱'],
+  ['X1', '襪子', '紅', '2', '3013', '901', '網購庫存倉'], ['X2', '帽子', '', '1,000', '3013', '901', '網購庫存倉'], ['', '', '', '', '', '', '']];
+let fr = sandbox.fileDialogPreview({name: 'erp.xlsx', values: ERP, staffName: ''});
+ck(fr.ok && fr.kind === 'transfer' && fr.dryRun && fr.n === 2 && fr.totalQty === 1002, '預覽：第 1 列標題跳過、第 2 列表頭認得；2 項、1002 件（千分位去掉）、空列不算', fr);
+ck(TR().length === 0, '預覽不寫入');
+fr = sandbox.fileDialogImport({name: 'erp.xlsx', values: ERP, staffName: ''});
+ck(!fr.ok && /匯入人員/.test(fr.error), '沒選匯入人員：不寫', fr);
+fr = sandbox.fileDialogImport({name: 'erp.xlsx', values: ERP, staffName: '蔡'});
+const tr5 = TR();
+ck(fr.ok && fr.n === 2 && /^TR/.test(fr.batchId) && tr5.length === 2, '匯入 2 項、有批次編號', fr);
+ck(tr5[0].sku === 'X1' && Number(tr5[0].qty) === 2 && tr5[0].importedBy === '蔡' && /轉出庫:3013/.test(tr5[0].extraNote) && tr5[0].status === 'open', '品號、數量、匯入人員、其他欄位進備註', tr5[0]);
+fr = sandbox.fileDialogImport({name: 'erp2.xlsx', values: ERP, staffName: '蔡'});
+ck(!fr.ok && fr.blocked && /一模一樣/.test(fr.msg) && TR().length === 2, '同一份再拖一次：擋下來（跟貼上分頁一樣）', fr);
+fr = sandbox.fileDialogImport({name: 'erp2.xlsx', values: ERP, staffName: '蔡', allowDup: true});
+ck(fr.ok && TR().length === 4, '勾「允許重複匯入」：放行', fr);
+fr = sandbox.fileDialogPreview({name: 'x.xlsx', values: [['日期', '金額'], ['1', '2']]});
+ck(!fr.ok && /認不得這個檔案/.test(fr.error), '沒有「品號」表頭：認不得', fr);
+const sysl = sandbox.readRows('系統紀錄', vm.runInContext('SYSLOG_HEADER', sandbox));
+ck(sysl.some(r => /拖檔案匯入調撥單/.test(JSON.stringify(r))), '系統紀錄有「拖檔案匯入調撥單」');
+
 console.log(fail ? '\n失敗 ' + fail + ' 項' : '\n全部通過');
 process.exit(fail ? 1 : 0);
