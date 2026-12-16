@@ -840,6 +840,32 @@ Invoke-RestMethod -Uri $execUrl -Method Post -ContentType "application/json" `
 
 改任何效能之前，**先量一次當基準**。這個專案有過「單憑一次 client 端量測就下結論」而誤判的紀錄。
 
+### 8.6 2026-12 「系統忙線待確認」調查與鎖分流（後端 .253）
+
+**現象：** 12/14–12/16 前端常跳「系統忙線待確認」。
+從 syslog 統計「鎖佔用過久（≥8 秒）」每天次數：11/23–12/13 平常 2–7 次，12/14 45 次、12/15 13 次、12/16 14 次；
+同期「等不到寫入鎖」6／3／12 次、連線失敗 18／22／44 次。
+
+**成因（兩個疊在一起）：**
+1. **Google 偶發卡頓**：單次讀表 147 秒、`markPickedBatch` 拿鎖 100 秒、`hourlySync:logistics` 256 秒。
+   卡住的那一筆拿著全域鎖，後面所有寫入排隊 15–24 秒，前端等到逾時就顯示忙線。這部分程式改不掉，只能縮小被卡住的範圍。
+2. **改儲位佔全域鎖 12–52 秒（共 16 次）**。依「改儲位耗時」拆：寫文山地圖 3–5 秒、
+   寫「最近儲位異動」5–15 秒、新品建檔 5～6 筆 31–38 秒（`appendLocRow_` 每建一筆就整欄重讀一次）。
+   改儲位只寫文山地圖，跟揀貨／出貨寫的試算表無關，卻跟它們搶同一把鎖。
+
+**改法：**
+- `changeLocation`／`changeLocationBatch` 移進 `NO_LOCK_ACTIONS`，改用 `locWithLock_`（文件鎖，文山地圖專用）。
+  拿鎖順序固定「全域 → 文件」（每日 `syncMissingLocationRowsDaily_` 在全域鎖裡再拿文件鎖），不會互卡。
+  等不到時丟「系統忙碌中，請稍候再試」，前端照舊自動重試。
+- 「最近儲位異動」改成**先排隊**（CacheService `locRecentQueueV1`，6 小時），由 5 分鐘排程 `legacyPickSyncScheduled_` 呼叫 `locRecentFlush_` 一次寫入；
+  佇列超過 90KB 才當下寫。代價：最近儲位異動分頁最多晚 5 分鐘出現。沒改到的列（`unchanged`）不記。
+- 新品建檔改 `appendLocRows_`：A:B 只讀一次、所有新列一次寫入。
+- 蝦皮匯入原本用文件鎖當「同時只能一個匯入」的互斥，讓給改儲位後改用 CacheService 旗標 `shopeeImportBusyV1`（TTL 600 秒）。
+- `markPickedBatch` 在 `_lockNote_` 記「找單／寫訂單／寫揀貨紀錄」各花幾毫秒，下次再卡就看得出卡在哪一段。
+
+**沒處理、留意：** `backupAndClearShippingLog_` 20:12 拿鎖 301 秒（下班後，暫不影響）；
+S03 有 66 次 Failed to fetch，多半是卡頓時 `markPickedBatch` 連續重試，也可能是該裝置網路。
+
 ---
 
 ## 9. 部署

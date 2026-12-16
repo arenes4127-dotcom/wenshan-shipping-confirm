@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-14.252';
+const BACKEND_VERSION = '2026-12-16.253';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -151,7 +151,10 @@ const NO_LOCK_ACTIONS = {
   listLocationContents: 1, getShopeePriceInfo: 1, getTransferPending: 1, __versioncheck__: 1,
   getCountSession: 1, listCountSessions: 1, searchLocations: 1, getBarcodePatch: 1,
   getLabelInfo: 1, getLabelQueue: 1, shopeeImportPreview: 1,
-  shopeeImport: 1   // 不拿全域鎖：自己用文件鎖（見 shopeeImportLocked_）
+  shopeeImport: 1,   // 不拿全域鎖：自己用「進行中」標記（見 shopeeImportLocked_）
+  // 改儲位只寫文山地圖（另一個檔）＋自己的異動紀錄，改拿文山地圖專用鎖（locWithLock_），不佔全域寫入鎖。
+  // 2026-12-14～16：改儲位每次佔全域鎖 12～52 秒，揀貨、認領、出貨、調撥掃描在後面排隊 → 「系統忙碌」、連線失敗。
+  changeLocation: 1, changeLocationBatch: 1
 };
 
 // ---------------- 寫入鎖 ----------------
@@ -205,6 +208,32 @@ const LOCK_SLOW_MS = 8000;
 // 1.2 秒送一批，等於一路都佔著鎖；人一轉去出貨，「完成出貨」就得排在它後面——
 // 現場說的「驗收完調撥接著出貨會明顯延遲」。
 // 鏡射寫的是另一份試算表，跟我們自己的表沒有搶寫的問題，不需要擋住別人。
+// 文山地圖專用鎖（2026-12-16）：改儲位、每日補列、最近儲位異動的背景寫入彼此排隊，
+// 但不擋揀貨／出貨／調撥（那些拿的是全域鎖 withScriptLock_）。用的是後端試算表的文件鎖，跟全域鎖是不同的兩把。
+// 拿鎖的順序固定「全域 → 文山地圖」（每日補列在全域鎖裡再拿這把）；改儲位只拿這把、裡面不會再拿全域鎖，所以不會互卡。
+// 等不到時的訊息格式跟全域鎖一樣（「等不到寫入鎖：doPost:…」）：鎖是在動作開始前拿的，APP 可以放心自動重送。
+let _locLockHeld_ = false;
+function locWithLock_(label, fn, waitMs){
+  if(_locLockHeld_) return fn();
+  const lock = LockService.getDocumentLock();
+  const t0 = Date.now();
+  if(!lock || !lock.tryLock(waitMs == null ? SCRIPT_LOCK_WAIT_MS : waitMs)){
+    throw new Error('系統忙碌中，請稍候再試（等不到寫入鎖：' + label + '）');
+  }
+  const waited = Date.now() - t0, held0 = Date.now();
+  _locLockHeld_ = true;
+  try{ return fn(); }
+  finally{
+    try{ SpreadsheetApp.flush(); }catch(e){}
+    _locLockHeld_ = false;
+    try{ lock.releaseLock(); }catch(e){}
+    const held = Date.now() - held0;
+    if(held >= LOCK_SLOW_MS || waited >= LOCK_SLOW_MS){
+      try{ appendSysLog_('儲位鎖佔用過久', '', '', label + '　佔用 ' + held + 'ms　等待 ' + waited + 'ms（不影響揀貨／出貨）'); }catch(e){}
+    }
+  }
+}
+
 function runAfterLock_(fn){
   if(_scriptLockHeld_){ _afterLockTasks_.push(fn); return; }
   try{ fn(); }catch(err){}
@@ -272,9 +301,9 @@ function doPost(e){
       case 'setPickHold': result = setPickHold(body); break;
       case 'logPickScanMiss': result = logPickScanMiss(body); break;
       case 'lookupLocation': result = lookupLocation(body); break;
-      case 'changeLocation': result = changeLocation(body); break;
+      case 'changeLocation': result = locWithLock_('doPost:changeLocation', function(){ return changeLocation(body); }); break;
       case 'lookupLocations': result = lookupLocations(body); break;
-      case 'changeLocationBatch': result = changeLocationBatch(body); break;
+      case 'changeLocationBatch': result = locWithLock_('doPost:changeLocationBatch', function(){ return changeLocationBatch(body); }); break;
       case 'getLocationVocab': result = getLocationVocab(body); break;
       case 'findSiblingSkus': result = findSiblingSkus(body); break;
       case 'searchLocations': result = searchLocations(body); break;
@@ -3408,12 +3437,14 @@ function markPickedBatch(ops){
   // 等於揀貨的人一直斷斷續續佔著鎖，包貨那邊的「完成出貨」就得排隊。
   // 改成只讀這一批真的動到的訂單（findOrderRow_：索引找列、讀那一列、核對訂單號，
   // 對不上會自己重建索引，不會寫到別張單上）。
+  const _t0 = Date.now();
   const byOrderNo = {};
   ops.forEach(function(op){
     const no = String(op.orderNo||'').trim();
     if(!no || byOrderNo[no] !== undefined) return;
     byOrderNo[no] = findOrderRow_(sh, no);       // 找不到就是 null，下面會算進「找不到訂單」
   });
+  const _tFind = Date.now() - _t0;
 
   const pickedCol = colOf(ORDERS_HEADER, 'pickedJson');
   const touched = {};   // orderNo -> 這張訂單最新的 picked 物件
@@ -3454,6 +3485,7 @@ function markPickedBatch(ops){
   });
 
   const pickStartCol = colOf(ORDERS_HEADER, 'pickStartAt');
+  const _tW0 = Date.now();
   Object.keys(touched).forEach(orderNo=>{
     const r = byOrderNo[orderNo];
     sh.getRange(r._row, pickedCol).setValue(JSON.stringify(touched[orderNo]));
@@ -3465,12 +3497,16 @@ function markPickedBatch(ops){
     }
   });
 
+  const _tWrite = Date.now() - _tW0, _tL0 = Date.now();
   if(logRows.length){
     const logSh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
     // 一件一列、各是一個事件：新的在最上面時，這一批裡最後揀的那件也要排最上面
     const vals = logRows.map(o=> PICKLOG_HEADER.map(h=> o[h]));
     logWriteRows_(logSh, logNewestTop_() ? vals.reverse() : vals, [colOf(PICKLOG_HEADER,'logTime')]);
   }
+  // 慢的時候「鎖佔用過久」那一筆會帶上這段，下次看得出卡在哪（12/14 有一次佔了 100 秒，看不出是哪一段）
+  _lockNote_ = '找單 ' + _tFind + 'ms（' + Object.keys(byOrderNo).length + ' 張）／寫訂單 ' + _tWrite + 'ms／寫揀貨紀錄 '
+    + (Date.now() - _tL0) + 'ms（' + logRows.length + ' 筆，其餘是最後送出的時間）';
   // 舊揀貨系統回寫：放鎖之後才做（開外部試算表要半秒以上，不能讓別人等）。
   // 只帶這一批動到的訂單，不整張掃；漏掉的由 5 分鐘一次的排程補。
   if(applied && legacyPickMode_() === 'on'){
@@ -3779,6 +3815,7 @@ function legacyPickSyncScheduled_(){
   // 部署後第一次跑到這裡：紀錄分頁切換成「新的在最上面」（做過就直接回，見 logNewestTopMigrate_）
   logNewestTopScheduled_();
   shopeeRemoveOldTabsOnce_();   // 舊的蝦皮貼上分頁刪一次（做過就直接回）
+  locRecentFlushScheduled_();   // 「最近儲位異動」佇列寫進文山地圖
   transferStageEnsureCheckbox_(null);   // 調撥單匯入的「確認匯入」勾選框不見了就補回來
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
   const h = Number(Utilities.formatDate(new Date(), tz, 'H'));
@@ -6656,10 +6693,13 @@ function testNewItemCreate_(){
 function syncMissingLocationRowsDaily_(){
   // 包鎖：會對「文山地圖」新增列，而 changeLocationBatch 也會寫同一份
   return withScriptLock_('syncMissingLocationRowsDaily_', function(){
-    const r = syncMissingLocationRows_({dryRun: false});
-    Logger.log('儲位主檔補列：' + JSON.stringify(r));
-    try{ r.預先建檔品名 = locPreNameFill_(); }catch(err){ r.預先建檔品名 = {ok:false, error: String(err)}; }
-    return r;
+    // 也要拿文山地圖專用鎖：改儲位現在不拿全域鎖了，兩邊不能同時改文山地圖（順序：全域 → 文山地圖）
+    return locWithLock_('syncMissingLocationRowsDaily_', function(){
+      const r = syncMissingLocationRows_({dryRun: false});
+      Logger.log('儲位主檔補列：' + JSON.stringify(r));
+      try{ r.預先建檔品名 = locPreNameFill_(); }catch(err){ r.預先建檔品名 = {ok:false, error: String(err)}; }
+      return r;
+    }, 120000);
   });
 }
 // 給API手動觸發的乾跑版本
@@ -7210,16 +7250,51 @@ function locRecentSheet_(){
   }
   return sh;
 }
-function locRecentLog_(results, opt){
-  const ok = results.filter(function(r){ return r && r.ok; });
-  if(!ok.length) return 0;
-  const sh = locRecentSheet_();
+// 「最近儲位異動」改成背景寫（2026-12-16）：實測一次要 5～15 秒（文山地圖很大，插列就要重算），
+// 原本在改儲位當下做，現場要多等、寫入鎖也多佔這麼久。改成先排進佇列（CacheService），
+// 每 5 分鐘的排程一次寫完（locRecentFlush_）。文山倉儲位本身的儲位、後端的儲位異動紀錄照樣當下寫好。
+const LOC_RECENT_QUEUE_KEY = 'locRecentQueueV1';
+function locRecentRows_(results, opt){
+  const ok = results.filter(function(r){ return r && r.ok && !r.unchanged; });
   const now = nowStamp_();
   const qty = (opt.qty === null || opt.qty === undefined) ? '' : opt.qty;
-  const rows = ok.map(function(r){
+  return ok.map(function(r){
     return [now, String(r.sku), r.baseName || '', r.from || '', r.to || '', r.updatedStamp || '', r.noteAfter || '',
             opt.staffName || '', qty, opt.kind || ''];
   });
+}
+function locRecentEnqueue_(results, opt){
+  const rows = locRecentRows_(results, opt);
+  if(!rows.length) return 0;
+  const cache = CacheService.getScriptCache();
+  let q = [];
+  try{ q = JSON.parse(cache.get(LOC_RECENT_QUEUE_KEY) || '[]'); }catch(e){ q = []; }
+  q = q.concat(rows);
+  const text = JSON.stringify(q);
+  // 快取一格上限 100KB：快滿了就當場寫掉（一般一天也到不了）
+  if(text.length > 90000){ locRecentWriteRows_(q); cache.remove(LOC_RECENT_QUEUE_KEY); return rows.length; }
+  cache.put(LOC_RECENT_QUEUE_KEY, text, 21600);
+  return rows.length;
+}
+// 佇列裡的一次寫進文山地圖（排程呼叫，拿文山地圖專用鎖）
+function locRecentFlush_(){
+  return locWithLock_('locRecentFlush_', function(){
+    const cache = CacheService.getScriptCache();
+    let q = [];
+    try{ q = JSON.parse(cache.get(LOC_RECENT_QUEUE_KEY) || '[]'); }catch(e){ q = []; }
+    if(!q.length) return 0;
+    const n = locRecentWriteRows_(q);
+    cache.remove(LOC_RECENT_QUEUE_KEY);
+    return n;
+  }, 30000);
+}
+// rows 照時間先後（舊→新）。寫的時候時間新的在最上面；同一個時間（同一批改的）照原本順序，第一件在上
+function locRecentWriteRows_(rowsOldToNew){
+  if(!rowsOldToNew.length) return 0;
+  const rows = rowsOldToNew.map(function(r, i){ return {r: r, i: i}; })
+    .sort(function(a, b){ const ta = String(a.r[0]), tb = String(b.r[0]); return ta < tb ? 1 : ta > tb ? -1 : a.i - b.i; })
+    .map(function(x){ return x.r; });
+  const sh = locRecentSheet_();
   sh.insertRowsAfter(1, rows.length);
   sh.getRange(2, 1, rows.length, LOCMAP_RECENT_HEADER.length).clearFormat();   // 插在表頭下面會沿用表頭的粗體
   sh.getRange(2, 1, rows.length, 2).setNumberFormat('@');   // 時間、品號鎖成文字（品號不能變科學記號）
@@ -7227,6 +7302,9 @@ function locRecentLog_(results, opt){
   const last = sh.getLastRow();
   if(last > LOCMAP_RECENT_MAX + 1) sh.deleteRows(LOCMAP_RECENT_MAX + 2, last - LOCMAP_RECENT_MAX - 1);
   return rows.length;
+}
+function locRecentFlushScheduled_(){
+  try{ locRecentFlush_(); }catch(err){ /* 鎖拿不到或寫失敗：留在佇列，下一輪再寫 */ }
 }
 
 function locLogRows_(results, opt){
@@ -7322,6 +7400,25 @@ function locPreNameFill_(){
   return {ok:true, filled: filled, waiting: pend.length - filled};
 }
 
+// 一次建好幾列（2026-12-16）：原本每件新品各自整欄重讀一次 A 欄（一萬七千列），6 件新品光建檔就 31～38 秒。
+// items: [{sku, name}] → {sku: 列號}。接在最後一個有品號的列後面，一次寫完。
+function appendLocRows_(sh, items){
+  const out = {};
+  if(!items.length) return out;
+  const last = sh.getLastRow();
+  const col = sh.getRange(2, LOCMAP_COL.sku, Math.max(last - 1, 1), 2).getValues();
+  let lastSkuRow = 1;
+  col.forEach(function(r, i){ if(String(r[0]||'').trim() || String(r[1]||'').trim()) lastSkuRow = i + 2; });
+  const start = lastSkuRow + 1;
+  const n = items.length;
+  sh.getRange(start, LOCMAP_COL.sku, n, 1).setNumberFormat('@');
+  sh.getRange(start, LOCMAP_COL.name, n, 1).setNumberFormat('@');
+  sh.getRange(start, LOCMAP_COL.sku, n, 2).setValues(items.map(function(it){ return [it.sku, it.name || '']; }));
+  items.forEach(function(it, i){ out[it.sku] = start + i; });
+  try{ locIndexCacheClear_(); }catch(err){}
+  return out;
+}
+
 function appendLocRow_(sh, sku, baseName){
   let lastSkuRow = 1;
   const last = sh.getLastRow();
@@ -7399,6 +7496,7 @@ function locChangeCore_(sh, skus, opt, body){
   const missing = uniq.filter(function(k){ return !idx[k]; });
   if(missing.length && create){
     const info = cacheInfoFor_(missing);
+    const toCreate = [];
     missing.forEach(function(sku){
       const c = info[sku];
       const preName = c ? null : locPreName_(body, sku);
@@ -7406,12 +7504,13 @@ function locChangeCore_(sh, skus, opt, body){
       if(!c){
         const bad = locPreSkuError_(sku);
         if(bad){ results[sku] = {ok:false, sku: sku, reason:'bad_pre_sku', error: bad}; return; }
-        idx[sku] = appendLocRow_(sh, sku, preName + LOC_PRE_NAME_MARK);
+        toCreate.push({sku: sku, name: preName + LOC_PRE_NAME_MARK});
       } else {
-        idx[sku] = appendLocRow_(sh, c.sku, (uniq.length === 1 && body.baseName) || c.baseName || '');
+        toCreate.push({sku: sku, name: (uniq.length === 1 && body.baseName) || c.baseName || ''});
       }
-      created[sku] = true;
     });
+    const rows = appendLocRows_(sh, toCreate);   // 幾件新品都一次建
+    toCreate.forEach(function(it){ idx[it.sku] = rows[it.sku]; created[it.sku] = true; });
   }
   mark('建檔');
 
@@ -7521,7 +7620,7 @@ function locChangeCore_(sh, skus, opt, body){
   const changed = list.filter(function(r){ return r.ok && !r.unchanged; });   // 沒變的不記紀錄
   const logged = locLogRows_(changed, opt);
   let after = {};
-  try{ after.recent = locRecentLog_(changed, opt); }
+  try{ after.recent = locRecentEnqueue_(changed, opt); }
   catch(err){ after.recentError = String(err); try{ appendSysLog_('最近儲位異動寫入失敗', '', '', String(err)); }catch(e){} }
   after.top = {moved: moved, alreadyOnTop: skippedMove};
   mark('紀錄');
@@ -11075,14 +11174,15 @@ function parseShopeeMediaValues_(values){
 // 蝦皮匯入不拿全域寫入鎖（2026-12-10）：它只寫另一份檔案（貨號對應選項），跟訂單、揀貨、儲位無關，
 // 但一個檔實測要寫 35～52 秒。拿全域鎖的那幾分鐘，揀貨、完成出貨全部排隊（系統紀錄：等 11～24 秒），
 // APP 這邊 40 秒等不到回應就顯示「更新失敗」——其實後端都寫完了。
-// 改用文件鎖（getDocumentLock，跟 withScriptLock_ 的 script lock 是不同的兩把鎖），只擋「兩個匯入同時跑」。
+// 只擋「兩個匯入同時跑」（原本用文件鎖，2026-12-16 讓給改儲位，改用「進行中」標記）。
 function shopeeImportLocked_(body){
-  const lock = (LockService.getDocumentLock && LockService.getDocumentLock()) || null;
-  if(lock && !lock.tryLock(5000)){
-    return {ok:false, error:'另一個蝦皮檔還在寫入，等它寫完再按一次確認（已經寫進去的不會重複）'};
-  }
+  // 文件鎖讓給改儲位（2026-12-16）。蝦皮匯入很少、通常一個人在做，用「進行中」標記擋兩個匯入同時寫就夠了。
+  const cache = CacheService.getScriptCache();
+  const KEY = 'shopeeImportBusyV1';
+  if(cache.get(KEY)) return {ok:false, error:'另一個蝦皮檔還在寫入，等它寫完再按一次確認（已經寫進去的不會重複）'};
+  cache.put(KEY, String(Date.now()), 600);
   try{ return shopeeApplyFile_(body, false); }
-  finally{ if(lock){ try{ lock.releaseLock(); }catch(e){} } }
+  finally{ try{ cache.remove(KEY); }catch(e){} }
 }
 
 // 一個檔案一次呼叫。dryRun＝只算會怎麼變，不寫入（APP 先預覽給人看）。

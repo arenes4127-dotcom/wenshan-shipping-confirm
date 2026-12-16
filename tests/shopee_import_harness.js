@@ -131,17 +131,17 @@ const realMedia2 = JSON.parse(JSON.stringify(realMedia)); realMedia2[7][4] = 'ht
 r = X.shopeeApplyFile_({name: 'm2.xlsx', values: realMedia2}, true);
 ck(r.imageUpdated === 0, '已經有圖的不會被主商品圖蓋掉', r);
 
-console.log('\n【確認更新不拿全域寫入鎖】一個檔要寫 35～50 秒，拿全域鎖時揀貨、出貨全部排隊');
+console.log('\n【確認更新不拿鎖】一個檔要寫 35～50 秒；全域鎖給揀貨出貨、文件鎖給改儲位，匯入用「進行中」標記');
 ck(X.NO_LOCK_ACTIONS.shopeeImport === 1, 'shopeeImport 不走全域鎖');
 LOCKS.script = 0; LOCKS.doc = 0; LOCKS.released = 0;
 let out = X.doPost({postData: {contents: JSON.stringify({action: 'shopeeImport', name: 'm2.xlsx', values: realMedia})}});
 let body = JSON.parse(out);
-ck(body.ok && LOCKS.script === 0 && LOCKS.doc === 1 && LOCKS.released === 1, '改用文件鎖、用完有放掉（全域鎖 ' + LOCKS.script + ' 次、文件鎖 ' + LOCKS.doc + ' 次）', body);
-LOCKS.docBusy = true;
+ck(body.ok && LOCKS.script === 0 && LOCKS.doc === 0 && !CACHE['shopeeImportBusyV1'], '全域鎖、文件鎖都不拿（文件鎖讓給改儲位），「進行中」標記用完有清掉', {LOCKS, body});
+CACHE['shopeeImportBusyV1'] = String(Date.now());   // 另一個匯入正在寫
 out = X.doPost({postData: {contents: JSON.stringify({action: 'shopeeImport', name: 'm2.xlsx', values: realMedia})}});
 body = JSON.parse(out);
 ck(!body.ok && /另一個蝦皮檔還在寫入/.test(body.error), '另一個匯入還在跑：明講請等它寫完', body);
-LOCKS.docBusy = false;
+delete CACHE['shopeeImportBusyV1'];
 
 console.log('\n【舊的蝦皮貼上分頁刪一次】');
 ['蝦皮資料更新', '蝦皮資料更新-銷售資料', '蝦皮資料更新-圖片資料', '「蝦皮資料更新-圖片資料」的副本', '訂單', '價格快照'].forEach(n => { BACKEND[n] = makeSheet(n, [['x']]); });

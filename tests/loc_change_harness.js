@@ -33,11 +33,13 @@ const CACHE = {};
 const SHEETS = {}, MAP = {};
 const BACKEND = { getSheetByName: n => SHEETS[n] || null, getSheets: () => Object.values(SHEETS), insertSheet: n => (SHEETS[n] = makeSheet(n, [])), getSpreadsheetTimeZone: () => 'Asia/Taipei' };
 const LOCMAP = { getSheetByName: n => MAP[n] || null, getSheets: () => Object.values(MAP), insertSheet: n => (MAP[n] = makeSheet(n, [])) };
+const LOCKN = {script: 0, doc: 0};
 const sandbox = { console, Logger: {log(){}}, Date,
   Utilities: { formatDate: (d, tz, f) => f === 'yyMMdd' ? '261207' : f === 'yyyy/MM/dd' ? '2026/12/07' : '2026/12/07 10:00:00', sleep(){} },
   CacheService: { getScriptCache: () => ({ get: k => CACHE[k] || null, put: (k, v) => { CACHE[k] = v; }, remove: k => { delete CACHE[k]; }, removeAll: ks => ks.forEach(k => delete CACHE[k]),
     getAll: ks => { const o = {}; ks.forEach(k => { if(CACHE[k] !== undefined) o[k] = CACHE[k]; }); return o; }, putAll: o => Object.assign(CACHE, o) }) },
-  LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock(){} }) },
+  LockService: { getScriptLock: () => { LOCKN.script++; return { tryLock: () => true, releaseLock(){} }; },
+                 getDocumentLock: () => { LOCKN.doc++; return { tryLock: () => true, releaseLock(){} }; } },
   PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty(){} }) },
   ScriptApp: { getProjectTriggers: () => [] }, ContentService: {}, HtmlService: {}, DriveApp: {},
   SpreadsheetApp: { getActiveSpreadsheet: () => BACKEND, openById: id => id === '1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4' ? LOCMAP : BACKEND, flush(){} },
@@ -45,7 +47,7 @@ const sandbox = { console, Logger: {log(){}}, Date,
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(process.argv[2], 'utf8')
-  + "\n;globalThis.__x = {changeLocation, changeLocationBatch, parseLocList_, removeLocFromCell_, mergeLocNote_, buildLocNote_, validateLocBody_, SHEET_LOCLOG, LOCLOG_HEADER, HEADER_LABELS, locIndexCacheClear_, locIndexCacheGet_, locIndex_, getLocMapSheet_, LOCMAP_RECENT_TAB, LOCMAP_RECENT_MAX, locPreNameFill_, LOC_PRE_NAME_MARK};\n",
+  + "\n;globalThis.__x = {changeLocation, changeLocationBatch, parseLocList_, removeLocFromCell_, mergeLocNote_, buildLocNote_, validateLocBody_, SHEET_LOCLOG, LOCLOG_HEADER, HEADER_LABELS, locIndexCacheClear_, locIndexCacheGet_, locIndex_, getLocMapSheet_, LOCMAP_RECENT_TAB, LOCMAP_RECENT_MAX, locPreNameFill_, LOC_PRE_NAME_MARK, locRecentFlush_, locWithLock_, NO_LOCK_ACTIONS};\n",
   sandbox, {filename: 'Code.gs'});
 const X = sandbox.__x;
 let fail = 0;
@@ -60,6 +62,7 @@ function reset(){
     row('S3', '襪子', 'C01-1', '')]);
   delete SHEETS[X.SHEET_LOCLOG];
   delete MAP[X.LOCMAP_RECENT_TAB];
+  delete CACHE['locRecentQueueV1'];
   X.locIndexCacheClear_();
 }
 const map = () => MAP[' 文山倉儲位']._rows;
@@ -115,11 +118,13 @@ ck('改 S3：成功', r.ok, r);
 ck('S3 搬到第 2 列（表頭下面），其他照原本順序往下', map()[0][1] === '品名' && map()[1][0] === 'S3' && map()[2][0] === '2076212T16027I' && map()[3][0] === '2076212R6001F', map().map(x => x[0]));
 let idx = X.locIndexCacheGet_();
 ck('索引快取跟著修正（不用重建）：S3→2、原本 2、3 列的往下一列', idx && idx['S3'] === 2 && idx['2076212T16027I'] === 3 && idx['2076212R6001F'] === 4, idx);
+X.locRecentFlush_();   // 最近儲位異動改成背景寫：模擬每 5 分鐘的排程寫一次
 let rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
 ck('「最近儲位異動」分頁自動建好、第 1 列是表頭', rec[0][1] === '品號' && rec[0][4] === '新儲位', rec[0]);
 ck('最近一筆在第 2 列：S3 C01-1 → C02-2、人員、更新', rec[1][1] === 'S3' && rec[1][3] === 'C01-1' && rec[1][4] === 'C02-2' && rec[1][7] === '杜振弘' && rec[1][5] === '261207振', rec[1]);
 r = X.changeLocation(Object.assign({sku: '2076212R6001F', toLocation: 'B01-9', mode: 'replace', qty: 3}, base));
 ck('再改另一件：它變第 2 列、S3 往下一列', map()[1][0] === '2076212R6001F' && map()[2][0] === 'S3' && map()[3][0] === '2076212T16027I', map().map(x => x[0]));
+X.locRecentFlush_();   // 最近儲位異動改成背景寫：模擬每 5 分鐘的排程寫一次
 rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
 ck('最近儲位異動：新的在最上面（2076212R6001F），上一筆往下', rec[1][1] === '2076212R6001F' && rec[2][1] === 'S3' && rec[1][8] === 3, rec.slice(1, 3));
 idx = X.locIndexCacheGet_();
@@ -136,6 +141,7 @@ ck('批次兩件：照原本順序 2076212T16027I 第 2 列、S3 第 3 列、沒
 ck('兩件都寫對儲位', map()[1][2] === 'D02-1' && map()[2][2] === 'D02-1' && map()[3][2] === 'B01-2上', map().map(x => x[2]));
 idx = X.locIndexCacheGet_();
 ck('批次後索引快取正確', idx['2076212T16027I'] === 2 && idx['S3'] === 3 && idx['2076212R6001F'] === 4, idx);
+X.locRecentFlush_();   // 最近儲位異動改成背景寫：模擬每 5 分鐘的排程寫一次
 rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
 ck('最近儲位異動：兩筆，批次順序（S3 在上）', rec.length === 3 && rec[1][1] === 'S3' && rec[2][1] === '2076212T16027I', rec.map(x => x[1]));
 
@@ -145,7 +151,7 @@ function bigMap(){
   for(let i = 0; i < 300; i++) rows.push(row('OTHER' + String(i).padStart(4, '0'), '別的', 'Z01-1', ''));
   for(let i = 0; i < 20; i++) rows.splice(150 + i, 0, row('2076252I75002' + String.fromCharCode(65 + i), '男款雪花手套', 'C06-2', ''));   // 第 151～170 列：同款連在一起
   MAP[' 文山倉儲位'] = makeSheet(' 文山倉儲位', rows);
-  delete SHEETS[X.SHEET_LOCLOG]; delete MAP[X.LOCMAP_RECENT_TAB]; X.locIndexCacheClear_();
+  delete SHEETS[X.SHEET_LOCLOG]; delete MAP[X.LOCMAP_RECENT_TAB]; delete CACHE['locRecentQueueV1']; X.locIndexCacheClear_();
   X.locIndex_(X.getLocMapSheet_());
 }
 bigMap();
@@ -206,6 +212,7 @@ console.log('\n【最近儲位異動只留最近的】');
 reset();
 MAP[X.LOCMAP_RECENT_TAB] = makeSheet(X.LOCMAP_RECENT_TAB, [['時間', '品號']].concat(Array.from({length: X.LOCMAP_RECENT_MAX}, (_, i) => ['舊', 'OLD' + i])));
 r = X.changeLocation(Object.assign({sku: 'S3', toLocation: 'C09-9', mode: 'replace'}, base));
+X.locRecentFlush_();   // 最近儲位異動改成背景寫：模擬每 5 分鐘的排程寫一次
 rec = MAP[X.LOCMAP_RECENT_TAB]._rows;
 ck('超過上限：最舊的刪掉、總數維持上限＋表頭', rec.length === X.LOCMAP_RECENT_MAX + 1 && rec[1][1] === 'S3' && rec[rec.length - 1][1] === 'OLD' + (X.LOCMAP_RECENT_MAX - 2), [rec.length, rec[rec.length - 1]]);
 
@@ -232,6 +239,23 @@ ck('有的補上、沒有的繼續等', fr.ok && fr.filled === 1 && fr.waiting =
 ck('AM 品名換成庫存表的正式品名', bySku('107620FB126AM')[1] === 'KSHIDA 男薄款單層防風抗水衝鋒衣 彩藍/M', bySku('107620FB126AM')[1]);
 ck('AL 還掛著（預先建檔），看得出來還沒進主檔', bySku('107620FB126AL')[1] === X.LOC_PRE_NAME_MARK);
 ck('儲位沒被動到', bySku('107620FB126AM')[2] === 'C07-1');
+
+console.log('\n【改儲位不佔全域寫入鎖】2026-12-14～16：改儲位每次佔全域鎖 12～52 秒，揀貨／出貨在後面排隊');
+ck('changeLocation／changeLocationBatch 不走全域鎖', X.NO_LOCK_ACTIONS.changeLocation === 1 && X.NO_LOCK_ACTIONS.changeLocationBatch === 1);
+reset();
+LOCKN.script = 0; LOCKN.doc = 0;
+r = X.locWithLock_('doPost:changeLocation', () => X.changeLocation(Object.assign({sku: 'S3', toLocation: 'C09-9', mode: 'replace'}, base)));
+ck('改儲位拿的是文山地圖專用鎖（文件鎖），全域鎖一次都沒拿', r.ok && LOCKN.doc === 1 && LOCKN.script === 0, LOCKN);
+ck('改儲位當下不寫「最近儲位異動」（先排隊）', !MAP[X.LOCMAP_RECENT_TAB] || MAP[X.LOCMAP_RECENT_TAB]._rows.length <= 1);
+ck('排程寫入後就看得到', X.locRecentFlush_() === 1 && MAP[X.LOCMAP_RECENT_TAB]._rows[1][1] === 'S3');
+ck('佇列寫完就清空，再跑一次不重複寫', X.locRecentFlush_() === 0 && MAP[X.LOCMAP_RECENT_TAB]._rows.filter(x => x[1] === 'S3').length === 1);
+console.log('\n【新品一次建好幾列】原本每件新品各自整欄重讀一次（6 件新品光建檔 31～38 秒）');
+reset();
+SH && (MAP[' 文山倉儲位']._reads = 0);
+r = X.changeLocationBatch(Object.assign({skus: ['107620FB126AM', '107620FB126AL', '107620FB126AXL'], toLocation: 'C07-1', mode: 'replace', createIfMissing: true,
+  preItems: {'107620FB126AM': '', '107620FB126AL': '', '107620FB126AXL': ''}}, base));
+ck('三件新品都建好、儲位 C07-1', r.ok && r.okCount === 3 && ['107620FB126AM', '107620FB126AL', '107620FB126AXL'].every(k => bySku(k) && bySku(k)[2] === 'C07-1'), r.results);
+ck('建檔只整欄讀一次（不是每件一次）', MAP[' 文山倉儲位']._reads <= 4, MAP[' 文山倉儲位']._reads);
 
 console.log(fail ? '\n有 ' + fail + ' 項失敗' : '\n儲位異動全部通過');
 process.exit(fail ? 1 : 0);
