@@ -100,11 +100,14 @@ const UrlFetchApp = { fetch: (url, opt) => {
   return resp(500, 'unexpected ' + url);
 } };
 let NOW = '2026/12/17 10:00:00';
+let CLOCK = '10:00';   // 營業時間判斷用的「現在幾點」
 let lockOk = true;
 const sandbox = {
   console, Logger: { log(){} },
   DriveApp: { getFileById: () => ({ getLastUpdated: () => new Date() }) },
-  Utilities: { formatDate: (d, tz, fmt) => fmt === 'yyyy/MM/dd' ? NOW.slice(0, 10) : fmt === 'H' ? '12' : NOW,
+  Utilities: { formatDate: (d, tz, fmt) => fmt === 'yyyy/MM/dd' ? NOW.slice(0, 10) : fmt === 'H' ? '12' : fmt === 'HH:mm' ? CLOCK : NOW,
+    getUuid: () => require('crypto').randomUUID(),
+    computeHmacSha256Signature: (msg, key) => Array.from(require('crypto').createHmac('sha256', key).update(msg).digest()).map(b => b > 127 ? b - 256 : b),
     DigestAlgorithm: { MD5: 'md5' }, Charset: { UTF_8: 'utf8' },
     computeDigest: (alg, str) => Array.from(require('crypto').createHash('md5').update(str, 'utf8').digest()).map(b => b > 127 ? b - 256 : b) },
   ScriptApp: { getOAuthToken: () => 'tok', getScriptId: () => 'SCRIPT1', getProjectTriggers: () => TRIGGERS, deleteTrigger: t => { TRIGGERS.splice(TRIGGERS.indexOf(t), 1); },
@@ -120,7 +123,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], 'utf8')
   + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_, syncCatalog_, setupCatalog, catalogDownload_, catalogInfo_, bucketOf_,"
-  + " resetMemo: () => { _bucketMemo_ = {}; }, selfUpdate_, setupAutoUpdate, backendInfo_, POS_BACKEND_VERSION,"
+  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, selfUpdate_, setupAutoUpdate, backendInfo_, POS_BACKEND_VERSION,"
   + " ERP_SOURCE_ID, SHIP_BACKEND_ID, SHEET_SALES};\n";
 vm.runInContext(src, sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -188,16 +191,42 @@ ck('字串型特惠價', by['SKU-D'].price === 88, by['SKU-D']);
 ck('一次最多 30 個', X.posLookup_({ codes: Array.from({ length: 31 }, (_, i) => 'K' + i) }).ok === false);
 ck('第二次查走快取（快取裡有品號）', Object.keys(CACHE).some(k => k === 'item3_0_i_SKU-A'));
 
+console.log('\n【顧客查價：店內動態 QR】');
+let rr = X.publicPriceLookup_({ code: '4710000000017' });
+ck('沒掃 QR 不能查', rr.ok === false && rr.needEntry === true, rr);
+const st = X.settings_();
+ck('系統設定分頁自動建好、產生 QR 螢幕金鑰', !!MINE['系統設定'] && /^[0-9A-F]{8}$/.test(st['QR螢幕金鑰']) && st['營業時間'] === '09:00-22:00', st);
+ck('QR 螢幕金鑰不對拿不到入場碼', X.qrEntry_({ key: 'WRONG' }).badKey === true);
+const qe = X.qrEntry_({ key: st['QR螢幕金鑰'].toLowerCase() });
+ck('金鑰對（大小寫不拘）就拿到入場碼', qe.ok && /^[0-9a-f]{12}$/.test(qe.code) && qe.windowSec === 300 && qe.open === true, qe);
+ck('亂打的入場碼換不到通行證', X.publicEnter_({ e: 'abcdefabcdef' }).needEntry === true);
+const en = X.publicEnter_({ e: qe.code });
+ck('入場碼換到通行證、約 2 小時', en.ok && /^\d+\.[0-9a-f]{24}$/.test(en.session) && Math.abs(en.expiresAt - Date.now() - 2 * 3600e3) < 5000, en);
+const SESS = en.session;
+ck('竄改過的通行證不能用', X.publicPriceLookup_({ session: SESS.replace(/^\d+/, String(Date.now() + 9e9)), code: '4710000000017' }).needEntry === true);
+ck('過期的通行證不能用', (() => { const exp = Date.now() - 1000; const sig = require('crypto').createHmac('sha256', '').update('x').digest('hex'); return X.publicPriceLookup_({ session: exp + '.' + sig.slice(0, 24), code: 'x' }).needEntry === true; })());
+CLOCK = '21:00';
+const en2 = X.publicEnter_({ e: X.qrEntry_({ key: st['QR螢幕金鑰'] }).code });
+ck('快打烊時掃：通行證只到打烊（21:00 掃 → 1 小時）', en2.ok && Math.abs(en2.expiresAt - Date.now() - 3600e3) < 5000, en2);
+CLOCK = '22:30';
+ck('打烊後不能換通行證', X.publicEnter_({ e: qe.code }).closed === true);
+ck('打烊後拿著通行證也不能查', X.publicPriceLookup_({ session: SESS, code: '4710000000017' }).closed === true);
+ck('打烊後 QR 螢幕會知道是打烊', X.qrEntry_({ key: st['QR螢幕金鑰'] }).open === false);
+CLOCK = '10:00';
+(() => { const sig = SESS.split('.')[1]; CACHE['sessN_' + sig] = '300';
+  ck('一張通行證查太多次（300）就要重掃', X.publicPriceLookup_({ session: SESS, code: '4710000000017' }).needEntry === true);
+  delete CACHE['sessN_' + sig]; })();
+
 console.log('\n【顧客查價】');
-r = X.publicPriceLookup_({ code: '4710000000017' });
+r = X.publicPriceLookup_({ session: SESS, code: '4710000000017' });
 ck('查得到', r.ok && r.found, r);
 ck('顧客看到的是蝦皮最低價', r.item.price === 259, r.item);
 ck('有規格圖用規格圖', /imgSpec$/.test(r.item.image), r.item.image);
 ck('只回顧客該看的欄位（沒有賣場、ERP、庫存）', Object.keys(r.item).sort().join(',') === 'image,name,price,sku,spec', Object.keys(r.item));
-r = X.publicPriceLookup_({ code: 'SKU-B' });
+r = X.publicPriceLookup_({ session: SESS, code: 'SKU-B' });
 ck('蝦皮沒上架的顯示 ERP 價', r.item.price === 990, r.item);
-ck('查不到回 found:false', (r = X.publicPriceLookup_({ code: 'NOPE' })).ok === true && r.found === false, r);
-ck('空字串回錯誤', X.publicPriceLookup_({ code: '' }).ok === false);
+ck('查不到回 found:false', (r = X.publicPriceLookup_({ session: SESS, code: 'NOPE' })).ok === true && r.found === false, r);
+ck('空字串回錯誤', X.publicPriceLookup_({ session: SESS, code: '' }).ok === false);
 
 console.log('\n【結帳】');
 const sale = {
@@ -299,7 +328,7 @@ const a1 = strip(live), a2 = strip(viaCat);
 ck('主檔查到的結果跟即時查外部表一模一樣（品號、品名、規格、價格、來源、ERP價）', JSON.stringify(a1) === JSON.stringify(a2), a1.map((x, i) => x === a2[i] ? 'same' : x + ' ≠ ' + a2[i]));
 ck('主檔查價的賣場一樣（主檔統一用標準賣場名稱）', viaCat.items.map(x => x.shop || '').join() === 'ODM,秀山莊,XLAND,秀山莊,,,,,,秀山莊,秀山莊', viaCat.items.map(x => x.shop));
 ck('回傳主檔版本號', viaCat.catalogVersion === X.catalogInfo_().version);
-r = X.publicPriceLookup_({ code: '4710000000017' });
+r = X.publicPriceLookup_({ session: SESS, code: '4710000000017' });
 ck('顧客查價走主檔：價格、圖片', r.found && r.item.price === 259 && /imgSpec$/.test(r.item.image), r.item);
 Object.keys(CACHE).forEach(k => delete CACHE[k]); X.resetMemo();
 ck('快取被清掉也查得到（改讀自己的分頁一列）', X.posLookup_({ codes: ['ZZ-777'] }).items[0].price === 999);
@@ -373,12 +402,12 @@ r = X.backendInfo_();
 ck('backendInfo：版本、兩個排程都在', r.version === X.POS_BACKEND_VERSION && r.autoUpdate && r.catalogSync, r);
 
 console.log('\n【入口】');
-let out = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'publicPriceLookup', code: 'SKU-D' }) } }));
+let out = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'publicPriceLookup', session: SESS, code: 'SKU-D' }) } }));
 ck('doPost 查價', out.ok && out.found && out.item.price === 88, out);
 lockOk = false;
 out = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'posCheckout', sale: Object.assign({}, sale, { receiptNo: 'P20261218-090000-ZZ' }) }) } }));
 ck('搶不到鎖回 JSON 錯誤、不寫', out.ok === false && /忙碌/.test(out.error) && sh.getLastRow() === 4, out);
-out = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'publicPriceLookup', code: 'SKU-B' }) } }));
+out = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'publicPriceLookup', session: SESS, code: 'SKU-B' }) } }));
 ck('查價不拿鎖（鎖被佔也查得到）', out.ok && out.found, out);
 lockOk = true;
 ck('壞掉的請求回 JSON 錯誤', JSON.parse(X.doPost({ postData: { contents: '{bad' } })).ok === false);
