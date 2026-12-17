@@ -26,7 +26,7 @@
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.3';
+const POS_BACKEND_VERSION = '2026-12-17.5';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -67,7 +67,7 @@ const MAX_ITEMS = 200;
 const LOOKUP_MAX = 30;
 const CODE_CACHE_TTL = 21600;     // 條碼→品號 6 小時
 const ITEM_CACHE_TTL = 300;       // 品名／價格 5 分鐘：ERP 改價最慢 5 分鐘生效
-const LOCK_WAIT_MS = 20000;
+const LOCK_WAIT_MS = 30000;
 
 // ================= 入口 =================
 function doGet(e){
@@ -91,6 +91,11 @@ function doPost(e){
         case 'posDaySummary': return posDaySummary_(body);
         case 'shopeeImport': return shopeeImport_(body);
         case 'shopeeStatus': return shopeeStatus_(body);
+        case 'catalogInfo': return catalogInfo_();
+        case 'catalog': return catalogDownload_();
+        case 'syncCatalog': return syncCatalog_();
+        case 'selfUpdate': return selfUpdate_({by: 'POS 按鈕'});
+        case 'backendInfo': return backendInfo_();
         case '__versioncheck__': return {ok: true, version: POS_BACKEND_VERSION};
         default: return {ok: false, error: 'unknown action: ' + body.action};
       }
@@ -380,6 +385,8 @@ function lookupCore_(codes, withImage){
   });
   if(!list.length) return {ok: false, error: '請提供條碼或品號'};
   if(list.length > LOOKUP_MAX) return {ok: false, error: '一次最多查 ' + LOOKUP_MAX + ' 個'};
+  // 商品主檔建好了就查主檔（快）；還沒建（剛安裝、還沒執行 setupCatalog）才走原本的即時查外部表
+  if(catalogVersion_()) return catalogLookupCore_(list, withImage);
 
   const skuOf = resolveCodes_(list);
   const cache = CacheService.getScriptCache();
@@ -420,9 +427,9 @@ function lookupCore_(codes, withImage){
   })};
 }
 
-// 收銀台：蝦皮價（各賣場）＋ERP 價都給，畫面上標出跟 COSMOS 不一樣、要改價的品項。
+// 收銀台：蝦皮價（各賣場）＋ERP 價都給，畫面上標出跟 COSMOS 不一樣、要改價的品項；附規格縮圖。
 function posLookup_(body){
-  return lookupCore_((body && body.codes) || [], false);
+  return lookupCore_((body && body.codes) || [], true);
 }
 
 // 顧客自助查價（公開頁面）：只回品名、規格、售價、圖。沒有庫存、儲位、成本、賣場資訊。
@@ -656,12 +663,28 @@ function shopeeImport_(body){
   props.setProperty('shopeeLastImport', now.slice(0, 16));
   props.setProperty('shopeeImport_' + shopId, now.slice(0, 16));
 
+  // 主檔裡這幾個貨號的蝦皮價直接改掉，不用等下一次同步
+  let catalogPatched = false;
+  try{
+    const patchRows = [];
+    recs.forEach(function(r){
+      if(!Array.isArray(r)) return;
+      const sku = String(r[0] || '').trim(), p = normPrice_(r[5]);
+      if(sku && p !== '' && Number(p) > 0) patchRows.push({sku: sku, price: Number(p), name: String(r[2] || ''), spec: String(r[4] || '')});
+    });
+    // 同檔重複貨號取低的
+    const low = {};
+    patchRows.forEach(function(x){ if(!low[x.sku] || x.price < low[x.sku].price) low[x.sku] = x; });
+    catalogPatched = patchCatalogShopee_(shopId, Object.keys(low).map(function(k){ return low[k]; }));
+  }catch(err){ catalogPatched = false; }
+
   let log = ss.getSheetByName(SHEET_IMPORT_LOG);
   if(!log){ log = ss.insertSheet(SHEET_IMPORT_LOG); log.appendRow(IMPORT_LOG_HEADER); try{ log.setFrozenRows(1); }catch(e){} }
   log.appendRow([now, by, "'" + shopId, shopName_(shopId), fileName, recs.length, added, updated, priceChanged, unchanged]);
 
   return {ok: true, shopId: shopId, shop: shopName_(shopId), rows: recs.length, added: added, updated: updated,
-          priceChanged: priceChanged, unchanged: unchanged, skipped: skipped, samples: samples, total: data.length, at: now};
+          priceChanged: priceChanged, unchanged: unchanged, skipped: skipped, samples: samples, total: data.length, at: now,
+          catalogPatched: catalogPatched, catalogVersion: catalogVersion_()};
 }
 
 // 各賣場目前的蝦皮價格資料：POS 匯入的筆數與時間、每週那份表的時間、要不要密碼。
@@ -675,6 +698,485 @@ function shopeeStatus_(body){
   });
   return {ok: true, shops: shops, weeklyAt: weeklyUpdatedAt_(), needPin: !!props.getProperty('IMPORT_PIN'),
           rule: SHOPEE_SHOP_PRIORITY.length ? '優先賣場：' + SHOPEE_SHOP_PRIORITY.join('→') : '多賣場取最低價'};
+}
+
+// ================= 商品主檔（鏡射）=================
+// 2026-12-17 實測：直接去外部大表搜尋，第一次查一個商品要 8～9 秒（蝦皮表 7 萬列、ERP 3 萬列、圖片 4.5 萬列，
+// 每次都要各打開、各搜尋一次）。改成：
+//   1. 定時同步（營業時間每小時一次，也可以手動按）把需要的欄位整份讀一次，合併成一份「商品主檔」，
+//      分成 CATALOG_BUCKETS 桶，存在 POS 自己的「商品主檔(快取)」分頁，同時放進 CacheService。
+//   2. 查價只讀「那一個貨號所在的那一桶」：快取有就幾十毫秒，沒有就讀自己分頁的一列。
+//   3. 收銀台把整份主檔下載到機器上（版本有變才下載），掃描直接在本機查，幾乎即時、斷線也能查。
+//   4. POS「蝦皮資料」匯入後，直接改主檔裡那幾個貨號，不用等下一次同步，馬上生效。
+//
+// 一個貨號在主檔裡是：[品名, 規格, 定價, 特惠價, 圖片ID, [[賣場, 價格, 來源], ...]]
+//   賣場＝賣場ID（每週表沒有賣場ID時用賣場名稱）；來源 'w'＝每週那份表、'p'＝POS 匯入
+// 條碼對照：條碼（11／12／13／14 碼各種寫法都展開）→ 貨號
+const CATALOG_BUCKETS = 512;
+const SHEET_CATALOG = '商品主檔(快取)';
+const CATALOG_CHUNK = 40000;              // 試算表一格最多 5 萬字，切小一點
+const CATALOG_CACHE_TTL = 21600;          // 6 小時（CacheService 上限）；每小時同步會重放
+const CATALOG_SYNC_HOURS = [7, 22];       // 排程只在 7:00～22:59 跑
+
+function bucketOf_(s){
+  let h = 5381;
+  const t = String(s);
+  for(let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0;
+  return (h >>> 0) % CATALOG_BUCKETS;
+}
+function catalogVersion_(){
+  try{ return PropertiesService.getScriptProperties().getProperty('catalogVersion') || ''; }catch(e){ return ''; }
+}
+
+// ---- 1. 從外部來源整份讀進來（只讀）----
+function readExternalCatalog_(){
+  const items = {}, codes = {};
+  const t0 = Date.now(), stat = {};
+  // ERP
+  const erp = openById_(ERP_SOURCE_ID).getSheetByName(ERP_TAB);
+  if(!erp) throw new Error('找不到 ERP「' + ERP_TAB + '」分頁');
+  const ec = erpColumns_(erp);
+  const elast = erp.getLastRow();
+  if(elast >= ERP_FIRST_ROW){
+    const w = Math.max(ec.sku, ec.name, ec.spec, ec.list, ec.special);
+    erp.getRange(ERP_FIRST_ROW, 1, elast - ERP_FIRST_ROW + 1, w).getValues().forEach(function(v){
+      const sku = String(v[ec.sku - 1] || '').trim();
+      if(!sku || items[sku]) return;
+      items[sku] = [String(v[ec.name - 1] || '').trim(), String(v[ec.spec - 1] || '').trim(),
+                    normPrice_(v[ec.list - 1]), normPrice_(v[ec.special - 1]), '', []];
+    });
+  }
+  stat.erp = Object.keys(items).length;
+  const ship = openById_(SHIP_BACKEND_ID);
+  // 品名補充：ERP 還沒有的新貨
+  const np = ship.getSheetByName(TAB_NAME_PATCH);
+  if(np && np.getLastRow() >= 2){
+    np.getRange(2, 1, np.getLastRow() - 1, 3).getValues().forEach(function(v){
+      const sku = String(v[0] || '').trim();
+      if(sku && !items[sku]) items[sku] = [String(v[1] || '').trim(), String(v[2] || '').trim(), '', '', '', []];
+    });
+  }
+  // 每週蝦皮表：同賣場同貨號取低的
+  const sp = openById_(SHOPEE_SOURCE_ID).getSheetByName(SHOPEE_TAB);
+  if(sp && sp.getLastRow() >= 2){
+    const sc = shopeeColumns_(sp);
+    const w = Math.max(sc['賣場ID'], sc['賣場名稱'], sc['商品名稱'], sc['商品規格名稱'], sc['商品選項貨號'], sc['價格']);
+    let n = 0;
+    sp.getRange(2, 1, sp.getLastRow() - 1, w).getValues().forEach(function(v){
+      const g = function(h){ return sc[h] ? v[sc[h] - 1] : ''; };
+      const sku = String(g('商品選項貨號') || '').trim();
+      if(!sku) return;
+      const p = normPrice_(g('價格'));
+      if(p === '' || !(Number(p) > 0)) return;
+      const key = String(g('賣場ID') || '').trim() || String(g('賣場名稱') || '').trim();
+      let it = items[sku];
+      if(!it) it = items[sku] = [String(g('商品名稱') || '').trim(), String(g('商品規格名稱') || '').trim(), '', '', '', []];
+      const ex = it[5].find(function(x){ return x[0] === key; });
+      if(ex){ if(Number(p) < ex[1]) ex[1] = Number(p); }
+      else { it[5].push([key, Number(p), 'w']); n++; }
+    });
+    stat.weekly = n;
+  }
+  // 商品圖：有規格圖用規格圖
+  const im = ship.getSheetByName(TAB_IMAGE);
+  if(im && im.getLastRow() >= 2){
+    im.getRange(2, 1, im.getLastRow() - 1, 3).getValues().forEach(function(v){
+      const it = items[String(v[0] || '').trim()];
+      if(it && !it[4]) it[4] = String(v[2] || '').trim() || String(v[1] || '').trim();
+    });
+  }
+  // 條碼：條碼轉品號（B 品號 C 條碼）優先，條碼補充（A 條碼 B 品號）補沒有的
+  const addCode = function(code, sku){
+    barcodeVariants_(code).forEach(function(v){ if(v !== sku && !codes[v]) codes[v] = sku; });
+  };
+  const bc = ship.getSheetByName(TAB_BARCODE);
+  if(bc && bc.getLastRow() >= 2){
+    bc.getRange(2, 2, bc.getLastRow() - 1, 2).getValues().forEach(function(v){
+      const sku = String(v[0] || '').trim(), code = String(v[1] || '').trim();
+      if(sku && code) addCode(code, sku);
+    });
+  }
+  const bp = ship.getSheetByName(TAB_BARCODE_PATCH);
+  if(bp && bp.getLastRow() >= 2){
+    bp.getRange(2, 1, bp.getLastRow() - 1, 2).getValues().forEach(function(v){
+      const code = String(v[0] || '').trim(), sku = String(v[1] || '').trim();
+      if(sku && code) addCode(code, sku);
+    });
+  }
+  stat.codes = Object.keys(codes).length;
+  stat.readMs = Date.now() - t0;
+  return {items: items, codes: codes, stat: stat};
+}
+
+// ---- 2. 把 POS 自己匯入的蝦皮價格疊上去：同賣場以 POS 匯入為準 ----
+function applyShopeeRow_(items, shopId, sku, price, name, spec){
+  if(!(Number(price) > 0)) return;
+  let it = items[sku];
+  if(!it) it = items[sku] = [name || '', spec || '', '', '', '', []];
+  const ex = it[5].find(function(x){ return x[0] === shopId; });
+  if(ex){ ex[1] = Number(price); ex[2] = 'p'; }
+  else it[5].push([shopId, Number(price), 'p']);
+}
+function mergePosShopee_(items){
+  let n = 0;
+  SpreadsheetApp.getActiveSpreadsheet().getSheets().forEach(function(sh){
+    const name = sh.getName();
+    if(name.indexOf(POS_SHOPEE_PREFIX) !== 0 || sh.getLastRow() < 2) return;
+    const shopId = name.slice(POS_SHOPEE_PREFIX.length);
+    sh.getRange(2, 1, sh.getLastRow() - 1, 6).getValues().forEach(function(v){
+      const sku = String(v[0] || '').trim();
+      if(!sku) return;
+      applyShopeeRow_(items, shopId, sku, normPrice_(v[5]), String(v[2] || '').trim(), String(v[4] || '').trim());
+      n++;
+    });
+  });
+  return n;
+}
+
+// ---- 3. 分桶、寫進自己的分頁＋快取 ----
+function bucketize_(items, codes){
+  const b = [];
+  for(let i = 0; i < CATALOG_BUCKETS; i++) b.push({i: {}, c: {}});
+  Object.keys(items).forEach(function(k){ b[bucketOf_(k)].i[k] = items[k]; });
+  Object.keys(codes).forEach(function(k){ b[bucketOf_(k)].c[k] = codes[k]; });
+  return b.map(function(x){ return JSON.stringify(x); });
+}
+// onlyBuckets：只有這幾桶有改（POS 匯入少量貨號時用），只寫那幾列；不給就整份重寫
+function writeCatalog_(strs, meta, onlyBuckets){
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, strs.join('\n'), Utilities.Charset.UTF_8);
+  const version = digest.map(function(x){ return ((x + 256) % 256).toString(16).padStart(2, '0'); }).join('').slice(0, 12);
+  const props = PropertiesService.getScriptProperties();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_CATALOG);
+  const changed = version !== props.getProperty('catalogVersion') || !sh;
+  if(changed){
+    if(!sh){
+      sh = ss.insertSheet(SHEET_CATALOG);
+      try{ sh.getRange(1, 1).setNote('POS 自動產生的商品主檔（鏡射 ERP、條碼、圖片、蝦皮價格），每小時同步一次。請勿手動修改。'); }catch(e){}
+    }
+    const toRow = function(s, i){
+      const r = [i];
+      for(let p = 0; p < s.length; p += CATALOG_CHUNK) r.push(s.slice(p, p + CATALOG_CHUNK));
+      return r;
+    };
+    const curWidth = sh.getLastRow() >= 2 ? sh.getLastColumn() : 0;
+    let partial = onlyBuckets && onlyBuckets.length && onlyBuckets.length <= 64 && sh.getLastRow() === CATALOG_BUCKETS + 1;
+    if(partial){
+      const rows = onlyBuckets.map(function(b){ return toRow(strs[b], Number(b)); });
+      if(rows.some(function(r){ return r.length > curWidth; })) partial = false;   // 變長到要多一欄：整份重寫
+      else rows.forEach(function(r){
+        while(r.length < curWidth) r.push('');
+        sh.getRange(Number(r[0]) + 2, 1, 1, curWidth).setValues([r]);
+      });
+    }
+    if(!partial){
+      const rows = strs.map(toRow);
+      const width = Math.max.apply(null, rows.map(function(r){ return r.length; }));
+      rows.forEach(function(r){ while(r.length < width) r.push(''); });
+      sh.clearContents();
+      sh.getRange(1, 1, 1, 2).setValues([['桶', '內容（JSON，跨欄接起來）']]);
+      // 分批寫：一次寫整份一千多萬字，可能超過單次寫入的大小上限
+      for(let i = 0; i < rows.length; i += 64){
+        const part = rows.slice(i, i + 64);
+        sh.getRange(2 + i, 1, part.length, width).setValues(part);
+      }
+    }
+    props.setProperty('catalogVersion', version);
+  }
+  props.setProperty('catalogBuiltAt', nowStamp_().slice(0, 16));
+  if(meta && meta.count != null) props.setProperty('catalogCount', String(meta.count));
+  // 新版本的每一桶都放進快取（舊版本的鍵自然用不到）
+  try{
+    const cache = CacheService.getScriptCache();
+    for(let i = 0; i < strs.length; i += 50){
+      const put = {};
+      for(let j = i; j < Math.min(i + 50, strs.length); j++) put['cat_' + version + '_' + j] = strs[j];
+      cache.putAll(put, CATALOG_CACHE_TTL);
+    }
+  }catch(e){}
+  _bucketMemo_ = {};
+  return {version: version, changed: changed};
+}
+
+// 讀整份主檔（每一桶的 JSON 字串）
+function readCatalogStrs_(){
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_CATALOG);
+  if(!sh || sh.getLastRow() < 2) return null;
+  const vals = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+  const strs = [];
+  vals.forEach(function(r){ strs[Number(r[0])] = r.slice(1).join(''); });
+  return strs;
+}
+
+// ---- 同步：外部來源整份讀（不拿鎖）→ 拿鎖疊 POS 匯入、寫入 ----
+function syncCatalog_(){
+  const t0 = Date.now();
+  const ext = readExternalCatalog_();
+  return withLock_(function(){
+    const posRows = mergePosShopee_(ext.items);
+    const strs = bucketize_(ext.items, ext.codes);
+    const count = Object.keys(ext.items).length;
+    const w = writeCatalog_(strs, {count: count});
+    return {ok: true, version: w.version, changed: w.changed, count: count, codes: ext.stat.codes,
+            erp: ext.stat.erp, weekly: ext.stat.weekly || 0, posShopee: posRows,
+            bytes: strs.reduce(function(a, s){ return a + s.length; }, 0), ms: Date.now() - t0};
+  });
+}
+
+// 排程進入點（setupCatalog 會裝每小時一次的觸發器）
+function syncCatalogTrigger(){
+  const h = Number(Utilities.formatDate(new Date(), tz_(), 'H'));
+  if(h < CATALOG_SYNC_HOURS[0] || h > CATALOG_SYNC_HOURS[1]) return;
+  syncCatalog_();
+}
+
+// 第一次在編輯器執行一次：裝每小時同步的觸發器，並馬上同步一次。
+function setupCatalog(){
+  ScriptApp.getProjectTriggers().forEach(function(t){
+    if(t.getHandlerFunction() === 'syncCatalogTrigger') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('syncCatalogTrigger').timeBased().everyHours(1).create();
+  const r = syncCatalog_();
+  const msg = '商品主檔同步完成：' + r.count + ' 個貨號、' + r.codes + ' 個條碼寫法、每週蝦皮價 ' + r.weekly +
+              ' 筆、POS 匯入蝦皮價 ' + r.posShopee + ' 筆，約 ' + Math.round(r.bytes / 1024) + ' KB，耗時 ' +
+              Math.round(r.ms / 1000) + ' 秒。已設定每小時（' + CATALOG_SYNC_HOURS[0] + ':00～' + CATALOG_SYNC_HOURS[1] + ':59）自動同步。';
+  Logger.log(msg);
+  return msg;
+}
+
+// ---- 讀一桶：快取 → 自己的分頁 ----
+let _bucketMemo_ = {};
+function readBucket_(i){
+  const v = catalogVersion_();
+  const key = v + '_' + i;
+  if(_bucketMemo_[key]) return _bucketMemo_[key];
+  const cache = CacheService.getScriptCache();
+  let s = null;
+  try{ s = cache.get('cat_' + key); }catch(e){}
+  if(!s){
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_CATALOG);
+    if(!sh) return {i: {}, c: {}};
+    // 第 i 桶固定寫在第 i+2 列；萬一對不上（有人動過分頁）才用搜尋找
+    let row = sh.getRange(i + 2, 1, 1, sh.getLastColumn()).getValues()[0];
+    if(Number(row[0]) !== i || row[0] === ''){
+      const r = findRow_(sh, 1, 2, String(i));
+      row = r ? sh.getRange(r, 1, 1, sh.getLastColumn()).getValues()[0] : [i, '{"i":{},"c":{}}'];
+    }
+    s = row.slice(1).join('');
+    try{ cache.put('cat_' + key, s, CATALOG_CACHE_TTL); }catch(e){}
+  }
+  let obj;
+  try{ obj = JSON.parse(s); }catch(e){ obj = {i: {}, c: {}}; }
+  return (_bucketMemo_[key] = obj);
+}
+
+// 主檔裡的一筆 → 查價結果（跟 lookupCore_ 原本回傳的格式一樣）
+function itemFromCatalog_(sku, rec, withImage){
+  if(!rec) return {sku: sku, found: false};
+  const x = {sku: sku, found: true, name: rec[0], spec: rec[1], listPrice: rec[2], specialPrice: rec[3]};
+  x.erpPrice = sellPrice_(x.listPrice, x.specialPrice);
+  x.shopee = (rec[5] || []).map(function(s){ return {shopId: s[0], shop: SHOPEE_SHOPS[s[0]] || s[0], price: s[1], from: s[2] === 'p' ? 'pos' : 'weekly'}; });
+  const pick = pickShopee_(x.shopee);
+  if(pick){ x.price = pick.price; x.priceSource = 'shopee'; x.shop = pick.shop; }
+  else { x.price = x.erpPrice; x.priceSource = x.erpPrice === null ? '' : 'erp'; x.shop = ''; }
+  if(withImage) x.image = rec[4] ? IMAGE_PREFIX + rec[4] : '';
+  return x;
+}
+function catalogLookupCore_(list, withImage){
+  const items = list.map(function(c){
+    const cb = readBucket_(bucketOf_(c));
+    const sku = cb.c[c] || c;
+    const rec = (cb.i[sku] !== undefined) ? cb.i[sku] : readBucket_(bucketOf_(sku)).i[sku];
+    const x = itemFromCatalog_(sku, rec, withImage);
+    if(!x.found) return {code: c, ok: false, sku: sku, reason: 'not_found'};
+    return Object.assign({code: c, ok: x.price !== null, reason: x.price === null ? 'no_price' : ''}, x);
+  });
+  return {ok: true, updatedAt: shopeeUpdatedAt_(), catalogVersion: catalogVersion_(), items: items};
+}
+
+// ---- POS 匯入蝦皮價格後，直接改主檔裡那幾個貨號，馬上生效 ----
+function patchCatalogShopee_(shopId, rows){
+  if(!catalogVersion_()) return false;
+  const strs = readCatalogStrs_();
+  if(!strs) return false;
+  const touched = {};
+  const parsed = {};
+  rows.forEach(function(r){
+    const b = bucketOf_(r.sku);
+    if(!parsed[b]){ try{ parsed[b] = JSON.parse(strs[b] || '{"i":{},"c":{}}'); }catch(e){ parsed[b] = {i: {}, c: {}}; } }
+    applyShopeeRow_(parsed[b].i, shopId, r.sku, r.price, r.name, r.spec);
+    touched[b] = 1;
+  });
+  Object.keys(touched).forEach(function(b){ strs[b] = JSON.stringify(parsed[b]); });
+  let count = null;
+  try{ count = Number(PropertiesService.getScriptProperties().getProperty('catalogCount')) || null; }catch(e){}
+  writeCatalog_(strs, {count: count}, Object.keys(touched));
+  return true;
+}
+
+// ---- 給收銀台下載 ----
+function catalogInfo_(){
+  const p = PropertiesService.getScriptProperties();
+  return {ok: true, version: p.getProperty('catalogVersion') || '', builtAt: p.getProperty('catalogBuiltAt') || '',
+          count: Number(p.getProperty('catalogCount')) || 0, priority: SHOPEE_SHOP_PRIORITY, shops: SHOPEE_SHOPS,
+          shopeeAt: shopeeUpdatedAt_()};
+}
+function catalogDownload_(){
+  const info = catalogInfo_();
+  if(!info.version) return {ok: false, error: '商品主檔還沒建立（請在 Apps Script 執行一次 setupCatalog）'};
+  const strs = readCatalogStrs_();
+  if(!strs) return {ok: false, error: '商品主檔是空的'};
+  // 圖片代碼保留：收銀畫面要顯示商品規格縮圖（2026-12-17 使用者）
+  return Object.assign(info, {buckets: strs, imagePrefix: IMAGE_PREFIX});
+}
+
+// ================= 自動更新：從 GitHub master 拉最新程式，自己更新、自己重新部署 =================
+// 2026-12-17 使用者：「授權自動更新執行」——不想每次改版都手動貼程式、手動部署。
+// 做法：每小時（或 POS「設定」按「更新後端程式」）去 GitHub 讀 master 上的 pos/Code.gs、pos/appsscript.json，
+// 版本號（POS_BACKEND_VERSION）跟正在跑的不一樣，就用 Apps Script API：
+//   1. 換掉專案內容  2. 建一個新版本  3. 把「原本那個」網頁應用程式部署指到新版本（網址不變）
+// 前提（一次就好）：https://script.google.com/home/usersettings 打開「Google Apps Script API」，
+// 並在編輯器執行一次 setupAutoUpdate 授權。
+//
+// 安全閥：
+//   - 下載的內容不像這支程式（404 頁、被截斷）就不更新
+//   - 新版本要用到「現在還沒授權的權限」就不自動部署，記下來等人到編輯器執行一次 setupAutoUpdate
+//   - 同一時間只跑一個更新
+const AUTO_UPDATE_SRC = 'https://raw.githubusercontent.com/arenes4127-dotcom/wenshan-shipping-confirm/master/pos/';
+const SHEET_UPDATE_LOG = '程式更新紀錄';
+const SCRIPT_API = 'https://script.googleapis.com/v1/projects/';
+
+function scriptApi_(method, path, payload){
+  const opt = {method: method, muteHttpExceptions: true, contentType: 'application/json',
+               headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()}};
+  if(payload !== undefined) opt.payload = JSON.stringify(payload);
+  const res = UrlFetchApp.fetch(SCRIPT_API + ScriptApp.getScriptId() + path, opt);
+  const code = res.getResponseCode();
+  let body = {};
+  try{ body = JSON.parse(res.getContentText() || '{}'); }catch(e){}
+  if(code >= 300){
+    const msg = (body.error && body.error.message) || ('HTTP ' + code);
+    if(/has not been used|is disabled|not enabled|SERVICE_DISABLED|User has not enabled/i.test(msg)){
+      throw new Error('還沒打開 Apps Script API：請到 https://script.google.com/home/usersettings 把「Google Apps Script API」打開，幾分鐘後再試');
+    }
+    throw new Error('Apps Script API ' + method + ' ' + path + ' 失敗：' + msg);
+  }
+  return body;
+}
+
+function fetchLatestSource_(){
+  const get = function(name){
+    const r = UrlFetchApp.fetch(AUTO_UPDATE_SRC + name + '?t=' + Date.now(), {muteHttpExceptions: true});
+    if(r.getResponseCode() !== 200) throw new Error('讀不到 GitHub 上的 ' + name + '（HTTP ' + r.getResponseCode() + '）');
+    return r.getContentText();
+  };
+  const code = get('Code.gs');
+  const manifest = get('appsscript.json');
+  const m = code.match(/const POS_BACKEND_VERSION = '([^']+)'/);
+  if(!m || code.indexOf('function doPost(') < 0 || code.indexOf('function selfUpdate_(') < 0 || code.length < 20000){
+    throw new Error('GitHub 上的 Code.gs 看起來不完整，不更新');
+  }
+  let mf;
+  try{ mf = JSON.parse(manifest); }catch(e){ throw new Error('GitHub 上的 appsscript.json 格式不對，不更新'); }
+  return {code: code, manifest: manifest, version: m[1], scopes: mf.oauthScopes || null};
+}
+
+function logUpdate_(row){
+  try{
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sh = ss.getSheetByName(SHEET_UPDATE_LOG);
+    if(!sh){ sh = ss.insertSheet(SHEET_UPDATE_LOG); sh.appendRow(['時間', '觸發', '原版本', '新版本', '結果']); try{ sh.setFrozenRows(1); }catch(e){} }
+    sh.appendRow(row);
+  }catch(e){}
+}
+
+// opts.by：'排程'／'POS 按鈕'／'手動'；opts.force：版本號一樣也重新部署
+function selfUpdate_(opts){
+  opts = opts || {};
+  const by = opts.by || '手動';
+  const cache = CacheService.getScriptCache();
+  try{ if(cache.get('selfUpdating')) return {ok: true, busy: true, message: '已經有一個更新在跑'}; }catch(e){}
+  try{ cache.put('selfUpdating', '1', 300); }catch(e){}
+  try{
+    const src = fetchLatestSource_();
+    if(src.version === POS_BACKEND_VERSION && !opts.force){
+      PropertiesService.getScriptProperties().setProperty('lastUpdateCheck', nowStamp_().slice(0, 16));
+      return {ok: true, upToDate: true, version: POS_BACKEND_VERSION};
+    }
+    // 現在專案裡的檔案（順便確認 API 打開了）
+    const cur = scriptApi_('get', '/content');
+    const curMf = (cur.files || []).find(function(f){ return f.name === 'appsscript'; });
+    let curScopes = [];
+    try{ curScopes = JSON.parse(curMf ? curMf.source : '{}').oauthScopes || []; }catch(e){}
+    const newScopes = (src.scopes || []).filter(function(s){ return curScopes.indexOf(s) < 0; });
+    if(newScopes.length){
+      const msg = '新版本 ' + src.version + ' 要用到新的權限（' + newScopes.join('、') + '），請到 Apps Script 編輯器執行一次 setupAutoUpdate 授權';
+      logUpdate_([nowStamp_(), by, POS_BACKEND_VERSION, src.version, '等待授權：' + msg]);
+      return {ok: false, needAuth: true, error: msg};
+    }
+    // 1. 換內容（整份取代：這個專案只有 Code 跟 appsscript 兩個檔）
+    scriptApi_('put', '/content', {files: [
+      {name: 'appsscript', type: 'JSON', source: src.manifest},
+      {name: 'Code', type: 'SERVER_JS', source: src.code}
+    ]});
+    // 2. 新版本
+    const ver = scriptApi_('post', '/versions', {description: 'POS ' + src.version + '（自動更新）'});
+    // 3. 原本那個網頁應用程式部署指到新版本（網址不變）
+    const props = PropertiesService.getScriptProperties();
+    let depId = props.getProperty('webAppDeploymentId');
+    if(!depId){
+      const list = scriptApi_('get', '/deployments').deployments || [];
+      const webs = list.filter(function(d){
+        return d.deploymentConfig && d.deploymentConfig.versionNumber &&
+               (d.entryPoints || []).some(function(e){ return e.entryPointType === 'WEB_APP'; });
+      }).sort(function(a, b){ return String(b.updateTime).localeCompare(String(a.updateTime)); });
+      if(!webs.length) throw new Error('找不到網頁應用程式的部署（請先在編輯器「部署 → 新增部署作業」部署一次）');
+      depId = webs[0].deploymentId;
+      props.setProperty('webAppDeploymentId', depId);
+    }
+    scriptApi_('put', '/deployments/' + depId, {deploymentConfig: {
+      scriptId: ScriptApp.getScriptId(), versionNumber: ver.versionNumber, manifestFileName: 'appsscript',
+      description: 'POS ' + src.version + '（自動更新）'}});
+    props.setProperty('lastUpdateCheck', nowStamp_().slice(0, 16));
+    props.setProperty('lastUpdate', nowStamp_().slice(0, 16) + ' ' + POS_BACKEND_VERSION + ' → ' + src.version);
+    logUpdate_([nowStamp_(), by, POS_BACKEND_VERSION, src.version, '已更新並重新部署（版本 ' + ver.versionNumber + '）']);
+    return {ok: true, updated: true, from: POS_BACKEND_VERSION, to: src.version, versionNumber: ver.versionNumber, deploymentId: depId};
+  }catch(err){
+    const msg = String(err && err.message || err);
+    logUpdate_([nowStamp_(), by, POS_BACKEND_VERSION, '', '失敗：' + msg]);
+    return {ok: false, error: msg};
+  }finally{
+    try{ cache.remove('selfUpdating'); }catch(e){}
+  }
+}
+
+// 排程進入點（每小時）
+function autoUpdateTrigger(){ selfUpdate_({by: '排程'}); }
+
+// 一次就好：在編輯器執行。授權、裝「每小時自動更新」，商品主檔還沒建就順便建，最後檢查一次更新。
+function setupAutoUpdate(){
+  ScriptApp.getProjectTriggers().forEach(function(t){
+    if(t.getHandlerFunction() === 'autoUpdateTrigger') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('autoUpdateTrigger').timeBased().everyHours(1).create();
+  const lines = ['已設定每小時自動從 GitHub 更新後端程式。'];
+  const hasCatalogTrigger = ScriptApp.getProjectTriggers().some(function(t){ return t.getHandlerFunction() === 'syncCatalogTrigger'; });
+  if(!catalogVersion_() || !hasCatalogTrigger) lines.push(setupCatalog());
+  // 確認 API 打得通（沒打開會在這裡講清楚）
+  try{ scriptApi_('get', '/content'); lines.push('Apps Script API：OK'); }
+  catch(err){ lines.push('⚠ ' + err.message); }
+  const r = selfUpdate_({by: '手動'});
+  lines.push(r.upToDate ? '目前已是最新版 ' + r.version : r.updated ? '已更新：' + r.from + ' → ' + r.to : '更新檢查：' + (r.error || JSON.stringify(r)));
+  Logger.log(lines.join('\n'));
+  return lines.join('\n');
+}
+
+function backendInfo_(){
+  const p = PropertiesService.getScriptProperties();
+  const triggers = ScriptApp.getProjectTriggers().map(function(t){ return t.getHandlerFunction(); });
+  return {ok: true, version: POS_BACKEND_VERSION, lastUpdate: p.getProperty('lastUpdate') || '',
+          lastUpdateCheck: p.getProperty('lastUpdateCheck') || '',
+          autoUpdate: triggers.indexOf('autoUpdateTrigger') >= 0, catalogSync: triggers.indexOf('syncCatalogTrigger') >= 0};
 }
 
 // 第一次部署後在編輯器執行一次：確認讀得到三個來源、建好銷售紀錄分頁。
@@ -693,6 +1195,8 @@ function setupCheck(){
   catch(err){ lines.push('出貨系統後端打不開：' + err); }
   salesSheet_();
   lines.push('「' + SHEET_SALES + '」分頁：OK');
+  const ci = catalogInfo_();
+  lines.push('商品主檔：' + (ci.version ? ci.count + ' 個貨號，同步於 ' + ci.builtAt : '還沒建立 → 請執行 setupCatalog'));
   Logger.log(lines.join('\n'));
   return lines.join('\n');
 }

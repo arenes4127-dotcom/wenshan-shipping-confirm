@@ -11,7 +11,7 @@
 //   5. 別的試算表（ERP、出貨後端）一格都不寫
 const fs = require('fs'), vm = require('vm');
 
-let WRITES_TO_FOREIGN = 0;
+let WRITES_TO_FOREIGN = 0, READS_FROM_FOREIGN = 0;
 function makeSheet(name, rows, foreign){
   const sh = {
     _name: name, _rows: rows.map(r => r.slice()), _frozen: 0,
@@ -19,13 +19,14 @@ function makeSheet(name, rows, foreign){
     getLastRow(){ let last = 0; this._rows.forEach((r, i) => { if(r && r.some(v => String(v == null ? '' : v) !== '')) last = i + 1; }); return last; },
     getLastColumn(){ return Math.max.apply(null, this._rows.map(r => (r || []).length).concat([1])); },
     setFrozenRows(n){ this._frozen = n; },
+    clearContents(){ this._rows = []; },
     getMaxRows(){ return Math.max(this._rows.length, 1000); }, getMaxColumns(){ return 26; },
     appendRow(row){ if(foreign) WRITES_TO_FOREIGN++; this._rows[this.getLastRow()] = row.slice(); },
     getRange(r, c, nr, nc){
       nr = nr == null ? 1 : nr; nc = nc == null ? 1 : nc;
       const w = () => { if(foreign) WRITES_TO_FOREIGN++; };
       const rng = {
-        getValues(){ const o = []; for(let i = 0; i < nr; i++){ const row = sh._rows[r - 1 + i] || []; const t = [];
+        getValues(){ if(foreign) READS_FROM_FOREIGN++; const o = []; for(let i = 0; i < nr; i++){ const row = sh._rows[r - 1 + i] || []; const t = [];
           for(let j = 0; j < nc; j++) t.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]); o.push(t); } return o; },
         getValue(){ return this.getValues()[0][0]; },
         setValue(v){ w(); (sh._rows[r - 1] = sh._rows[r - 1] || [])[c - 1] = v; return this; },
@@ -57,7 +58,7 @@ function book(sheets){ return {getSheetByName: n => sheets[n] || null}; }
 
 const CACHE = {};
 const scriptCache = {
-  get: k => (CACHE[k] === undefined ? null : CACHE[k]), put: (k, v) => { CACHE[k] = v; },
+  get: k => (CACHE[k] === undefined ? null : CACHE[k]), put: (k, v) => { CACHE[k] = v; }, remove: k => { delete CACHE[k]; },
   getAll: ks => { const o = {}; ks.forEach(k => { if(CACHE[k] !== undefined) o[k] = CACHE[k]; }); return o; },
   putAll: o => Object.keys(o).forEach(k => { CACHE[k] = o[k]; }),
 };
@@ -66,6 +67,7 @@ const activeSS = {
   getSpreadsheetTimeZone: () => 'Asia/Taipei',
   getSheetByName: n => MINE[n] || null,
   insertSheet: n => (MINE[n] = makeSheet(n, [])),
+  getSheets: () => Object.values(MINE),
   // 整份試算表搜尋：每張分頁整片找
   createTextFinder: text => { let exact = false; const tf = { matchEntireCell(b){ exact = b; return tf; },
     findAll(){ let out = []; Object.values(MINE).forEach(sh => { const n = sh._rows.length; if(!n) return;
@@ -74,22 +76,51 @@ const activeSS = {
 };
 const PROPS = {};
 const BOOKS = {};
+const TRIGGERS = [];
+// 自動更新用的假 GitHub／假 Apps Script API
+const NET = { code: '', manifest: '{}', apiOn: true, curScopes: [], calls: [], deployments: [] };
+const UrlFetchApp = { fetch: (url, opt) => {
+  opt = opt || {};
+  const resp = (code, body) => ({ getResponseCode: () => code, getContentText: () => typeof body === 'string' ? body : JSON.stringify(body) });
+  if(url.indexOf('raw.githubusercontent.com') >= 0){
+    if(/Code\.gs/.test(url)) return NET.code ? resp(200, NET.code) : resp(404, '404: Not Found');
+    if(/appsscript\.json/.test(url)) return resp(200, NET.manifest);
+  }
+  if(url.indexOf('script.googleapis.com') >= 0){
+    const m = (opt.method || 'get').toUpperCase(), path = url.split('/projects/SCRIPT1')[1];
+    NET.calls.push(m + ' ' + path);
+    if(opt.headers.Authorization !== 'Bearer tok') return resp(401, { error: { message: 'no auth' } });
+    if(!NET.apiOn) return resp(403, { error: { message: 'User has not enabled the Apps Script API.' } });
+    if(m === 'GET' && path === '/content') return resp(200, { files: [{ name: 'appsscript', source: JSON.stringify({ oauthScopes: NET.curScopes }) }, { name: 'Code', source: 'old' }] });
+    if(m === 'PUT' && path === '/content'){ NET.lastContent = JSON.parse(opt.payload); return resp(200, {}); }
+    if(m === 'POST' && path === '/versions') return resp(200, { versionNumber: 7 });
+    if(m === 'GET' && path === '/deployments') return resp(200, { deployments: NET.deployments });
+    if(m === 'PUT' && path.indexOf('/deployments/') === 0){ NET.lastDeploy = { id: path.split('/')[2], body: JSON.parse(opt.payload) }; return resp(200, {}); }
+  }
+  return resp(500, 'unexpected ' + url);
+} };
 let NOW = '2026/12/17 10:00:00';
 let lockOk = true;
 const sandbox = {
   console, Logger: { log(){} },
   DriveApp: { getFileById: () => ({ getLastUpdated: () => new Date() }) },
-  Utilities: { formatDate: (d, tz, fmt) => fmt === 'yyyy/MM/dd' ? NOW.slice(0, 10) : NOW },
+  Utilities: { formatDate: (d, tz, fmt) => fmt === 'yyyy/MM/dd' ? NOW.slice(0, 10) : fmt === 'H' ? '12' : NOW,
+    DigestAlgorithm: { MD5: 'md5' }, Charset: { UTF_8: 'utf8' },
+    computeDigest: (alg, str) => Array.from(require('crypto').createHash('md5').update(str, 'utf8').digest()).map(b => b > 127 ? b - 256 : b) },
+  ScriptApp: { getOAuthToken: () => 'tok', getScriptId: () => 'SCRIPT1', getProjectTriggers: () => TRIGGERS, deleteTrigger: t => { TRIGGERS.splice(TRIGGERS.indexOf(t), 1); },
+    newTrigger: fn => ({ timeBased: () => ({ everyHours: n => ({ create: () => { const t = { getHandlerFunction: () => fn, n }; TRIGGERS.push(t); return t; } }) }) }) },
   CacheService: { getScriptCache: () => scriptCache },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => (PROPS[k] === undefined ? null : PROPS[k]), setProperty: (k, v) => { PROPS[k] = String(v); } }) },
   LockService: { getScriptLock: () => ({ tryLock: () => lockOk, releaseLock(){} }) },
   ContentService: { createTextOutput: t => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } },
+  UrlFetchApp,
   SpreadsheetApp: { getActiveSpreadsheet: () => activeSS, openById: id => BOOKS[id], flush(){} },
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], 'utf8')
-  + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_,"
+  + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_, syncCatalog_, setupCatalog, catalogDownload_, catalogInfo_, bucketOf_,"
+  + " resetMemo: () => { _bucketMemo_ = {}; }, selfUpdate_, setupAutoUpdate, backendInfo_, POS_BACKEND_VERSION,"
   + " ERP_SOURCE_ID, SHIP_BACKEND_ID, SHEET_SALES};\n";
 vm.runInContext(src, sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -155,7 +186,7 @@ ck('品名補充有、ERP 沒有 → 帶品名、no_price', by['NEW-1'].name ===
 ck('千分位價格、純數字品號', by['00123'].price === 1280, by['00123']);
 ck('字串型特惠價', by['SKU-D'].price === 88, by['SKU-D']);
 ck('一次最多 30 個', X.posLookup_({ codes: Array.from({ length: 31 }, (_, i) => 'K' + i) }).ok === false);
-ck('第二次查走快取（快取裡有品號）', Object.keys(CACHE).some(k => k === 'item3_0_SKU-A'));
+ck('第二次查走快取（快取裡有品號）', Object.keys(CACHE).some(k => k === 'item3_0_i_SKU-A'));
 
 console.log('\n【顧客查價】');
 r = X.publicPriceLookup_({ code: '4710000000017' });
@@ -250,6 +281,90 @@ delete PROPS.IMPORT_PIN;
 r = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'shopeeImport', shopId: '1451255398', records: [['SKU-C', '9', '登山杖', '', '', '999']] }) } }));
 ck('doPost 匯入（拿鎖）', r.ok && r.shop === 'XLAND', r);
 ck('XLAND 降到 999 → 登山杖最低 999', X.posLookup_({ codes: ['SKU-C'] }).items[0].price === 999);
+
+console.log('\n【商品主檔（鏡射）】');
+const live = X.posLookup_({ codes: ['4710000000017', '12345678905', 'ZZ-777', 'SKU-B', 'NOPE', 'SKU-E', 'NEW-1', '00123', 'SKU-D', 'SKU-F', 'SKU-G'] });
+let msg = X.setupCatalog();
+ck('setupCatalog：裝好每小時觸發器', TRIGGERS.length === 1 && TRIGGERS[0].getHandlerFunction() === 'syncCatalogTrigger', TRIGGERS.length);
+ck('setupCatalog：同步完成訊息', /商品主檔同步完成/.test(msg), msg);
+X.setupCatalog();
+ck('再跑一次不會裝兩個觸發器', TRIGGERS.length === 1);
+ck('主檔分頁建好、512 桶', MINE['商品主檔(快取)'] && MINE['商品主檔(快取)'].getLastRow() === 513);
+ck('有版本號', /^[0-9a-f]{12}$/.test(X.catalogInfo_().version), X.catalogInfo_());
+READS_FROM_FOREIGN = 0;
+const viaCat = X.posLookup_({ codes: ['4710000000017', '12345678905', 'ZZ-777', 'SKU-B', 'NOPE', 'SKU-E', 'NEW-1', '00123', 'SKU-D', 'SKU-F', 'SKU-G'] });
+ck('查主檔：完全不讀外部試算表', READS_FROM_FOREIGN === 0, READS_FROM_FOREIGN);
+const strip = r => r.items.map(x => [x.code, x.ok, x.reason, x.sku, x.name || '', x.spec || '', x.price == null ? null : x.price, x.priceSource || '', x.erpPrice == null ? null : x.erpPrice].join('|'));
+const a1 = strip(live), a2 = strip(viaCat);
+ck('主檔查到的結果跟即時查外部表一模一樣（品號、品名、規格、價格、來源、ERP價）', JSON.stringify(a1) === JSON.stringify(a2), a1.map((x, i) => x === a2[i] ? 'same' : x + ' ≠ ' + a2[i]));
+ck('主檔查價的賣場一樣（主檔統一用標準賣場名稱）', viaCat.items.map(x => x.shop || '').join() === 'ODM,秀山莊,XLAND,秀山莊,,,,,,秀山莊,秀山莊', viaCat.items.map(x => x.shop));
+ck('回傳主檔版本號', viaCat.catalogVersion === X.catalogInfo_().version);
+r = X.publicPriceLookup_({ code: '4710000000017' });
+ck('顧客查價走主檔：價格、圖片', r.found && r.item.price === 259 && /imgSpec$/.test(r.item.image), r.item);
+Object.keys(CACHE).forEach(k => delete CACHE[k]); X.resetMemo();
+ck('快取被清掉也查得到（改讀自己的分頁一列）', X.posLookup_({ codes: ['ZZ-777'] }).items[0].price === 999);
+ck('快取清掉後也不讀外部', READS_FROM_FOREIGN === 0, READS_FROM_FOREIGN);
+const v1 = X.catalogInfo_().version;
+r = X.shopeeImport_({ shopId: '875898924', fileName: '3.xlsx', records: [['SKU-B', '113', '大寬嘴水壺', 'm3', '灰藍', '777'], ['SKU-H', '114', '新上架頭燈', 'm4', '白', '650']] });
+ck('匯入後主檔馬上改好', r.ok && r.catalogPatched === true && r.catalogVersion !== v1, r);
+X.resetMemo();
+ck('匯入的新價格馬上查得到（SKU-B 777）', X.posLookup_({ codes: ['SKU-B'] }).items[0].price === 777);
+ck('只在蝦皮新上架的商品也馬上查得到', X.posLookup_({ codes: ['SKU-H'] }).items[0].name === '新上架頭燈');
+ck('條碼對照沒被匯入弄壞', X.posLookup_({ codes: ['12345678905'] }).items[0].sku === 'SKU-B');
+X.syncCatalog_(); X.resetMemo();
+ck('下一次整份同步後，POS 匯入的價格還在', X.posLookup_({ codes: ['SKU-B'] }).items[0].price === 777);
+const dl = X.catalogDownload_();
+ck('收銀台下載：512 桶', dl.ok && dl.buckets.length === 512, dl.error);
+ck('收銀台下載保留規格圖代碼（收銀畫面要顯示縮圖）', dl.buckets.some(x => x.indexOf('imgSpec') >= 0) && /shopeesz/.test(dl.imagePrefix));
+ck('收銀台查價附縮圖網址', /imgSpec$/.test(X.posLookup_({ codes: ['4710000000017'] }).items[0].image));
+let cnt = 0, codeCnt = 0; dl.buckets.forEach(b => { const o = JSON.parse(b); cnt += Object.keys(o.i).length; codeCnt += Object.keys(o.c).length; });
+ck('下載內容的貨號數＝主檔貨號數', cnt === X.catalogInfo_().count && cnt >= 10, [cnt, X.catalogInfo_().count]);
+ck('條碼各種寫法都展開了', codeCnt >= 6, codeCnt);
+ck('同步沒變的話版本號不變', (() => { const v = X.catalogInfo_().version; X.syncCatalog_(); return X.catalogInfo_().version === v; })());
+
+console.log('\n【自動更新】');
+const myCode = fs.readFileSync(process.argv[2], 'utf8');
+const SC = ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/script.projects'];
+NET.code = myCode; NET.manifest = JSON.stringify({ oauthScopes: SC }); NET.curScopes = SC;
+r = X.selfUpdate_({ by: '排程' });
+ck('GitHub 上跟現在同版：不動', r.ok && r.upToDate && NET.calls.length === 0, [r, NET.calls]);
+const newCode = myCode.replace(/const POS_BACKEND_VERSION = '[^']+'/, "const POS_BACKEND_VERSION = '2099-01-01.1'");
+NET.code = newCode;
+NET.deployments = [
+  { deploymentId: 'HEAD', deploymentConfig: {}, entryPoints: [{ entryPointType: 'WEB_APP' }], updateTime: '2026-12-17T09:00:00Z' },
+  { deploymentId: 'AKfyOLD', deploymentConfig: { versionNumber: 1 }, entryPoints: [{ entryPointType: 'WEB_APP' }], updateTime: '2026-12-17T07:00:00Z' },
+  { deploymentId: 'AKfyMAIN', deploymentConfig: { versionNumber: 3 }, entryPoints: [{ entryPointType: 'WEB_APP' }], updateTime: '2026-12-17T08:00:00Z' } ];
+r = X.selfUpdate_({ by: '排程' });
+ck('有新版：更新成功', r.ok && r.updated && r.to === '2099-01-01.1' && r.versionNumber === 7, r);
+ck('順序：讀內容→換內容→建版本→查部署→改部署', NET.calls.join(',') === 'GET /content,PUT /content,POST /versions,GET /deployments,PUT /deployments/AKfyMAIN', NET.calls);
+ck('換內容送了 Code 跟 appsscript 兩個檔', NET.lastContent.files.map(f => f.name).sort().join() === 'Code,appsscript' && NET.lastContent.files.find(f => f.name === 'Code').source === newCode);
+ck('部署指到新版本 7（不是 HEAD、是最近更新的那個正式部署，網址不變）', NET.lastDeploy.id === 'AKfyMAIN' && NET.lastDeploy.body.deploymentConfig.versionNumber === 7, NET.lastDeploy);
+ck('記下部署 ID，下次不用再查', PROPS.webAppDeploymentId === 'AKfyMAIN');
+ck('寫了更新紀錄', MINE['程式更新紀錄'] && /已更新並重新部署/.test(MINE['程式更新紀錄']._rows[1][4]), MINE['程式更新紀錄'] && MINE['程式更新紀錄']._rows);
+NET.calls = [];
+X.selfUpdate_({ by: '排程' });
+ck('第二次不再查部署清單', NET.calls.indexOf('GET /deployments') < 0, NET.calls);
+NET.calls = []; NET.code = '<html>404</html>';
+r = X.selfUpdate_({});
+ck('GitHub 給的東西不像程式：不更新', r.ok === false && NET.calls.length === 0, r);
+NET.code = ''; r = X.selfUpdate_({});
+ck('GitHub 讀不到：不更新', r.ok === false && /讀不到/.test(r.error), r);
+NET.code = newCode; NET.manifest = JSON.stringify({ oauthScopes: SC.concat(['https://www.googleapis.com/auth/gmail.send']) });
+NET.calls = []; r = X.selfUpdate_({});
+ck('新版本要新權限：不自動部署、說要授權', r.needAuth === true && NET.calls.join() === 'GET /content', [r, NET.calls]);
+NET.manifest = JSON.stringify({ oauthScopes: SC }); NET.apiOn = false;
+r = X.selfUpdate_({});
+ck('Apps Script API 沒打開：講清楚去哪裡打開', r.ok === false && /usersettings/.test(r.error), r);
+NET.apiOn = true;
+CACHE.selfUpdating = '1';
+ck('同時只跑一個更新', X.selfUpdate_({}).busy === true);
+delete CACHE.selfUpdating;
+NET.code = myCode; TRIGGERS.length = 0; X.setupCatalog();
+msg = X.setupAutoUpdate();
+ck('setupAutoUpdate：裝每小時自動更新觸發器，不重複', TRIGGERS.filter(t => t.getHandlerFunction() === 'autoUpdateTrigger').length === 1 && (X.setupAutoUpdate(), TRIGGERS.filter(t => t.getHandlerFunction() === 'autoUpdateTrigger').length === 1), TRIGGERS.map(t => t.getHandlerFunction()));
+ck('setupAutoUpdate：回報 API OK 跟版本', /Apps Script API：OK/.test(msg) && /最新版/.test(msg), msg);
+r = X.backendInfo_();
+ck('backendInfo：版本、兩個排程都在', r.version === X.POS_BACKEND_VERSION && r.autoUpdate && r.catalogSync, r);
 
 console.log('\n【入口】');
 let out = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'publicPriceLookup', code: 'SKU-D' }) } }));
