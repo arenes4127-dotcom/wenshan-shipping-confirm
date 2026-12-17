@@ -35,6 +35,7 @@
 |---|---|---|
 | 文山前台POS及顧客查價系統（資料夾） | `12DcibNhljTFJc0Z6oFm9KhdoRWM89cun` | 這套系統在雲端硬碟的資料夾（程式儲存庫底下） |
 | 文山前台POS-後端（試算表） | `1hWulPjcLf2W9IXhjOYwK_RRFEBAurmOt5GYTeSv-FNU` | POS 的 Apps Script 綁在這份上；「POS結帳紀錄」分頁也在這裡 |
+| 文山前台POS-後端（Apps Script） | scriptId `15oTXF8WAbndlPhTpPxuCK2p3PfRgZgoM_puiB7CrqYPZb56D9u16Pg-f` | 綁在上面那份試算表；`pos/.clasp.json` 已寫好，`cd pos` 後 `clasp push -f` 就推得上去 |
 
 ## 第一次安裝（不用裝任何工具，瀏覽器就能做，約 10 分鐘）
 
