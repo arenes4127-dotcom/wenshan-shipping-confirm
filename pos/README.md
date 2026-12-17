@@ -109,7 +109,8 @@
    （https://raw.githubusercontent.com/arenes4127-dotcom/wenshan-shipping-confirm/master/pos/Code.gs ），儲存。
 5. 函式選 `setupAutoUpdate` → 執行 → 授權（會列出：試算表、雲端硬碟唯讀、觸發條件、連外網路、管理 Apps Script 專案與部署），允許。
    它會：裝「每小時自動更新」、商品主檔還沒建就順便建（`setupCatalog`）、確認 Apps Script API 打得通、檢查一次更新。
-6. 最後一次手動部署：「部署」→「管理部署作業」→ 鉛筆 → 版本「新版本」→ 部署。之後就都自動了。
+6. 不用再手動部署：`setupAutoUpdate`（和之後每小時的檢查）會發現網頁應用程式還指在舊版本，自動把它部署到最新版（網址不變）。
+   執行紀錄寫「網頁應用程式已重新部署到 …」或「目前已是最新版 …（網頁應用程式也已部署這一版）」就好了。
 
 注意：
 - 新版本如果要用到**新的權限**（`appsscript.json` 的 `oauthScopes` 多了東西），自動更新會停下來不部署，

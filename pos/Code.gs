@@ -26,7 +26,7 @@
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.5';
+const POS_BACKEND_VERSION = '2026-12-17.6';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -1099,8 +1099,15 @@ function selfUpdate_(opts){
   try{ cache.put('selfUpdating', '1', 300); }catch(e){}
   try{
     const src = fetchLatestSource_();
-    if(src.version === POS_BACKEND_VERSION && !opts.force){
-      PropertiesService.getScriptProperties().setProperty('lastUpdateCheck', nowStamp_().slice(0, 16));
+    const props0 = PropertiesService.getScriptProperties();
+    // 兩件事要分開看：
+    //   程式（排程跑的是最新存檔）跟 GitHub 一樣了沒？
+    //   網頁應用程式的部署指到「這一版」了沒？（2026-12-17 實際踩到：程式已經是新的，
+    //   部署還指在舊版本，網址跑的還是舊程式，只看第一件事就以為不用更新）
+    const codeSame = src.version === POS_BACKEND_VERSION;
+    const deployedSame = props0.getProperty('deployedCodeVersion') === src.version;
+    if(codeSame && deployedSame && !opts.force){
+      props0.setProperty('lastUpdateCheck', nowStamp_().slice(0, 16));
       return {ok: true, upToDate: true, version: POS_BACKEND_VERSION};
     }
     // 現在專案裡的檔案（順便確認 API 打開了）
@@ -1114,8 +1121,8 @@ function selfUpdate_(opts){
       logUpdate_([nowStamp_(), by, POS_BACKEND_VERSION, src.version, '等待授權：' + msg]);
       return {ok: false, needAuth: true, error: msg};
     }
-    // 1. 換內容（整份取代：這個專案只有 Code 跟 appsscript 兩個檔）
-    scriptApi_('put', '/content', {files: [
+    // 1. 換內容（整份取代：這個專案只有 Code 跟 appsscript 兩個檔）。程式已經一樣就不用換，直接部署
+    if(!codeSame || opts.force) scriptApi_('put', '/content', {files: [
       {name: 'appsscript', type: 'JSON', source: src.manifest},
       {name: 'Code', type: 'SERVER_JS', source: src.code}
     ]});
@@ -1138,9 +1145,10 @@ function selfUpdate_(opts){
       scriptId: ScriptApp.getScriptId(), versionNumber: ver.versionNumber, manifestFileName: 'appsscript',
       description: 'POS ' + src.version + '（自動更新）'}});
     props.setProperty('lastUpdateCheck', nowStamp_().slice(0, 16));
+    props.setProperty('deployedCodeVersion', src.version);
     props.setProperty('lastUpdate', nowStamp_().slice(0, 16) + ' ' + POS_BACKEND_VERSION + ' → ' + src.version);
     logUpdate_([nowStamp_(), by, POS_BACKEND_VERSION, src.version, '已更新並重新部署（版本 ' + ver.versionNumber + '）']);
-    return {ok: true, updated: true, from: POS_BACKEND_VERSION, to: src.version, versionNumber: ver.versionNumber, deploymentId: depId};
+    return {ok: true, updated: true, contentReplaced: !codeSame || !!opts.force, from: POS_BACKEND_VERSION, to: src.version, versionNumber: ver.versionNumber, deploymentId: depId};
   }catch(err){
     const msg = String(err && err.message || err);
     logUpdate_([nowStamp_(), by, POS_BACKEND_VERSION, '', '失敗：' + msg]);
@@ -1166,7 +1174,9 @@ function setupAutoUpdate(){
   try{ scriptApi_('get', '/content'); lines.push('Apps Script API：OK'); }
   catch(err){ lines.push('⚠ ' + err.message); }
   const r = selfUpdate_({by: '手動'});
-  lines.push(r.upToDate ? '目前已是最新版 ' + r.version : r.updated ? '已更新：' + r.from + ' → ' + r.to : '更新檢查：' + (r.error || JSON.stringify(r)));
+  lines.push(r.upToDate ? '目前已是最新版 ' + r.version + '（網頁應用程式也已部署這一版）'
+           : r.updated ? (r.contentReplaced ? '已更新程式並重新部署：' + r.from + ' → ' + r.to : '網頁應用程式已重新部署到 ' + r.to + '（網址不變）')
+           : '更新檢查：' + (r.error || JSON.stringify(r)));
   Logger.log(lines.join('\n'));
   return lines.join('\n');
 }
