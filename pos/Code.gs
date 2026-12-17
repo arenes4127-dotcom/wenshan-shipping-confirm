@@ -26,7 +26,7 @@
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.9';
+const POS_BACKEND_VERSION = '2026-12-17.10';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -87,6 +87,7 @@ function doPost(e){
         case 'posLookup': return posLookup_(body);
         case 'publicPriceLookup': return publicPriceLookup_(body);
         case 'publicEnter': return publicEnter_(body);
+        case 'publicSearch': return publicSearch_(body);
         case 'qrEntry': return qrEntry_(body);
         case 'posCheckout': return posCheckout_(body);
         case 'posVoid': return posVoid_(body);
@@ -926,7 +927,10 @@ function syncCatalog_(){
     const strs = bucketize_(ext.items, ext.codes);
     const count = Object.keys(ext.items).length;
     const w = writeCatalog_(strs, {count: count});
-    return {ok: true, version: w.version, changed: w.changed, count: count, codes: ext.stat.codes,
+    // 顧客搜尋索引：主檔有變、或還沒建過才重做
+    let searchChunks = Number(PropertiesService.getScriptProperties().getProperty('searchChunks')) || 0;
+    if(w.changed || !searchChunks) searchChunks = writeSearchIndex_(buildSearchText_(ext.items));
+    return {ok: true, version: w.version, changed: w.changed, count: count, codes: ext.stat.codes, searchChunks: searchChunks,
             erp: ext.stat.erp, weekly: ext.stat.weekly || 0, posShopee: posRows,
             bytes: strs.reduce(function(a, s){ return a + s.length; }, 0), ms: Date.now() - t0};
   });
@@ -1327,6 +1331,125 @@ function checkPublicAccess_(token){
   if(n >= SESSION_MAX_LOOKUPS) return {ok: false, needEntry: true, error: '查詢次數太多了，請重新掃描櫃台螢幕上的 QR code'};
   try{ cache.put(key, String(n + 1), 21600); }catch(e){}
   return null;
+}
+
+// ================= 顧客查價頁的模糊搜尋（後端搜）=================
+// 收銀台把整份主檔下載到機器上自己搜；顧客的手機不適合下載 4MB 的主檔，所以由後端搜。
+// 每小時同步主檔時順便做一份精簡的「搜尋索引」：一個貨號一行「正規化品號 \u0001 品號 \u0001 品號＋品名＋規格（小寫）」，
+// 切段存在自己的「搜尋索引(快取)」分頁＋快取。搜尋時整份讀進來掃一遍（6 萬行，V8 掃一次很快），
+// 排序規則跟收銀台一樣：品號開頭符合 > 品號包含 > 只有品名／規格符合。
+// 價格、圖片再從主檔那幾桶拿（跟查價同一套，取最低價），沒有價格的不列給顧客看。
+const SHEET_SEARCH = '搜尋索引(快取)';
+const SEARCH_CHUNK = 25000;              // 一段 2.5 萬字：中文 3 bytes 也不會超過快取單值 100KB
+const PUBLIC_SEARCH_MAX = 20;
+
+function normKey_(s){ return String(s || '').toLowerCase().replace(/[\s\-_.\/]/g, ''); }
+function buildSearchText_(items){
+  const lines = [];
+  Object.keys(items).forEach(function(sku){
+    const r = items[sku];
+    const text = (sku + ' ' + String(r[0] || '').slice(0, 80) + ' ' + String(r[1] || '').slice(0, 60)).toLowerCase().replace(/[\u0001\n]/g, ' ');
+    lines.push(normKey_(sku) + '\u0001' + sku + '\u0001' + text);
+  });
+  return lines.join('\n');
+}
+function writeSearchIndex_(text){
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_SEARCH);
+  if(!sh){
+    sh = ss.insertSheet(SHEET_SEARCH);
+    try{ sh.getRange(1, 1).setNote('POS 自動產生的顧客搜尋索引，每小時跟商品主檔一起更新。請勿手動修改。'); }catch(e){}
+  }
+  const rows = [];
+  for(let p = 0; p < text.length; p += SEARCH_CHUNK) rows.push([rows.length, text.slice(p, p + SEARCH_CHUNK)]);
+  sh.clearContents();
+  sh.getRange(1, 1, 1, 2).setValues([['段', '內容']]);
+  for(let i = 0; i < rows.length; i += 64){
+    const part = rows.slice(i, i + 64);
+    sh.getRange(2 + i, 1, part.length, 2).setValues(part);
+  }
+  try{ SpreadsheetApp.flush(); }catch(e){}
+  const ver = Utilities.getUuid().slice(0, 8);
+  try{
+    const cache = CacheService.getScriptCache();
+    for(let i = 0; i < rows.length; i += 50){
+      const put = {};
+      rows.slice(i, i + 50).forEach(function(r){ put['sidx_' + ver + '_' + r[0]] = r[1]; });
+      cache.putAll(put, CATALOG_CACHE_TTL);
+    }
+  }catch(e){}
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('searchChunks', String(rows.length));
+  props.setProperty('searchVersion', ver);   // 最後才換版本號（跟主檔同一個道理）
+  return rows.length;
+}
+let _searchMemo_ = null;
+function readSearchIndex_(){
+  if(_searchMemo_) return _searchMemo_;
+  const props = PropertiesService.getScriptProperties();
+  const ver = props.getProperty('searchVersion') || '';
+  const n = Number(props.getProperty('searchChunks')) || 0;
+  if(!ver || !n) return null;
+  const keys = [];
+  for(let i = 0; i < n; i++) keys.push('sidx_' + ver + '_' + i);
+  let got = {};
+  try{ got = CacheService.getScriptCache().getAll(keys); }catch(e){}
+  let parts = keys.map(function(k){ return got[k]; });
+  if(parts.some(function(x){ return x == null; })){
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SEARCH);
+    if(!sh || sh.getLastRow() < 2) return null;
+    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues();
+    parts = [];
+    vals.forEach(function(r){ parts[Number(r[0])] = String(r[1] || ''); });
+    try{
+      const cache = CacheService.getScriptCache();
+      const put = {};
+      parts.forEach(function(p, i){ put['sidx_' + ver + '_' + i] = p; });
+      cache.putAll(put, CATALOG_CACHE_TTL);
+    }catch(e){}
+  }
+  return (_searchMemo_ = parts.join(''));
+}
+
+// 回傳排好序的貨號（最多 limit 個）＋總筆數
+function searchSkus_(q, limit){
+  const text = readSearchIndex_();
+  if(text === null) return null;
+  const words = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const qk = normKey_(q);
+  const hits = [];
+  text.split('\n').forEach(function(line){
+    const a = line.split('\u0001');
+    if(a.length < 3) return;
+    let rank;
+    if(qk && a[0].indexOf(qk) === 0) rank = 0;
+    else if(qk && a[0].indexOf(qk) > 0) rank = 1;
+    else if(words.every(function(w){ return a[2].indexOf(w) >= 0 || a[0].indexOf(normKey_(w)) >= 0; })) rank = 2;
+    else return;
+    hits.push({sku: a[1], rank: rank});
+  });
+  hits.sort(function(x, y){ return x.rank - y.rank || x.sku.length - y.sku.length || (x.sku < y.sku ? -1 : 1); });
+  return {skus: hits.slice(0, limit).map(function(h){ return h.sku; }), total: hits.length};
+}
+
+// 顧客查價頁：關鍵字搜尋（品號一部分、品名、規格）
+function publicSearch_(body){
+  const deny = checkPublicAccess_(body && body.session);
+  if(deny) return deny;
+  const q = String((body && body.q) || '').trim();
+  if(q.length < 2) return {ok: false, error: '請至少輸入 2 個字'};
+  if(q.length > 40) return {ok: false, error: '關鍵字太長了'};
+  // 多抓一些：沒有價格的不給顧客看，濾掉後還要湊得到 20 筆
+  const r = searchSkus_(q, PUBLIC_SEARCH_MAX * 3);
+  if(!r) return {ok: false, error: '搜尋暫時不能用，請直接掃商品條碼'};
+  const items = [];
+  r.skus.forEach(function(sku){
+    if(items.length >= PUBLIC_SEARCH_MAX) return;
+    const x = itemFromCatalog_(sku, readBucket_(bucketOf_(sku)).i[sku], true);
+    if(!x.found || x.price === null) return;
+    items.push({sku: sku, name: x.name, spec: x.spec, price: x.price, image: x.image || ''});
+  });
+  return {ok: true, q: q, total: r.total, items: items, more: r.total > r.skus.length};
 }
 
 // 第一次部署後在編輯器執行一次：確認讀得到三個來源、建好銷售紀錄分頁。
