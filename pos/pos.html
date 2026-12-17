@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#16324f">
+<title>文山前台 POS（蝦皮價結帳計算）</title>
+<style>
+  :root{
+    --bg:#eef1f5; --card:#fff; --ink:#18212b; --muted:#6a7683; --line:#dde2e8;
+    --brand:#16324f; --pri:#1f6feb; --ok:#1f8a4c; --warn:#b26a00; --danger:#c62f2f; --r:12px;
+    --paper:58mm;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;font-size:16px;}
+  button{font:inherit;cursor:pointer;}
+  input,select{font:inherit;}
+  .top{background:var(--brand);color:#fff;display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:wrap;}
+  .top h1{font-size:18px;margin:0;white-space:nowrap;}
+  .top .sp{flex:1;}
+  .chip{border:0;border-radius:999px;background:rgba(255,255,255,.15);color:#fff;padding:6px 12px;font-size:14px;white-space:nowrap;}
+  .chip.ok{background:#1f8a4c;} .chip.err{background:#c62f2f;} .chip.warn{background:#b26a00;}
+  .tabs{display:flex;gap:4px;background:#0f2338;padding:0 10px;}
+  .tabs button{border:0;background:transparent;color:#b9c6d4;padding:10px 16px;font-size:15px;border-bottom:3px solid transparent;}
+  .tabs button.on{color:#fff;border-bottom-color:#5aa0ff;}
+  .view{display:none;} .view.on{display:block;}
+  .wrap{max-width:1100px;margin:0 auto;padding:12px;}
+  .card{background:var(--card);border-radius:var(--r);box-shadow:0 1px 4px rgba(0,0,0,.06);padding:12px;margin-bottom:12px;}
+  .btn{border:0;border-radius:10px;padding:10px 16px;background:#e3e8ee;color:var(--ink);font-weight:600;}
+  .btn.pri{background:var(--pri);color:#fff;} .btn.ok{background:var(--ok);color:#fff;} .btn.danger{background:var(--danger);color:#fff;}
+  .btn.sm{padding:6px 10px;font-size:14px;} .btn.lg{padding:16px 22px;font-size:20px;}
+  .btn:disabled{opacity:.45;cursor:not-allowed;}
+  .hint{color:var(--muted);font-size:13px;}
+  .row{display:flex;gap:8px;align-items:center;}
+  /* 收銀畫面 */
+  .pos{display:grid;grid-template-columns:1fr 340px;gap:12px;}
+  @media (max-width:820px){ .pos{grid-template-columns:1fr;} }
+  .scanrow{display:flex;gap:8px;}
+  .scanrow input{flex:1;min-width:0;font-size:20px;padding:12px 14px;border:2px solid var(--pri);border-radius:10px;}
+  .cart{margin-top:10px;}
+  .cart .empty{padding:40px 10px;text-align:center;color:var(--muted);}
+  .line{display:grid;grid-template-columns:1fr auto auto auto;gap:10px;align-items:center;padding:10px 4px;border-top:1px solid var(--line);}
+  .line:first-child{border-top:0;}
+  .line .nm{font-weight:600;line-height:1.3;word-break:break-word;}
+  .line .sub{font-size:13px;color:var(--muted);}
+  .line .pr{text-align:right;white-space:nowrap;}
+  .line .pr .u{font-size:13px;color:var(--muted);text-decoration:underline dotted;cursor:pointer;}
+  .line .pr .u.edited{color:var(--warn);}
+  .line .pr .t{font-weight:700;font-size:17px;}
+  .qty{display:flex;align-items:center;gap:4px;}
+  .qty button{width:34px;height:34px;border:0;border-radius:8px;background:#e3e8ee;font-size:20px;line-height:1;}
+  .qty span{min-width:34px;text-align:center;font-weight:700;font-size:17px;cursor:pointer;}
+  .rm{border:0;background:transparent;color:var(--danger);font-size:20px;padding:4px 6px;}
+  .line.flash{animation:fl .8s;}
+  @keyframes fl{from{background:#fff3b0;}to{background:transparent;}}
+  .sum .r{display:flex;justify-content:space-between;padding:6px 0;}
+  .sum .total{font-size:30px;font-weight:800;border-top:2px solid var(--ink);margin-top:6px;padding-top:10px;}
+  .sum .disc{color:var(--danger);}
+  /* 視窗 */
+  .mask{position:fixed;inset:0;background:rgba(10,20,30,.55);display:none;align-items:center;justify-content:center;z-index:40;padding:12px;}
+  .mask.show{display:flex;}
+  .dlg{background:#fff;border-radius:16px;width:100%;max-width:460px;max-height:94vh;overflow:auto;padding:18px;}
+  .dlg h2{margin:0 0 12px;font-size:20px;}
+  .dlg .big{font-size:40px;font-weight:800;text-align:center;margin:4px 0 14px;}
+  .pays{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+  .pays button{border:2px solid var(--line);background:#fff;border-radius:10px;padding:12px 4px;font-weight:700;}
+  .pays button.on{border-color:var(--pri);background:#e8f0ff;color:var(--pri);}
+  .field{margin-top:12px;}
+  .field label{display:block;font-size:14px;color:var(--muted);margin-bottom:4px;}
+  .field input,.field select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;font-size:18px;}
+  .quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
+  .quick button{border:0;background:#e3e8ee;border-radius:8px;padding:8px 12px;font-weight:600;}
+  .change{font-size:24px;font-weight:800;text-align:center;margin-top:12px;}
+  .change.neg{color:var(--danger);}
+  .acts{display:flex;gap:8px;margin-top:16px;} .acts .btn{flex:1;}
+  .diffl{background:#fff4f4;border:1px solid #f3c4c4;border-radius:10px;padding:8px 10px;font-size:14px;margin-bottom:6px;}
+  .diffl .lr{display:flex;justify-content:space-between;gap:8px;padding:3px 0;}
+  /* 收據 */
+  .rcpt{font-family:"Courier New",ui-monospace,monospace,"Noto Sans TC";font-size:13px;line-height:1.45;color:#000;
+        width:var(--paper);max-width:100%;margin:0 auto;padding:4px 2px;}
+  .rcpt .c{text-align:center;} .rcpt .b{font-weight:700;}
+  .rcpt .hr{border-top:1px dashed #000;margin:6px 0;}
+  .rcpt .lr{display:flex;justify-content:space-between;gap:6px;}
+  .rcpt .it{margin:3px 0;}
+  .rcpt .tot{font-size:17px;font-weight:700;}
+  #printArea{display:none;}
+  @media print{
+    @page{margin:0;size:var(--paper) auto;}
+    body > *:not(#printArea){display:none !important;}
+    #printArea{display:block !important;}
+    html,body{background:#fff;}
+  }
+  /* 今日銷售 */
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;}
+  .stat{background:#f5f7fa;border-radius:10px;padding:10px;}
+  .stat .k{font-size:13px;color:var(--muted);} .stat .v{font-size:22px;font-weight:800;}
+  table.list{width:100%;border-collapse:collapse;font-size:14px;}
+  table.list th,table.list td{padding:8px 6px;border-top:1px solid var(--line);text-align:left;vertical-align:top;}
+  table.list th{color:var(--muted);font-weight:600;border-top:0;}
+  table.list td.n{text-align:right;white-space:nowrap;}
+  tr.void td{color:#999;text-decoration:line-through;}
+  tr.pend td{background:#fff8e6;}
+  tr.fail td{background:#fdecec;}
+  .tag{display:inline-block;font-size:12px;border-radius:999px;padding:2px 8px;background:#e3e8ee;}
+  .tag.warn{background:#ffe7b3;} .tag.danger{background:#f8cccc;} .tag.ok{background:#cfeedd;}
+  #toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:60;min-width:240px;max-width:90vw;
+         padding:12px 18px;border-radius:12px;color:#fff;font-weight:700;text-align:center;display:none;box-shadow:0 6px 20px rgba(0,0,0,.25);}
+  #toast.ok{background:var(--ok);} #toast.err{background:var(--danger);} #toast.show{display:block;}
+  #toast small{display:block;font-weight:400;opacity:.9;margin-top:2px;}
+  /* 相機 */
+  #camMask{position:fixed;inset:0;background:#000;display:none;z-index:70;flex-direction:column;}
+  #camMask.show{display:flex;}
+  #camVideo{flex:1;width:100%;object-fit:cover;}
+  #camStatus{position:absolute;left:0;right:0;top:16px;text-align:center;color:#fff;text-shadow:0 1px 3px #000;}
+  #camClose{position:absolute;left:50%;transform:translateX(-50%);bottom:28px;border:0;border-radius:999px;background:#fff;padding:12px 32px;font-weight:700;}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>文山前台 POS</h1>
+  <span class="sp"></span>
+  <button class="chip" id="chipCashier" type="button">收銀：—</button>
+  <span class="chip" id="chipNet">連線中…</span>
+  <span class="chip warn" id="chipOutbox" style="display:none;"></span>
+</div>
+<div class="tabs">
+  <button type="button" data-v="sell" class="on">收銀</button>
+  <button type="button" data-v="day">今日紀錄</button>
+  <button type="button" data-v="set">設定</button>
+</div>
+
+<!-- 收銀 -->
+<section class="view on" id="v-sell"><div class="wrap"><div class="pos">
+  <div>
+    <div class="card">
+      <form class="scanrow" id="scanForm" autocomplete="off">
+        <input id="scanInput" placeholder="掃描條碼或輸入品號，按 Enter" enterkeyhint="go">
+        <button class="btn" type="button" id="btnCam" title="用相機掃">📷</button>
+        <button class="btn" type="button" id="btnMisc" title="沒有條碼的商品">＋自訂</button>
+      </form>
+      <div class="hint" id="scanHint" style="margin-top:6px;">同一個商品再掃一次＝數量 +1。點單價可以改價。</div>
+      <div class="hint" id="updHint"></div>
+    </div>
+    <div class="card cart" id="cartBox"></div>
+  </div>
+  <div>
+    <div class="card sum">
+      <div class="r"><span>品項／件數</span><span id="sCount">0／0</span></div>
+      <div class="r"><span>小計</span><span id="sSub">0</span></div>
+      <div class="r disc"><span>折扣 <button class="btn sm" type="button" id="btnDisc">設定</button></span><span id="sDisc">0</span></div>
+      <div class="r total"><span>應收</span><span id="sTotal">0</span></div>
+      <button class="btn ok lg" type="button" id="btnPay" style="width:100%;margin-top:12px;">結帳金額</button>
+      <div class="hint" id="cosmosHint" style="margin-top:8px;"></div>
+      <button class="btn" type="button" id="btnClear" style="width:100%;margin-top:8px;">清空</button>
+    </div>
+    <div class="card" id="lastBox" style="display:none;"></div>
+  </div>
+</div></div></section>
+
+<!-- 今日銷售 -->
+<section class="view" id="v-day"><div class="wrap">
+  <div class="card">
+    <div class="row" style="flex-wrap:wrap;">
+      <input type="date" id="dayPick" style="padding:8px;border:1px solid var(--line);border-radius:8px;">
+      <button class="btn pri" type="button" id="btnDayLoad">重新整理</button>
+      <span class="hint" id="dayHint"></span>
+    </div>
+  </div>
+  <div class="card"><div class="stats" id="dayStats"></div></div>
+  <div class="card" style="overflow:auto;"><table class="list" id="dayTable"></table></div>
+</div></section>
+
+<!-- 設定 -->
+<section class="view" id="v-set"><div class="wrap">
+  <div class="card">
+    <div class="field"><label>收據抬頭（店名）</label><input id="setTitle"></div>
+    <div class="field"><label>收據第二行（地址／電話，可空白）</label><input id="setSub"></div>
+    <div class="field"><label>收據紙寬</label>
+      <select id="setPaper"><option value="58mm">58mm 感熱紙</option><option value="80mm">80mm 感熱紙</option><option value="A4">A4 一般紙</option></select></div>
+    <div class="field"><label>結帳後自動列印收據</label>
+      <select id="setAutoPrint"><option value="0">不要，按了才印</option><option value="1">要</option></select></div>
+    <div class="field"><label>這台機器的名稱（寫在銷售紀錄裡，方便查是哪一台）</label><input id="setDevice"></div>
+    <div class="field"><label>後端網址（空白＝用 config.js 裡的）</label><input id="setApi"></div>
+    <div class="acts"><button class="btn pri" type="button" id="btnSaveSet">儲存</button>
+      <button class="btn" type="button" id="btnTestApi">測試連線</button></div>
+    <p class="hint" id="setHint"></p>
+  </div>
+  <div class="card">
+    <b>說明</b>
+    <ul class="hint" style="line-height:1.8;padding-left:18px;margin:6px 0;">
+      <li>這套只負責「照蝦皮價格算結帳金額」。實際銷貨、收款、開發票照舊在 COSMOS POS 做。</li>
+      <li>價格用蝦皮賣場售價（每週「蝦皮資料更新」匯入的那份）。同一個品號在好幾個賣場時，以後端設定的優先賣場為準；蝦皮沒上架的才用 ERP 價，標「ERP價」。</li>
+      <li>紅色「COSMOS」標籤＝COSMOS（ERP）裡的價格跟蝦皮價不一樣，在 COSMOS 結帳時要改成這邊的價格。</li>
+      <li>按「完成」會在 POS 自己的試算表「POS結帳紀錄」留一份計算紀錄（跟出貨系統分開），方便事後對帳。</li>
+      <li>斷線也能先算：紀錄先存在這台，連上線自動補送（上方黃色標籤）。</li>
+    </ul>
+  </div>
+</div></section>
+
+<!-- 完成結帳 -->
+<div class="mask" id="payMask"><div class="dlg">
+  <h2>結帳金額</h2>
+  <div class="big" id="payTotal">NT$ 0</div>
+  <div id="payDiff"></div>
+  <div class="field"><label>備註（可空白）</label><input id="payNote"></div>
+  <p class="hint">實際收款、開發票請在 COSMOS 完成。按「完成」只會存一份計算紀錄，並清空購物清單。</p>
+  <div class="acts"><button class="btn" type="button" id="payCancel">返回</button>
+    <button class="btn ok lg" type="button" id="payOk">完成</button></div>
+</div></div>
+
+<!-- 折扣 -->
+<div class="mask" id="discMask"><div class="dlg">
+  <h2>整單折扣</h2>
+  <div class="pays" style="grid-template-columns:1fr 1fr;" id="discType">
+    <button type="button" data-t="amt" class="on">折抵金額</button><button type="button" data-t="pct">打折（%）</button>
+  </div>
+  <div class="field"><label id="discLabel">折抵多少元</label><input id="discVal" inputmode="decimal"></div>
+  <div class="quick" id="discQuick"></div>
+  <div class="acts"><button class="btn" type="button" id="discNone">不打折</button>
+    <button class="btn pri" type="button" id="discOk">套用</button></div>
+</div></div>
+
+<!-- 收據 -->
+<div class="mask" id="rcptMask"><div class="dlg">
+  <div id="rcptView"></div>
+  <div class="acts"><button class="btn" type="button" id="rcptPrint">🖨 列印</button>
+    <button class="btn pri" type="button" id="rcptClose">下一位客人</button></div>
+</div></div>
+
+<div id="printArea"></div>
+<div id="toast"></div>
+<div id="camMask"><video id="camVideo" playsinline muted autoplay></video><div id="camStatus"></div>
+  <button id="camClose" type="button">關閉</button></div>
+
+<script src="config.js?v=2026-12-17"></script>
+<script src="camscan.js?v=2026-12-17"></script>
+<script>
+// ====================== 文山倉 POS ======================
+// 照蝦皮價格算結帳金額。實際銷貨、收款、開發票仍在 COSMOS POS；這裡不收款。
+// POS 自己的後端（pos/Code.gs，獨立的 Apps Script 專案，不是出貨系統那個）。動作：posLookup／posCheckout／posVoid／posDaySummary。
+// 離線優先：結帳先存本機待送區（outbox），再背景送後端；後端用單號擋重複，所以重送不會記兩次。
+const DEFAULT_API = window.POS_API_URL || '';
+const K = {set:'wsPosSettings', items:'wsPosItems', cart:'wsPosCart', outbox:'wsPosOutbox', recent:'wsPosRecent'};
+const ITEM_FRESH_MS = 5 * 60 * 1000;   // 本機價格快取多久內直接用（跟後端快取一樣 5 分鐘）
+const RECENT_MAX = 100;
+
+function load(k, d){ try{ const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; }catch(e){ return d; } }
+function save(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function money(n){ return Number(n || 0).toLocaleString('zh-TW', {maximumFractionDigits: 2}); }
+function r2(n){ return Math.round(Number(n) * 100) / 100; }
+function $(id){ return document.getElementById(id); }
+
+let settings = Object.assign({api: '', cashier: '', device: '', title: '秀山莊 文山倉', sub: '',
+                              paper: '58mm', autoPrint: '0', devId: ''}, load(K.set, {}));
+if(!settings.devId){ settings.devId = Math.random().toString(36).slice(2, 6).toUpperCase(); save(K.set, settings); }
+let itemCache = load(K.items, {});
+let cart = load(K.cart, {lines: [], discount: {type: 'amt', value: 0}});
+let outbox = load(K.outbox, []);
+let recent = load(K.recent, []);
+
+// ---------- 小工具：聲音、提示 ----------
+let audioCtx = null;
+function beep(ok){
+  try{
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = ok ? 1500 : 300; o.type = ok ? 'sine' : 'square';
+    g.gain.value = 0.08; o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + (ok ? 0.08 : 0.35));
+  }catch(e){}
+}
+let toastT = null;
+function toast(kind, title, sub, ms){
+  const el = $('toast');
+  el.className = kind + ' show';
+  el.innerHTML = esc(title) + (sub ? '<small>' + esc(sub) + '</small>' : '');
+  clearTimeout(toastT);
+  toastT = setTimeout(function(){ el.className = ''; }, ms || 1800);
+}
+
+// ---------- 後端 ----------
+async function api(action, payload, timeoutMs){
+  const ctl = new AbortController();
+  const url = settings.api || DEFAULT_API;
+  if(!url) throw Object.assign(new Error('還沒設定後端網址（設定 → 後端網址，或改 config.js）'), {business: true});
+  const t = setTimeout(function(){ ctl.abort(); }, timeoutMs || 30000);
+  try{
+    const res = await fetch(url, {method: 'POST',
+      headers: {'Content-Type': 'text/plain;charset=utf-8'},
+      body: JSON.stringify(Object.assign({action: action}, payload || {})), signal: ctl.signal});
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if(data && data.ok === false && data.error && String(data.error).indexOf('unknown action') >= 0){
+      throw Object.assign(new Error('後端網址不對，或後端版本太舊（請確認貼的是 POS 後端的網址）'), {business: true});
+    }
+    setNet(true);
+    return data;
+  }catch(err){
+    if(!err.business) setNet(false);
+    throw err;
+  }finally{ clearTimeout(t); }
+}
+function setNet(ok){
+  const c = $('chipNet');
+  c.className = 'chip ' + (ok ? 'ok' : 'err');
+  c.textContent = ok ? '已連線' : '離線';
+}
+
+// ---------- 收銀人員 ----------
+function renderCashier(){ $('chipCashier').textContent = '收銀：' + (settings.cashier || '（點這裡填）'); }
+function askCashier(){
+  const v = prompt('收銀人員姓名', settings.cashier || '');
+  if(v === null) return false;
+  settings.cashier = v.trim(); save(K.set, settings); renderCashier();
+  return !!settings.cashier;
+}
+$('chipCashier').addEventListener('click', askCashier);
+
+// ---------- 加入商品 ----------
+function cleanCode(s){ return String(s || '').replace(/\\[nr]$/g, '').trim(); }
+
+async function addCode(raw){
+  const code = cleanCode(raw);
+  if(!code) return;
+  // 購物車裡已經有同一個條碼/品號 → 直接 +1，不用再問後端
+  const exist = cart.lines.find(function(l){ return l.sku === code || (l.codes || []).indexOf(code) >= 0; });
+  if(exist){ exist.qty++; afterCartChange(exist.sku); beep(true); return; }
+
+  let it = itemCache[code];
+  if(!it || Date.now() - it.t > ITEM_FRESH_MS){
+    $('scanHint').textContent = '查詢中… ' + code;
+    try{
+      const res = await api('posLookup', {codes: [code]}, 20000);
+      if(!res || !res.ok) throw Object.assign(new Error((res && res.error) || '查詢失敗'), {business: true});
+      const x = res.items[0];
+      if(x.ok){
+        it = {sku: x.sku, name: x.name, spec: x.spec, price: x.price, priceSource: x.priceSource, shop: x.shop || '',
+              erpPrice: x.erpPrice, t: Date.now()};
+        if(res.updatedAt) $('updHint').textContent = '蝦皮價格資料更新於 ' + res.updatedAt;
+        itemCache[code] = it;
+        if(x.sku !== code) itemCache[x.sku] = it;
+        trimItemCache(); save(K.items, itemCache);
+      }else{
+        $('scanHint').textContent = '';
+        beep(false);
+        const why = x.reason === 'no_price' ? '蝦皮沒上架、ERP 也沒有價格' : '查不到這個條碼／品號';
+        if(confirm(why + '：' + code + (x.name ? '（' + x.name + '）' : '') + '\n\n要手動輸入價格加入嗎？')){
+          addMisc(x.sku || code, x.name || '');
+        }
+        return;
+      }
+    }catch(err){
+      if(!it){
+        $('scanHint').textContent = '';
+        beep(false);
+        toast('err', err.business ? err.message : '連不上後端，查不到價格', code, 2600);
+        return;
+      }
+      // 離線但這台以前查過 → 用舊價格，提醒一下
+      toast('err', '離線中，用上次查到的價格', it.name, 1800);
+    }
+  }
+  $('scanHint').textContent = '';
+  const ex2 = cart.lines.find(function(l){ return l.sku === it.sku; });
+  if(ex2){
+    ex2.qty++; if((ex2.codes || []).indexOf(code) < 0) (ex2.codes = ex2.codes || []).push(code);
+  }else{
+    cart.lines.push({sku: it.sku, codes: [code], name: it.name, spec: it.spec, qty: 1,
+                     priceSource: it.priceSource, shop: it.shop, shopeePrice: it.priceSource === 'shopee' ? it.price : '',
+                     erpPrice: it.erpPrice == null ? '' : it.erpPrice, unitPrice: it.price, edited: false});
+  }
+  beep(true);
+  afterCartChange(it.sku);
+}
+function trimItemCache(){
+  const keys = Object.keys(itemCache);
+  if(keys.length <= 3000) return;
+  keys.sort(function(a, b){ return itemCache[a].t - itemCache[b].t; });
+  keys.slice(0, keys.length - 2500).forEach(function(k){ delete itemCache[k]; });
+}
+
+function addMisc(sku, name){
+  const nm = prompt('品名', name || '');
+  if(nm === null) return;
+  const p = prompt('單價（元）', '');
+  if(p === null) return;
+  const price = Number(String(p).replace(/[,\s]/g, ''));
+  if(!isFinite(price) || price < 0){ toast('err', '價格不對'); return; }
+  const s = String(sku || '').trim() || 'MISC';
+  cart.lines.push({sku: s, codes: [], name: nm.trim() || '自訂品項', spec: '', qty: 1, priceSource: 'manual',
+                   shopeePrice: '', erpPrice: '', unitPrice: price, edited: true, misc: true});
+  afterCartChange(s);
+}
+
+// ---------- 購物車 ----------
+function calc(){
+  let sub = 0, qty = 0;
+  cart.lines.forEach(function(l){ sub += l.qty * l.unitPrice; qty += l.qty; });
+  sub = r2(sub);
+  const d = cart.discount || {type: 'amt', value: 0};
+  let disc = d.type === 'pct' ? Math.round(sub * (Number(d.value) || 0) / 100) : (Number(d.value) || 0);
+  disc = Math.max(0, Math.min(sub, r2(disc)));
+  return {sub: sub, qty: qty, disc: disc, total: r2(sub - disc)};
+}
+// COSMOS 的價格就是 ERP 價。跟這邊要收的單價不一樣＝在 COSMOS 結帳時要手動改價。
+function needsCosmosFix(l){ return l.erpPrice !== '' && l.erpPrice != null && Number(l.erpPrice) !== Number(l.unitPrice); }
+function afterCartChange(flashSku){
+  save(K.cart, cart);
+  renderCart(flashSku);
+}
+function renderCart(flashSku){
+  const box = $('cartBox');
+  if(!cart.lines.length){
+    box.innerHTML = '<div class="empty">掃描商品條碼開始計算</div>';
+  }else{
+    box.innerHTML = cart.lines.map(function(l, i){
+      const src = l.priceSource === 'shopee' ? '<span class="tag ok">蝦皮' + (l.shop ? '・' + esc(l.shop) : '') + '</span>'
+                : l.priceSource === 'erp' ? '<span class="tag warn">ERP價（蝦皮沒上架）</span>' : '<span class="tag">手動</span>';
+      const diff = needsCosmosFix(l) ? '　<span class="tag danger">COSMOS ' + money(l.erpPrice) + ' → 要改價</span>' : '';
+      return '<div class="line' + (l.sku === flashSku ? ' flash' : '') + '" data-i="' + i + '">' +
+        '<div><div class="nm">' + esc(l.name || l.sku) + '</div>' +
+        '<div class="sub">' + esc(l.spec ? l.spec + '　' : '') + esc(l.sku) +
+          '</div><div class="sub" style="margin-top:3px;">' + src + diff + '</div></div>' +
+        '<div class="qty"><button type="button" data-a="dec">−</button><span data-a="qty">' + l.qty +
+          '</span><button type="button" data-a="inc">＋</button></div>' +
+        '<div class="pr"><div class="u' + (l.edited ? ' edited' : '') + '" data-a="price">@' + money(l.unitPrice) +
+          (l.edited && !l.misc ? '（改價）' : '') + '</div><div class="t">' + money(l.qty * l.unitPrice) + '</div></div>' +
+        '<button class="rm" type="button" data-a="rm" title="移除">✕</button></div>';
+    }).join('');
+  }
+  const c = calc();
+  $('sCount').textContent = cart.lines.length + '／' + c.qty;
+  $('sSub').textContent = money(c.sub);
+  $('sDisc').textContent = c.disc ? '−' + money(c.disc) + (cart.discount.type === 'pct' ? '（' + cart.discount.value + '%）' : '') : '0';
+  $('sTotal').textContent = money(c.total);
+  $('btnPay').disabled = !cart.lines.length;
+  const nFix = cart.lines.filter(needsCosmosFix).length;
+  $('cosmosHint').innerHTML = nFix ? '<span style="color:var(--danger);">有 ' + nFix + ' 項在 COSMOS 要改價</span>' : '';
+}
+$('cartBox').addEventListener('click', function(e){
+  const a = e.target.getAttribute('data-a');
+  if(!a) return;
+  const row = e.target.closest('.line');
+  const i = Number(row.getAttribute('data-i'));
+  const l = cart.lines[i];
+  if(!l) return;
+  if(a === 'inc') l.qty++;
+  else if(a === 'dec'){ if(l.qty > 1) l.qty--; else if(confirm('移除「' + (l.name || l.sku) + '」？')) cart.lines.splice(i, 1); }
+  else if(a === 'rm'){ cart.lines.splice(i, 1); }
+  else if(a === 'qty'){
+    const v = prompt('數量', String(l.qty));
+    if(v === null) return focusScan();
+    const n = Math.floor(Number(v));
+    if(!(n > 0) || n > 9999){ toast('err', '數量不對'); return focusScan(); }
+    l.qty = n;
+  }else if(a === 'price'){
+    const v = prompt('單價（元）' + (l.shopeePrice !== '' ? '　蝦皮 ' + money(l.shopeePrice) : '') +
+                     (l.erpPrice !== '' ? '　COSMOS／ERP ' + money(l.erpPrice) : ''), String(l.unitPrice));
+    if(v === null) return focusScan();
+    const p = Number(String(v).replace(/[,\s]/g, ''));
+    if(!isFinite(p) || p < 0){ toast('err', '價格不對'); return focusScan(); }
+    if(p !== l.unitPrice){ l.unitPrice = p; l.edited = true; }
+  }
+  afterCartChange();
+  focusScan();
+});
+$('btnClear').addEventListener('click', function(){
+  if(!cart.lines.length) return;
+  if(!confirm('清空目前的購物清單？')) return;
+  cart = {lines: [], discount: {type: 'amt', value: 0}};
+  afterCartChange(); focusScan();
+});
+
+// ---------- 折扣 ----------
+let discType = 'amt';
+function renderDiscQuick(){
+  $('discLabel').textContent = discType === 'amt' ? '折抵多少元' : '折扣百分比（例如 10 = 打九折）';
+  const q = discType === 'amt' ? [10, 50, 100, 200, 500] : [5, 10, 15, 20, 30];
+  $('discQuick').innerHTML = q.map(function(v){
+    return '<button type="button" data-v="' + v + '">' + (discType === 'amt' ? '−' + v : (100 - v) / 10 + ' 折') + '</button>';
+  }).join('');
+  Array.prototype.forEach.call($('discType').children, function(b){ b.classList.toggle('on', b.getAttribute('data-t') === discType); });
+}
+$('btnDisc').addEventListener('click', function(){
+  discType = cart.discount.type || 'amt';
+  $('discVal').value = cart.discount.value || '';
+  renderDiscQuick();
+  $('discMask').classList.add('show');
+  setTimeout(function(){ $('discVal').focus(); }, 50);
+});
+$('discType').addEventListener('click', function(e){ const t = e.target.getAttribute('data-t'); if(t){ discType = t; renderDiscQuick(); } });
+$('discQuick').addEventListener('click', function(e){ const v = e.target.getAttribute('data-v'); if(v) $('discVal').value = v; });
+$('discNone').addEventListener('click', function(){ cart.discount = {type: 'amt', value: 0}; $('discMask').classList.remove('show'); afterCartChange(); focusScan(); });
+$('discOk').addEventListener('click', function(){
+  const v = Number($('discVal').value || 0);
+  if(!isFinite(v) || v < 0 || (discType === 'pct' && v > 100)){ toast('err', '折扣不對'); return; }
+  cart.discount = {type: discType, value: v};
+  $('discMask').classList.remove('show'); afterCartChange(); focusScan();
+});
+
+// ---------- 結帳金額（實際收款、發票在 COSMOS） ----------
+function openPay(){
+  if(!cart.lines.length) return;
+  if(!settings.cashier && !askCashier()){ toast('err', '請先填收銀人員'); return; }
+  const c = calc();
+  $('payTotal').textContent = 'NT$ ' + money(c.total);
+  const fix = cart.lines.filter(needsCosmosFix);
+  $('payDiff').innerHTML = fix.length
+    ? '<div class="diffl"><b style="color:var(--danger);">COSMOS 要改價（' + fix.length + ' 項）</b>' + fix.map(function(l){
+        return '<div class="lr"><span>' + esc(l.name || l.sku) + (l.spec ? ' ' + esc(l.spec) : '') + ' ×' + l.qty +
+          '</span><span style="white-space:nowrap;">' + money(l.erpPrice) + ' → <b>' + money(l.unitPrice) + '</b></span></div>';
+      }).join('') + '</div>'
+    : '<p class="hint" style="text-align:center;">所有品項的價格跟 COSMOS 一樣，不用改價</p>';
+  if(c.disc) $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">另有整單折扣 −' + money(c.disc) + '</p>';
+  $('payNote').value = '';
+  $('payMask').classList.add('show');
+}
+$('btnPay').addEventListener('click', openPay);
+$('payNote').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('payOk').click(); });
+$('payCancel').addEventListener('click', function(){ $('payMask').classList.remove('show'); focusScan(); });
+$('payOk').addEventListener('click', function(){
+  const c = calc();
+  const sale = {
+    receiptNo: newReceiptNo(), cashier: settings.cashier, device: settings.device || settings.devId,
+    discount: c.disc, note: $('payNote').value.trim(),
+    items: cart.lines.map(function(l){ return {sku: l.sku, name: l.name, spec: l.spec, qty: l.qty,
+      priceSource: l.priceSource, shopeePrice: l.shopeePrice, erpPrice: l.erpPrice, unitPrice: l.unitPrice, edited: !!l.edited}; }),
+    // 以下只給本機明細用，後端會自己重算
+    subtotal: c.sub, total: c.total, time: nowText(), status: 'pending'
+  };
+  outbox.push(sale); save(K.outbox, outbox);
+  recent.unshift(sale); recent = recent.slice(0, RECENT_MAX); save(K.recent, recent);
+  cart = {lines: [], discount: {type: 'amt', value: 0}};
+  afterCartChange();
+  $('payMask').classList.remove('show');
+  showReceipt(sale);
+  if(settings.autoPrint === '1') printReceipt(sale);
+  renderOutbox(); renderLast();
+  flushOutbox();
+});
+function pad(n){ return (n < 10 ? '0' : '') + n; }
+function nowText(){ const d = new Date(); return d.getFullYear() + '/' + pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
+function newReceiptNo(){
+  const d = new Date();
+  return 'P' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) +
+         '-' + settings.devId + Math.random().toString(36).slice(2, 4).toUpperCase();
+}
+
+// ---------- 待送區 ----------
+let flushing = false;
+async function flushOutbox(){
+  if(flushing) return;
+  flushing = true;
+  try{
+    for(const sale of outbox.slice()){
+      if(sale.status === 'failed') continue;   // 後端拒收的要人看過，不自動重送
+      let res;
+      try{ res = await api('posCheckout', {sale: sale}, 40000); }
+      catch(err){ if(err.business){ toast('err', err.message, '', 3000); } break; }   // 斷線：下次再送
+      const r = recent.find(function(x){ return x.receiptNo === sale.receiptNo; });
+      if(res && res.ok){
+        outbox = outbox.filter(function(x){ return x.receiptNo !== sale.receiptNo; });
+        if(r){ r.status = 'sent'; r.total = res.total; if(res.time) r.time = res.time; }
+      }else{
+        sale.status = 'failed'; sale.error = (res && res.error) || '後端拒收';
+        if(r){ r.status = 'failed'; r.error = sale.error; }
+        toast('err', '有一張單後端不收', sale.receiptNo + '：' + sale.error, 5000);
+      }
+      save(K.outbox, outbox); save(K.recent, recent);
+      renderOutbox(); renderLast();
+    }
+  }finally{ flushing = false; }
+}
+function renderOutbox(){
+  const n = outbox.length, f = outbox.filter(function(x){ return x.status === 'failed'; }).length;
+  const c = $('chipOutbox');
+  c.style.display = n ? '' : 'none';
+  c.className = 'chip ' + (f ? 'err' : 'warn');
+  c.textContent = f ? f + ' 張被拒收・共 ' + n + ' 張未上傳' : n + ' 張待上傳';
+}
+$('chipOutbox').addEventListener('click', function(){ switchView('day'); });
+setInterval(function(){ if(outbox.length) flushOutbox(); }, 20000);
+window.addEventListener('online', flushOutbox);
+
+// ---------- 收據 ----------
+function receiptHtml(s){
+  const title = settings.title || '秀山莊 文山倉';
+  const lines = s.items.map(function(it){
+    return '<div class="it"><div>' + esc(it.name || it.sku) + (it.spec ? ' ' + esc(it.spec) : '') + '</div>' +
+      '<div class="lr"><span>' + it.qty + ' x ' + money(it.unitPrice) + '</span><span>' + money(it.qty * it.unitPrice) + '</span></div></div>';
+  }).join('');
+  return '<div class="rcpt">' +
+    '<div class="c b" style="font-size:16px;">' + esc(title) + '</div>' +
+    (settings.sub ? '<div class="c">' + esc(settings.sub) + '</div>' : '') +
+    '<div class="c">結帳金額明細</div><div class="hr"></div>' +
+    '<div>單號：' + esc(s.receiptNo) + '</div><div>時間：' + esc(s.time) + '</div><div>收銀：' + esc(s.cashier) + '</div>' +
+    '<div class="hr"></div>' + lines + '<div class="hr"></div>' +
+    '<div class="lr"><span>小計</span><span>' + money(s.subtotal) + '</span></div>' +
+    (s.discount ? '<div class="lr"><span>折扣</span><span>-' + money(s.discount) + '</span></div>' : '') +
+    '<div class="lr tot"><span>合計</span><span>NT$ ' + money(s.total) + '</span></div>' +
+    (s.note ? '<div>備註：' + esc(s.note) + '</div>' : '') +
+    '<div class="hr"></div><div class="c">依蝦皮售價計算，非統一發票</div><div class="c">謝謝光臨</div></div>';
+}
+let rcptShown = null;
+function showReceipt(s){
+  rcptShown = s;
+  $('rcptView').innerHTML = '<div class="change" style="color:var(--ok);margin:0 0 10px;">已存檔　應收 NT$ ' + money(s.total) +
+    '</div>' + receiptHtml(s);
+  $('rcptMask').classList.add('show');
+}
+function printReceipt(s){
+  document.documentElement.style.setProperty('--paper', settings.paper === 'A4' ? '80mm' : settings.paper);
+  $('printArea').innerHTML = receiptHtml(s);
+  setTimeout(function(){ window.print(); }, 50);
+}
+$('rcptPrint').addEventListener('click', function(){ if(rcptShown) printReceipt(rcptShown); });
+$('rcptClose').addEventListener('click', function(){ $('rcptMask').classList.remove('show'); focusScan(); });
+
+function renderLast(){
+  const box = $('lastBox');
+  const list = recent.slice(0, 5);
+  if(!list.length){ box.style.display = 'none'; return; }
+  box.style.display = '';
+  box.innerHTML = '<b>最近結帳</b>' + list.map(function(s, i){
+    const st = s.status === 'sent' ? '' : s.status === 'failed' ? ' <span class="tag danger">被拒收</span>'
+             : s.status === 'void' ? ' <span class="tag">作廢</span>' : ' <span class="tag warn">待上傳</span>';
+    return '<div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding:6px 0;font-size:14px;">' +
+      '<span>' + esc(s.time.slice(11, 16)) + '　NT$ ' + money(s.total) + '　' + s.items.length + ' 項' + st + '</span>' +
+      '<button class="btn sm" type="button" data-i="' + i + '">明細</button></div>';
+  }).join('');
+}
+$('lastBox').addEventListener('click', function(e){
+  const i = e.target.getAttribute('data-i');
+  if(i !== null && recent[i]) showReceipt(recent[i]);
+});
+
+// ---------- 今日銷售 ----------
+function todayIso(){ const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+let dayData = null;
+async function loadDay(){
+  const iso = $('dayPick').value || todayIso();
+  const day = iso.replace(/-/g, '/');
+  $('dayHint').textContent = '讀取中…';
+  try{
+    const res = await api('posDaySummary', {date: day}, 30000);
+    if(!res || !res.ok) throw new Error((res && res.error) || '讀取失敗');
+    dayData = res;
+    $('dayHint').textContent = '';
+  }catch(err){
+    dayData = {date: day, count: 0, voidCount: 0, total: 0, qty: 0, receipts: [], offline: true};
+    $('dayHint').textContent = '讀不到後端：' + err.message + '（下面只列這台還沒上傳的）';
+  }
+  renderDay();
+}
+function renderDay(){
+  const d = dayData;
+  if(!d) return;
+  const pend = outbox.filter(function(s){ return s.time.slice(0, 10) === d.date; });
+  const pendTotal = pend.filter(function(s){ return s.status !== 'failed'; }).reduce(function(a, s){ return a + s.total; }, 0);
+  let html = '<div class="stat"><div class="k">' + esc(d.date) + ' 結帳金額合計</div><div class="v">NT$ ' + money(d.total) + '</div></div>' +
+    '<div class="stat"><div class="k">單數／件數</div><div class="v">' + d.count + '／' + d.qty + '</div></div>';
+  if(d.voidCount) html += '<div class="stat"><div class="k">作廢</div><div class="v">' + d.voidCount + ' 張</div></div>';
+  if(pend.length) html += '<div class="stat" style="background:#fff3d6;"><div class="k">這台還沒上傳</div><div class="v">' + pend.length + ' 張／' + money(pendTotal) + '</div></div>';
+  $('dayStats').innerHTML = html;
+
+  const rows = pend.map(function(s){ return {receiptNo: s.receiptNo, time: s.time, cashier: s.cashier,
+      total: s.total, qty: s.items.reduce(function(a, x){ return a + x.qty; }, 0), items: s.items,
+      local: true, failed: s.status === 'failed', error: s.error}; })
+    .concat(d.receipts);
+  $('dayTable').innerHTML = '<tr><th>時間</th><th>單號</th><th>收銀</th><th>內容</th><th class="n">金額</th><th></th></tr>' +
+    (rows.length ? rows.map(function(r){
+      const cls = r.voided ? 'void' : r.failed ? 'fail' : r.local ? 'pend' : '';
+      const tag = r.voided ? '<span class="tag">作廢</span>' : r.failed ? '<span class="tag danger" title="' + esc(r.error) + '">被拒收</span>'
+                : r.local ? '<span class="tag warn">待上傳</span>' : '';
+      const content = r.items.slice(0, 3).map(function(x){ return esc(x.name || x.sku) + '×' + x.qty; }).join('、') +
+                      (r.items.length > 3 ? ' …共 ' + r.items.length + ' 項' : '');
+      return '<tr class="' + cls + '"><td>' + esc(String(r.time).slice(11, 16)) + '</td><td>' + esc(r.receiptNo) + ' ' + tag + '</td>' +
+        '<td>' + esc(r.cashier) + '</td><td>' + content + (r.failed ? '<div class="hint" style="color:var(--danger);">' + esc(r.error) + '</div>' : '') + '</td>' +
+        '<td class="n">' + money(r.total) + '</td>' +
+        '<td style="white-space:nowrap;">' +
+          (localReceipt(r.receiptNo) ? '<button class="btn sm" type="button" data-print="' + esc(r.receiptNo) + '">補印</button> ' : '') +
+          (r.voided ? '' : '<button class="btn sm danger" type="button" data-void="' + esc(r.receiptNo) + '">作廢</button>') +
+        '</td></tr>';
+    }).join('') : '<tr><td colspan="6" class="hint" style="text-align:center;padding:30px;">這天還沒有結帳紀錄</td></tr>');
+}
+function localReceipt(no){ return recent.find(function(s){ return s.receiptNo === no; }); }
+$('dayTable').addEventListener('click', async function(e){
+  const p = e.target.getAttribute('data-print');
+  if(p){ const s = localReceipt(p); if(s) printReceipt(s); return; }
+  const no = e.target.getAttribute('data-void');
+  if(!no) return;
+  const by = settings.cashier || prompt('作廢人員姓名', '');
+  if(!by) return;
+  const reason = prompt('確定要作廢 ' + no + '？\n請填原因（例如：客人沒買、打錯）', '');
+  if(reason === null) return;
+  // 還沒送出去的單：直接從待送區拿掉就好
+  const inBox = outbox.find(function(s){ return s.receiptNo === no; });
+  if(inBox){
+    outbox = outbox.filter(function(s){ return s.receiptNo !== no; });
+    save(K.outbox, outbox);
+    const r = localReceipt(no); if(r){ r.status = 'void'; save(K.recent, recent); }
+    renderOutbox(); renderLast(); renderDay();
+    toast('ok', '已作廢（這張還沒上傳，直接取消）');
+    return;
+  }
+  try{
+    const res = await api('posVoid', {receiptNo: no, by: by, reason: reason}, 30000);
+    if(!res || !res.ok) throw new Error((res && res.error) || '作廢失敗');
+    const r = localReceipt(no); if(r){ r.status = 'void'; save(K.recent, recent); }
+    toast('ok', '已作廢', no); renderLast(); loadDay();
+  }catch(err){ toast('err', '作廢失敗', err.message, 3000); }
+});
+$('btnDayLoad').addEventListener('click', loadDay);
+$('dayPick').addEventListener('change', loadDay);
+
+// ---------- 設定 ----------
+function fillSettings(){
+  $('setTitle').value = settings.title || ''; $('setSub').value = settings.sub || '';
+  $('setPaper').value = settings.paper || '58mm'; $('setAutoPrint').value = settings.autoPrint || '0';
+  $('setDevice').value = settings.device || ''; $('setApi').value = settings.api || '';
+}
+$('btnSaveSet').addEventListener('click', function(){
+  settings.title = $('setTitle').value.trim(); settings.sub = $('setSub').value.trim();
+  settings.paper = $('setPaper').value; settings.autoPrint = $('setAutoPrint').value;
+  settings.device = $('setDevice').value.trim(); settings.api = $('setApi').value.trim();
+  save(K.set, settings);
+  $('setHint').textContent = '已儲存';
+});
+$('btnTestApi').addEventListener('click', async function(){
+  $('setHint').textContent = '測試中…';
+  try{
+    const r = await api('__versioncheck__', {}, 20000);
+    $('setHint').textContent = '連線正常，後端版本 ' + (r && r.version);
+  }catch(err){ $('setHint').textContent = '連線失敗：' + err.message; }
+});
+
+// ---------- 畫面切換、掃描輸入 ----------
+function switchView(v){
+  Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function(b){ b.classList.toggle('on', b.getAttribute('data-v') === v); });
+  Array.prototype.forEach.call(document.querySelectorAll('.view'), function(s){ s.classList.toggle('on', s.id === 'v-' + v); });
+  if(v === 'day'){ if(!$('dayPick').value) $('dayPick').value = todayIso(); loadDay(); }
+  if(v === 'set') fillSettings();
+  if(v === 'sell') focusScan();
+}
+document.querySelector('.tabs').addEventListener('click', function(e){ const v = e.target.getAttribute('data-v'); if(v) switchView(v); });
+
+function anyDialogOpen(){ return !!document.querySelector('.mask.show') || $('camMask').classList.contains('show'); }
+function focusScan(){
+  if(anyDialogOpen() || !$('v-sell').classList.contains('on')) return;
+  // 手機上一直把焦點拉回來會一直彈鍵盤，只在有實體鍵盤的大螢幕才自動對焦
+  if(window.matchMedia('(pointer:fine)').matches || window.innerWidth >= 900) $('scanInput').focus();
+}
+$('scanForm').addEventListener('submit', function(e){
+  e.preventDefault();
+  const v = $('scanInput').value; $('scanInput').value = '';
+  addCode(v);
+});
+// 手持掃描器把換行打成字面「\n」的情況（見 index.html wireScanInput 的說明）
+$('scanInput').addEventListener('input', function(){
+  const v = $('scanInput').value;
+  if(/\\[nr]$/.test(v)){ $('scanInput').value = ''; addCode(v); }
+});
+$('btnCam').addEventListener('click', function(){ CamScan.open(function(code){ addCode(code); }); });
+$('btnMisc').addEventListener('click', function(){ addMisc('MISC', ''); focusScan(); });
+// 視窗開著時按 Esc 關掉
+document.addEventListener('keydown', function(e){
+  if(e.key !== 'Escape') return;
+  ['payMask', 'discMask', 'rcptMask'].forEach(function(id){ $(id).classList.remove('show'); });
+  focusScan();
+});
+// 點空白處把焦點拉回掃描框，掃槍才打得進去
+document.addEventListener('click', function(e){
+  if(!e.target.closest('input,select,button,a,.mask,textarea')) focusScan();
+});
+
+renderCashier(); renderCart(); renderOutbox(); renderLast(); focusScan();
+api('__versioncheck__', {}, 20000).catch(function(){});
+if(outbox.length) flushOutbox();
+</script>
+</body>
+</html>

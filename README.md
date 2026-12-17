@@ -48,6 +48,7 @@ https://script.google.com/macros/s/AKfycbxdzii_g-Dv59KDLIiWa2B7adWyv_JuLoBQBfP42
 | `deploy.ps1` | 一鍵部署後端（PowerShell，內容等價） | ❌ |
 | `.clasp.json` | scriptId 設定 | ❌ |
 | `.claspignore` | 白名單，只放行 `Code.gs` + `appsscript.json` | ❌ |
+| `pos/` | **另一個獨立系統**：文山前台 POS 及顧客查價（見 `pos/README.md`），有自己的 Apps Script 專案，跟出貨系統分開部署 | ❌ |
 
 **不在 repo 裡的東西**：只有 `.clasprc.json`（clasp 的 Google 登入憑證）。
 它本來就存在使用者家目錄，而且是機密，`.gitignore` 另外再擋一層。還原後跑一次 `clasp login` 就有了。
