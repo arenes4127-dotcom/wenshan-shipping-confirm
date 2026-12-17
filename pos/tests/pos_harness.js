@@ -242,6 +242,13 @@ ck('沒有付款／找零欄位', r.paid === undefined && r.change === undefined
 const sh = MINE[X.SHEET_SALES];
 ck('建了 POS銷售紀錄、兩列明細', sh && sh.getLastRow() === 3, sh && sh._rows);
 ck('整單欄位只寫第一列', sh._rows[1][13] === 1538 && sh._rows[2][13] === '', sh._rows);
+ck('沒填鼎新合計：最後兩欄空白', sh._rows[1][17] === '' && sh._rows[1][18] === '', sh._rows[1]);
+r = X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100009-CS', cosmosTotal: '1500' }) });
+ck('填鼎新合計 1500：價差＝1538−1500＝38（鼎新要加收）', r.ok && r.cosmosTotal === 1500 && r.cosmosDiff === 38, r);
+ck('鼎新合計、價差寫在第一列', (rr => rr[17] === 1500 && rr[18] === 38)(sh._rows.find(x => x[0] === 'P20261217-100009-CS')));
+ck('鼎新合計是負數擋下', X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100010-CS', cosmosTotal: -5 }) }).ok === false);
+X.posVoid_({ receiptNo: 'P20261217-100009-CS', by: '測試' });
+sh._rows = sh._rows.filter(x => x[0] !== 'P20261217-100009-CS');
 ck('記下價格來源、蝦皮價、ERP 價', sh._rows[1][7] === '蝦皮' && sh._rows[1][8] === 299 && sh._rows[2][7] === 'ERP' && sh._rows[2][8] === '', sh._rows);
 r = X.posCheckout_({ sale });
 ck('同一張單再送一次只記一次', r.ok && r.duplicate === true && sh.getLastRow() === 3, r);

@@ -80,6 +80,17 @@
   .sum .r{display:flex;justify-content:space-between;padding:6px 0;}
   .sum .total{font-size:30px;font-weight:800;border-top:2px solid var(--ink);margin-top:6px;padding-top:10px;}
   .sum .disc{color:var(--danger);}
+  .cos{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);}
+  .cos label{display:block;font-size:14px;color:var(--muted);margin-bottom:4px;}
+  .cos input{width:100%;font-size:22px;padding:10px 12px;border:2px solid var(--line);border-radius:10px;text-align:right;font-weight:700;}
+  .cos input:focus{border-color:var(--pri);outline:none;}
+  .cos .hint{margin-top:4px;}
+  .cos .hint button{border:0;background:#e3e8ee;border-radius:6px;padding:2px 8px;font-size:12px;margin-left:4px;}
+  .cdiff{margin-top:8px;border-radius:10px;padding:10px 12px;font-weight:800;font-size:20px;text-align:center;display:none;}
+  .cdiff small{display:block;font-weight:400;font-size:13px;margin-top:2px;}
+  .cdiff.up{display:block;background:#fff1d6;color:#8a5200;}
+  .cdiff.down{display:block;background:#e6f0ff;color:#174ea6;}
+  .cdiff.ok{display:block;background:#e3f5ea;color:var(--ok);}
   /* 視窗 */
   .mask{position:fixed;inset:0;background:rgba(10,20,30,.55);display:none;align-items:center;justify-content:center;z-index:40;padding:12px;}
   .mask.show{display:flex;}
@@ -181,6 +192,12 @@
       <div class="r"><span>小計</span><span id="sSub">0</span></div>
       <div class="r disc"><span>折扣 <button class="btn sm" type="button" id="btnDisc">設定</button></span><span id="sDisc">0</span></div>
       <div class="r total"><span>應收</span><span id="sTotal">0</span></div>
+      <div class="cos">
+        <label for="cosmosIn">鼎新 POS 合計</label>
+        <input id="cosmosIn" inputmode="decimal" autocomplete="off" placeholder="鼎新刷出來的合計">
+        <div class="hint" id="cosmosEst"></div>
+        <div class="cdiff" id="cosmosDiff"></div>
+      </div>
       <button class="btn ok lg" type="button" id="btnPay" style="width:100%;margin-top:12px;">結帳金額</button>
       <div class="hint" id="cosmosHint" style="margin-top:8px;"></div>
       <button class="btn" type="button" id="btnClear" style="width:100%;margin-top:8px;">清空</button>
@@ -572,6 +589,7 @@ function moveSearch(d){
   const on = document.querySelector('#searchBox .sr-row.on'); if(on) on.scrollIntoView({block: 'nearest'});
 }
 function pickSearch(i){
+  clearTimeout(searchT);
   const h = searchList[i];
   if(!h) return;
   closeSearch();
@@ -680,6 +698,46 @@ function calc(){
 }
 // COSMOS 的價格就是 ERP 價。跟這邊要收的單價不一樣＝在 COSMOS 結帳時要手動改價。
 function needsCosmosFix(l){ return l.erpPrice !== '' && l.erpPrice != null && Number(l.erpPrice) !== Number(l.unitPrice); }
+// ---------- 鼎新 POS 合計 → 價差 ----------
+// 收銀人員在鼎新（COSMOS）刷完後，把鼎新算出來的合計填進來：價差＝這邊的應收－鼎新合計。
+// 正數＝鼎新那邊要「加收」這麼多；負數＝要「折讓」這麼多；0＝一致。
+// 旁邊另外算一個「預估鼎新合計」（各品項 ERP 價 × 數量）給人對照，可以一鍵帶入。
+function cosmosEstimate(){
+  let sum = 0, missing = 0;
+  cart.lines.forEach(function(l){
+    if(l.erpPrice === '' || l.erpPrice == null) missing++;
+    else sum += Number(l.erpPrice) * l.qty;
+  });
+  return {sum: r2(sum), missing: missing};
+}
+function cosmosValue(){
+  const v = String(cart.cosmosTotal == null ? '' : cart.cosmosTotal).replace(/[,\s]/g, '');
+  if(v === '' || !isFinite(Number(v)) || Number(v) < 0) return null;
+  return r2(Number(v));
+}
+function cosmosDiffHtml(total){
+  const cv = cosmosValue();
+  if(cv === null) return {cls: '', html: ''};
+  const d = r2(total - cv);
+  if(d > 0) return {cls: 'up', html: '鼎新要加收 NT$ ' + money(d) + '<small>這邊應收 ' + money(total) + '，鼎新合計 ' + money(cv) + '</small>'};
+  if(d < 0) return {cls: 'down', html: '鼎新要折讓 NT$ ' + money(-d) + '<small>這邊應收 ' + money(total) + '，鼎新合計 ' + money(cv) + '</small>'};
+  return {cls: 'ok', html: '金額一致 ✅<small>鼎新不用調整</small>'};
+}
+function renderCosmos(){
+  const c = calc();
+  const est = cosmosEstimate();
+  const el = $('cosmosIn');
+  if(document.activeElement !== el) el.value = cart.cosmosTotal == null ? '' : cart.cosmosTotal;
+  $('cosmosEst').innerHTML = cart.lines.length
+    ? '預估（依 ERP 價）：NT$ ' + money(est.sum) + (est.missing ? '（有 ' + est.missing + ' 項沒有 ERP 價，沒算進去）' : '') +
+      ' <button type="button" id="cosmosUseEst">帶入</button>'
+    : '';
+  const d = cosmosDiffHtml(c.total);
+  const box = $('cosmosDiff');
+  box.className = 'cdiff' + (d.cls ? ' ' + d.cls : '');
+  box.innerHTML = d.html;
+}
+
 function afterCartChange(flashSku){
   save(K.cart, cart);
   renderCart(flashSku);
@@ -716,6 +774,7 @@ function renderCart(flashSku){
   $('btnPay').disabled = !cart.lines.length;
   const nFix = cart.lines.filter(needsCosmosFix).length;
   $('cosmosHint').innerHTML = nFix ? '<span style="color:var(--danger);">有 ' + nFix + ' 項在 COSMOS 要改價</span>' : '';
+  renderCosmos();
 }
 $('cartBox').addEventListener('click', function(e){
   const a = e.target.getAttribute('data-a');
@@ -759,6 +818,20 @@ $('btnClear').addEventListener('click', function(){
 
 $('imgMask').addEventListener('click', function(){ $('imgMask').classList.remove('show'); $('imgBig').src = ''; focusScan(); });
 
+$('cosmosIn').addEventListener('input', function(){
+  cart.cosmosTotal = this.value.trim();
+  save(K.cart, cart);
+  renderCosmos();
+});
+$('cosmosIn').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); openPay(); } });
+$('cosmosEst').addEventListener('click', function(e){
+  if(e.target.id !== 'cosmosUseEst') return;
+  cart.cosmosTotal = String(cosmosEstimate().sum);
+  save(K.cart, cart);
+  $('cosmosIn').value = cart.cosmosTotal;
+  renderCosmos();
+});
+
 // ---------- 折扣 ----------
 let discType = 'amt';
 function renderDiscQuick(){
@@ -800,6 +873,9 @@ function openPay(){
       }).join('') + '</div>'
     : '<p class="hint" style="text-align:center;">所有品項的價格跟 COSMOS 一樣，不用改價</p>';
   if(c.disc) $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">另有整單折扣 −' + money(c.disc) + '</p>';
+  const cd = cosmosDiffHtml(c.total);
+  if(cd.cls) $('payDiff').innerHTML += '<div class="cdiff ' + cd.cls + '" style="margin-bottom:8px;">' + cd.html + '</div>';
+  else $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">還沒填鼎新 POS 合計（可以空白）</p>';
   $('payNote').value = '';
   $('payMask').classList.add('show');
 }
@@ -810,7 +886,7 @@ $('payOk').addEventListener('click', function(){
   const c = calc();
   const sale = {
     receiptNo: newReceiptNo(), cashier: settings.cashier, device: settings.device || settings.devId,
-    discount: c.disc, note: $('payNote').value.trim(),
+    discount: c.disc, note: $('payNote').value.trim(), cosmosTotal: cosmosValue() === null ? '' : cosmosValue(),
     items: cart.lines.map(function(l){ return {sku: l.sku, name: l.name, spec: l.spec, qty: l.qty,
       priceSource: l.priceSource, shopeePrice: l.shopeePrice, erpPrice: l.erpPrice, unitPrice: l.unitPrice, edited: !!l.edited}; }),
     // 以下只給本機明細用，後端會自己重算
@@ -954,7 +1030,7 @@ function renderDay(){
   const rows = pend.map(function(s){ return {receiptNo: s.receiptNo, time: s.time, cashier: s.cashier,
       total: s.total, qty: s.items.reduce(function(a, x){ return a + x.qty; }, 0), items: s.items,
       local: true, failed: s.status === 'failed', error: s.error}; })
-    .concat(d.receipts);
+    .concat(d.receipts || []);
   $('dayTable').innerHTML = '<tr><th>時間</th><th>單號</th><th>收銀</th><th>內容</th><th class="n">金額</th><th></th></tr>' +
     (rows.length ? rows.map(function(r){
       const cls = r.voided ? 'void' : r.failed ? 'fail' : r.local ? 'pend' : '';
@@ -1238,6 +1314,7 @@ function focusScan(){
 }
 $('scanForm').addEventListener('submit', function(e){
   e.preventDefault();
+  clearTimeout(searchT);   // 掃槍打完馬上 Enter：還沒跑的「邊打邊找」要取消，不然加完商品清單又自己跳出來
   // 清單裡有選一筆 → 加那一筆
   if(searchSel >= 0){ pickSearch(searchSel); return; }
   const v = cleanCode($('scanInput').value);
