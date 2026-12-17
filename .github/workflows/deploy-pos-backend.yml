@@ -1,0 +1,113 @@
+# POS 後端 pos/Code.gs → POS 自己的 Apps Script 專案（文山前台POS-後端）。
+#
+# 為什麼用 GitHub Actions：原本讓後端「自己更新自己」，要呼叫 Apps Script API，
+# 但 POS 專案背後是 Google 代管的隱藏 Cloud 專案，裡面的 API 打不開（2026-12-17 實際踩到）。
+# clasp 用的是它自己的 Cloud 專案，不受影響——出貨系統本來就是用 clasp 部署的。
+#
+# 唯一需要人先設定一次：repo secret `CLASPRC_JSON`（跟出貨系統的後端部署共用同一個）
+#   內容 = 本機 clasp 登入後的 C:\Users\<你>\.clasprc.json 整個檔案（原封不動貼上）。
+#   位置：GitHub repo → Settings → Secrets and variables → Actions → New repository secret。
+
+name: 部署 POS 後端（Apps Script）
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - pos/Code.gs
+      - pos/appsscript.json
+      - pos/.clasp.json
+      - pos/.claspignore
+      - .github/workflows/deploy-pos-backend.yml
+
+concurrency:
+  group: deploy-pos-backend
+  cancel-in-progress: false
+
+env:
+  # POS 既有的網頁應用程式部署（/exec 網址裡那段）。一定要更新「這一個」，不能建新的，不然網址會變。
+  POS_DEPLOYMENT_ID: AKfycbzA-5Y9Ce4JpGjaaoMax0cP-F6xPG32KMW1t3wXJtVVDILSQrNJvwlIqCWV2YckR1ABsw
+  CLASP_VERSION: "3.4.0"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: pos
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # 測試沒過就不部署
+      - name: 語法檢查＋離線測試
+        run: |
+          cp Code.gs "$RUNNER_TEMP/PosRun.js"
+          node --check "$RUNNER_TEMP/PosRun.js"
+          node tests/pos_harness.js "$RUNNER_TEMP/PosRun.js"
+
+      - name: 讀出 POS_BACKEND_VERSION
+        id: ver
+        run: |
+          VERSION=$(grep -o "POS_BACKEND_VERSION = '[^']*'" Code.gs | head -1 | sed "s/.*'\(.*\)'/\1/")
+          [ -n "$VERSION" ] || { echo "::error file=pos/Code.gs::找不到 POS_BACKEND_VERSION"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "準備部署：$VERSION"
+
+      - name: 寫入 clasp 登入憑證
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::error::缺少 repo secret CLASPRC_JSON（Settings → Secrets and variables → Actions），內容是本機 .clasprc.json 整個檔案"
+            exit 1
+          fi
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+          node -e "JSON.parse(require('fs').readFileSync(process.env.HOME+'/.clasprc.json','utf8'))" \
+            || { echo "::error::CLASPRC_JSON 不是合法的 JSON，請整個檔案原封不動貼上"; exit 1; }
+
+      - name: 安裝 clasp
+        run: npm install -g "@google/clasp@$CLASP_VERSION"
+
+      - name: 確認會推哪些檔案（只該有 Code.gs、appsscript.json）
+        run: clasp show-file-status
+
+      - name: clasp push
+        run: clasp push -f
+
+      - name: 更新既有部署（不建新的，網址不變）
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          if ! clasp update-deployment "$POS_DEPLOYMENT_ID" -d "POS $VERSION（GitHub Actions）"; then
+            echo "::error::更新部署失敗。常見原因：版本數到 200 上限 → Apps Script 編輯器「部署 → 管理部署作業」刪掉幾個舊版本再重跑"
+            exit 1
+          fi
+
+      - name: 確認正式網址已換成新版
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          URL="https://script.google.com/macros/s/$POS_DEPLOYMENT_ID/exec"
+          for i in $(seq 1 20); do
+            sleep 4
+            GOT=$(curl -sL --max-time 30 -H 'Content-Type: text/plain' --data-binary '{"action":"__versioncheck__"}' "$URL" \
+                  | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d);process.stdout.write(String(j.version||j.error||''))}catch(e){process.stdout.write('')}})")
+            if [ "$GOT" = "$VERSION" ]; then
+              echo "### POS 後端部署完成：\`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "第 $i 次：線上回報「${GOT:-無回應}」，繼續等"
+          done
+          echo "::error::等了 80 秒正式網址仍不是 $VERSION"
+          exit 1
+
+      - name: 清掉憑證
+        if: always()
+        run: rm -f "$HOME/.clasprc.json"

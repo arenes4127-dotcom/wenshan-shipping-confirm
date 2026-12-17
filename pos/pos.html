@@ -220,8 +220,8 @@
   <div class="card">
     <b>後端程式</b>
     <p class="hint" id="beStatus" style="margin:6px 0;">讀取中…</p>
-    <p class="hint" style="margin:6px 0;line-height:1.7;">後端每小時自動到 GitHub 檢查，有新版就自己更新、自己重新部署（網址不變）。剛合併新功能、想馬上用，就按「立即更新」。</p>
-    <div class="acts"><button class="btn" type="button" id="btnSelfUpdate">立即更新後端程式</button></div>
+    <p class="hint" style="margin:6px 0;line-height:1.7;">後端程式由 GitHub 自動部署：新版本合併進 master 後，GitHub Actions 會自動推上 Apps Script 並更新部署（網址不變），約 1～2 分鐘。</p>
+    <div class="acts"><a class="btn" href="https://github.com/arenes4127-dotcom/wenshan-shipping-confirm/actions/workflows/deploy-pos-backend.yml" target="_blank" rel="noopener" style="text-align:center;text-decoration:none;">查看部署紀錄 ↗</a></div>
   </div>
   <div class="card">
     <b>商品主檔</b>
@@ -929,23 +929,11 @@ async function loadBackendInfo(){
     $('beStatus').innerHTML = '版本 <b>' + esc(r.version) + '</b>' +
       (r.lastUpdate ? '　上次自動更新：' + esc(r.lastUpdate) : '') +
       (r.lastUpdateCheck ? '　最後檢查：' + esc(r.lastUpdateCheck) : '') +
-      '<br>自動更新：' + (r.autoUpdate ? '✅ 已開' : '⚠ 還沒開（到 Apps Script 執行一次 setupAutoUpdate）') +
-      '　主檔每小時同步：' + (r.catalogSync ? '✅ 已開' : '⚠ 還沒開');
+      '<br>主檔每小時同步：' + (r.catalogSync ? '✅ 已開' : '⚠ 還沒開');
   }catch(err){
     $('beStatus').textContent = /版本太舊|unknown/.test(err.message) ? '後端還是舊版（沒有自動更新功能）：請照 README 貼一次最新的 Code.gs 並執行 setupAutoUpdate' : '讀不到後端資訊：' + err.message;
   }
 }
-$('btnSelfUpdate').addEventListener('click', async function(){
-  const b = this; b.disabled = true; $('beStatus').textContent = '檢查更新中…（有新版的話約 30 秒）';
-  try{
-    const r = await api('selfUpdate', {}, 180000);
-    if(r && r.updated) toast('ok', '後端已更新', r.from + ' → ' + r.to, 3500);
-    else if(r && r.upToDate) toast('ok', '已經是最新版', r.version, 2500);
-    else if(r && r.busy) toast('ok', '更新已經在跑了', '', 2500);
-    else throw new Error((r && r.error) || '更新失敗');
-  }catch(err){ toast('err', '更新失敗', err.message, 5000); }
-  finally{ b.disabled = false; loadBackendInfo(); checkCatalog(false); }
-});
 $('btnCatReload').addEventListener('click', function(){ checkCatalog(true); });
 $('btnTestApi').addEventListener('click', async function(){
   $('setHint').textContent = '測試中…';

@@ -26,7 +26,7 @@
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.7';
+const POS_BACKEND_VERSION = '2026-12-17.8';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -1164,7 +1164,18 @@ function selfUpdate_(opts){
 }
 
 // 排程進入點（每小時）
-function autoUpdateTrigger(){ selfUpdate_({by: '排程'}); }
+// 2026-12-17：POS 專案背後是 Google 代管的隱藏 Cloud 專案，Apps Script API 打不開，
+// 部署改由 GitHub Actions（.github/workflows/deploy-pos-backend.yml）用 clasp 做。
+// 這個排程遇到「API 沒開」就把自己移除，免得每小時寫一筆失敗紀錄。
+function autoUpdateTrigger(){
+  const r = selfUpdate_({by: '排程'});
+  if(r && !r.ok && /Apps Script API/.test(String(r.error || ''))){
+    ScriptApp.getProjectTriggers().forEach(function(t){
+      if(t.getHandlerFunction() === 'autoUpdateTrigger') ScriptApp.deleteTrigger(t);
+    });
+    logUpdate_([nowStamp_(), '排程', POS_BACKEND_VERSION, '', '已停用「後端自己更新」：改由 GitHub Actions 部署']);
+  }
+}
 
 // 一次就好：在編輯器執行。授權、裝「每小時自動更新」，商品主檔還沒建就順便建，最後檢查一次更新。
 function setupAutoUpdate(){
