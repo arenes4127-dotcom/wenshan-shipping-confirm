@@ -26,7 +26,7 @@
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.10';
+const POS_BACKEND_VERSION = '2026-12-17.11';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -61,7 +61,9 @@ const IMAGE_PREFIX = 'https://s-cf-tw.shopeesz.com/file/';
 // ---- 自己的資料 ----
 const SHEET_SALES = 'POS結帳紀錄';
 const SALES_HEADER = ['單號','時間','收銀人員','品號','品名','規格','數量','價格來源','蝦皮價','ERP價','成交單價','小計',
-                      '整單折扣','整單應收','狀態','備註','裝置'];
+                      '整單折扣','整單應收','狀態','備註','裝置','鼎新合計','價差'];
+// 鼎新合計：收銀人員在鼎新 COSMOS POS 刷完後看到的合計（手動填，可空白）；價差＝整單應收－鼎新合計
+//（正數＝鼎新要加收、負數＝鼎新要折讓）。2026-12-17 使用者要求，最後兩欄是後來加的，舊紀錄空白。
 const COL = {}; SALES_HEADER.forEach(function(h, i){ COL[h] = i + 1; });
 const MAX_ITEMS = 200;
 const LOOKUP_MAX = 30;
@@ -463,6 +465,12 @@ function salesSheet_(){
       sh.getRange(1, 1, 1, SALES_HEADER.length).setFontWeight('bold');
       sh.getRange(1, 1).setNote('系統自動寫入，請勿手動改欄位順序或刪列。作廢請用 POS 的「作廢」，不要刪列。');
     }catch(e){}
+  }else if(sh.getLastColumn() < SALES_HEADER.length){
+    // 舊的分頁少了後來加的欄位：補上表頭（只補右邊，原有資料不動）
+    try{
+      sh.getRange(1, 1, 1, SALES_HEADER.length).setValues([SALES_HEADER]);
+      sh.getRange(1, 1, 1, SALES_HEADER.length).setFontWeight('bold');
+    }catch(e){}
   }
   return sh;
 }
@@ -508,17 +516,22 @@ function posCheckout_(body){
   const cashier = String(s.cashier || '').slice(0, 40);
   const note = String(s.note || '').slice(0, 200);
   const device = String(s.device || '').slice(0, 40);
+  const cosmosRaw = s.cosmosTotal;
+  const cosmos = (cosmosRaw === '' || cosmosRaw == null || !isFinite(Number(cosmosRaw))) ? '' : round2_(Number(cosmosRaw));
+  if(cosmos !== '' && cosmos < 0) return {ok: false, error: '鼎新合計不對'};
+  const diff = cosmos === '' ? '' : round2_(total - cosmos);
   // 整單層級的欄位（折扣／應收／備註）只寫第一列，加總才不會重複算
   const rows = lines.map(function(l, i){
     const first = i === 0;
     return [receiptNo, now, cashier, l.sku, l.name, l.spec, l.qty, l.source, l.shopee, l.erp, l.unit, l.lineTotal,
-            first ? discount : '', first ? total : '', '正常', first ? note : '', device];
+            first ? discount : '', first ? total : '', '正常', first ? note : '', device,
+            first ? cosmos : '', first ? diff : ''];
   });
   const start = sh.getLastRow() + 1;
   sh.getRange(start, COL['品號'], rows.length, 1).setNumberFormat('@');   // 純數字品號不能被吃掉前導零
   sh.getRange(start, 1, rows.length, SALES_HEADER.length).setValues(rows);
   return {ok: true, receiptNo: receiptNo, time: now, subtotal: subtotal, discount: discount,
-          total: total};
+          total: total, cosmosTotal: cosmos, cosmosDiff: diff};
 }
 
 // 作廢：那張單每一列狀態改「作廢」，備註補上誰、何時、為什麼。不刪列。
