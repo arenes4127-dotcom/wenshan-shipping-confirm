@@ -26,7 +26,7 @@
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.8';
+const POS_BACKEND_VERSION = '2026-12-17.9';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -886,11 +886,12 @@ function writeCatalog_(strs, meta, onlyBuckets){
         sh.getRange(2 + i, 1, part.length, width).setValues(part);
       }
     }
-    props.setProperty('catalogVersion', version);
   }
-  props.setProperty('catalogBuiltAt', nowStamp_().slice(0, 16));
-  if(meta && meta.count != null) props.setProperty('catalogCount', String(meta.count));
-  // 新版本的每一桶都放進快取（舊版本的鍵自然用不到）
+  // 順序很重要（2026-12-17 實際踩到：收銀台下載到只有 55,081／63,076 項的主檔）：
+  //   試算表的寫入會先排隊、晚一點才真的寫進去，版本號（指令碼屬性）卻是馬上生效。
+  //   原本先改版本號，別台剛好在這幾秒下載，就拿到「新版本號＋寫到一半的資料」，而且之後版本一樣不會再下載。
+  //   所以：先把寫入真的送出去（flush）→ 新版本的每一桶先放進快取 → 最後才改版本號。
+  try{ SpreadsheetApp.flush(); }catch(e){}
   try{
     const cache = CacheService.getScriptCache();
     for(let i = 0; i < strs.length; i += 50){
@@ -899,6 +900,9 @@ function writeCatalog_(strs, meta, onlyBuckets){
       cache.putAll(put, CATALOG_CACHE_TTL);
     }
   }catch(e){}
+  if(meta && meta.count != null) props.setProperty('catalogCount', String(meta.count));
+  if(changed) props.setProperty('catalogVersion', version);
+  props.setProperty('catalogBuiltAt', nowStamp_().slice(0, 16));
   _bucketMemo_ = {};
   return {version: version, changed: changed};
 }
@@ -1032,7 +1036,12 @@ function catalogDownload_(){
   const strs = readCatalogStrs_();
   if(!strs) return {ok: false, error: '商品主檔是空的'};
   // 圖片代碼保留：收銀畫面要顯示商品規格縮圖（2026-12-17 使用者）
-  return Object.assign(info, {buckets: strs, imagePrefix: IMAGE_PREFIX});
+  // 讀完再看一次版本號：讀的途中剛好換版的話，回報給前端「這份不完整」，前端稍後重抓
+  const after = PropertiesService.getScriptProperties().getProperty('catalogVersion') || '';
+  let empty = 0;
+  for(let i = 0; i < CATALOG_BUCKETS; i++) if(!strs[i]) empty++;   // 不能用 filter：缺列時 strs 是稀疏陣列，filter 會跳過空洞
+  return Object.assign(info, {buckets: strs, imagePrefix: IMAGE_PREFIX, bucketCount: CATALOG_BUCKETS,
+                              consistent: after === info.version && empty === 0 && strs.length === CATALOG_BUCKETS});
 }
 
 // ================= 自動更新：從 GitHub master 拉最新程式，自己更新、自己重新部署 =================
