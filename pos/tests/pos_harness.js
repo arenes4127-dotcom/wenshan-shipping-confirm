@@ -3,7 +3,8 @@
 // 用法（在 pos 資料夾裡）：cp Code.gs /tmp/PosRun.js && node tests/pos_harness.js /tmp/PosRun.js
 //
 // 重點：
-//   1. 掃國際碼（各種寫法）要對到品號；價格用蝦皮價（照賣場優先順序），沒上架才退回 ERP 價
+//   1. 掃國際碼（各種寫法）要對到品號；價格用蝦皮價（多賣場取最低），沒上架才退回 ERP 價
+//   6. POS 拖檔匯入的蝦皮價格：依貨號更新、分檔不互蓋、匯入後馬上生效、同賣場蓋過每週那份
 //   2. 顧客查價不能洩漏內部資料
 //   3. 結帳金額以後端重算為準；同一張單送兩次只記一次
 //   4. 作廢不刪列；當日合計不算作廢的單
@@ -18,6 +19,7 @@ function makeSheet(name, rows, foreign){
     getLastRow(){ let last = 0; this._rows.forEach((r, i) => { if(r && r.some(v => String(v == null ? '' : v) !== '')) last = i + 1; }); return last; },
     getLastColumn(){ return Math.max.apply(null, this._rows.map(r => (r || []).length).concat([1])); },
     setFrozenRows(n){ this._frozen = n; },
+    getMaxRows(){ return Math.max(this._rows.length, 1000); }, getMaxColumns(){ return 26; },
     appendRow(row){ if(foreign) WRITES_TO_FOREIGN++; this._rows[this.getLastRow()] = row.slice(); },
     getRange(r, c, nr, nc){
       nr = nr == null ? 1 : nr; nc = nc == null ? 1 : nc;
@@ -37,7 +39,7 @@ function makeSheet(name, rows, foreign){
               const out = [];
               for(let i = 0; i < nr; i++) for(let j = 0; j < nc; j++){
                 const v = String((sh._rows[r - 1 + i] || [])[c - 1 + j] ?? '');
-                if(exact ? v === text : v.indexOf(text) >= 0) out.push({getRow: () => r + i});
+                if(exact ? v === text : v.indexOf(text) >= 0) out.push({getRow: () => r + i, getColumn: () => c + j, getSheet: () => sh});
               }
               return out;
             },
@@ -64,7 +66,13 @@ const activeSS = {
   getSpreadsheetTimeZone: () => 'Asia/Taipei',
   getSheetByName: n => MINE[n] || null,
   insertSheet: n => (MINE[n] = makeSheet(n, [])),
+  // 整份試算表搜尋：每張分頁整片找
+  createTextFinder: text => { let exact = false; const tf = { matchEntireCell(b){ exact = b; return tf; },
+    findAll(){ let out = []; Object.values(MINE).forEach(sh => { const n = sh._rows.length; if(!n) return;
+      const w = sh.getLastColumn(); out = out.concat(sh.getRange(1, 1, n, w).createTextFinder(text).matchEntireCell(exact).findAll()); }); return out; } };
+    return tf; },
 };
+const PROPS = {};
 const BOOKS = {};
 let NOW = '2026/12/17 10:00:00';
 let lockOk = true;
@@ -73,6 +81,7 @@ const sandbox = {
   DriveApp: { getFileById: () => ({ getLastUpdated: () => new Date() }) },
   Utilities: { formatDate: (d, tz, fmt) => fmt === 'yyyy/MM/dd' ? NOW.slice(0, 10) : NOW },
   CacheService: { getScriptCache: () => scriptCache },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: k => (PROPS[k] === undefined ? null : PROPS[k]), setProperty: (k, v) => { PROPS[k] = String(v); } }) },
   LockService: { getScriptLock: () => ({ tryLock: () => lockOk, releaseLock(){} }) },
   ContentService: { createTextOutput: t => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } },
   SpreadsheetApp: { getActiveSpreadsheet: () => activeSS, openById: id => BOOKS[id], flush(){} },
@@ -80,7 +89,7 @@ const sandbox = {
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], 'utf8')
-  + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet,"
+  + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_,"
   + " ERP_SOURCE_ID, SHIP_BACKEND_ID, SHEET_SALES};\n";
 vm.runInContext(src, sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -99,10 +108,11 @@ erp('SKU-D', '只有特惠價', '', '', '88');
 erp('SKU-E', '沒價格', '', '', '');
 erp('00123', '純數字品號', '', '1,280', '');
 BOOKS['1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4'] = book({'山物地圖(快取)': makeSheet('山物地圖(快取)', erpRows, true)});
-// 蝦皮價格表：SKU-A 掛兩個賣場（秀山莊 279、ODM 259）→ 照優先順序取秀山莊；
+// 蝦皮價格表：SKU-A 掛兩個賣場（秀山莊 279、ODM 259）→ 取最低 259；
 // SKU-C 只在 ODM／XLAND → 取最低；SKU-F 蝦皮有、ERP 沒有；SKU-B、SKU-D 沒上架 → ERP 價
 const SH = ['賣場ID','賣場名稱','商品ID','商品名稱','商品選項ID','商品規格名稱','選項序號','選項名稱','選項圖片','第二階規格','商品選項貨號','價格','對應方式'];
-const sp = (shop, item, spec, sku, price) => ['S', shop, 'I', item, 'M', spec, 1, spec, '', '', sku, price, ''];
+const SHOPID = { '秀山莊戶外用品': '875898924', 'ODM 戶外': '174330525', 'XLAND': '1451255398' };
+const sp = (shop, item, spec, sku, price) => [SHOPID[shop], shop, 'I', item, 'M', spec, 1, spec, '', '', sku, price, ''];
 BOOKS['1DeqU2CnmM1XL-J3IudjDzc8OmMuv7Bqz'] = book({'貨號對應選項': makeSheet('貨號對應選項', [SH,
   sp('ODM 戶外', '冰絲頭巾 ODM', '深林之木', 'SKU-A', 259),
   sp('秀山莊戶外用品', '冰絲魔術頭巾', '深林之木', 'SKU-A', 279),
@@ -130,13 +140,13 @@ console.log('\n【收銀查價】');
 let r = X.posLookup_({ codes: ['4710000000017', '12345678905', 'ZZ-777', 'SKU-B', 'NOPE', 'SKU-E', 'NEW-1', '00123', 'SKU-D', 'SKU-F'] });
 ck('查詢成功', r.ok === true, r);
 const by = {}; r.items.forEach(x => { by[x.code] = x; });
-ck('國際碼對到 SKU-A、用蝦皮價（優先賣場秀山莊 279，不是較低的 ODM 259）', by['4710000000017'].sku === 'SKU-A' && by['4710000000017'].price === 279 && by['4710000000017'].priceSource === 'shopee' && /秀山莊/.test(by['4710000000017'].shop), by['4710000000017']);
+ck('國際碼對到 SKU-A、多賣場取最低（ODM 259，不是秀山莊 279）', by['4710000000017'].sku === 'SKU-A' && by['4710000000017'].price === 259 && by['4710000000017'].priceSource === 'shopee' && /ODM/.test(by['4710000000017'].shop), by['4710000000017']);
 ck('兩個賣場都列出來', by['4710000000017'].shopee.length === 2, by['4710000000017'].shopee);
 ck('ERP 價也附上（對照 COSMOS）', by['4710000000017'].erpPrice === 299 && by['4710000000017'].listPrice === '350', by['4710000000017']);
 ck('有更新時間', !!r.updatedAt);
 ck('品名規格帶出來', by['4710000000017'].name === '冰絲魔術頭巾' && by['4710000000017'].spec === '深林之木');
 ck('前導 0 被吃掉的 11 碼也對得到；蝦皮沒上架退回 ERP 價', by['12345678905'].sku === 'SKU-B' && by['12345678905'].price === 990 && by['12345678905'].priceSource === 'erp', by['12345678905']);
-ck('條碼補充表對得到；優先賣場沒有就取最低 1050', by['ZZ-777'].sku === 'SKU-C' && by['ZZ-777'].price === 1050 && by['ZZ-777'].shop === 'XLAND', by['ZZ-777']);
+ck('條碼補充表對得到；取最低 1050', by['ZZ-777'].sku === 'SKU-C' && by['ZZ-777'].price === 1050 && by['ZZ-777'].shop === 'XLAND', by['ZZ-777']);
 ck('直接掃品號', by['SKU-B'].ok && by['SKU-B'].price === 990);
 ck('查不到 → not_found', !by['NOPE'].ok && by['NOPE'].reason === 'not_found', by['NOPE']);
 ck('ERP 沒價格、蝦皮價格空白 → no_price', !by['SKU-E'].ok && by['SKU-E'].reason === 'no_price', by['SKU-E']);
@@ -145,12 +155,12 @@ ck('品名補充有、ERP 沒有 → 帶品名、no_price', by['NEW-1'].name ===
 ck('千分位價格、純數字品號', by['00123'].price === 1280, by['00123']);
 ck('字串型特惠價', by['SKU-D'].price === 88, by['SKU-D']);
 ck('一次最多 30 個', X.posLookup_({ codes: Array.from({ length: 31 }, (_, i) => 'K' + i) }).ok === false);
-ck('第二次查走快取（快取裡有品號）', Object.keys(CACHE).some(k => k === 'item2_SKU-A'));
+ck('第二次查走快取（快取裡有品號）', Object.keys(CACHE).some(k => k === 'item3_0_SKU-A'));
 
 console.log('\n【顧客查價】');
 r = X.publicPriceLookup_({ code: '4710000000017' });
 ck('查得到', r.ok && r.found, r);
-ck('顧客看到的是蝦皮價', r.item.price === 279, r.item);
+ck('顧客看到的是蝦皮最低價', r.item.price === 259, r.item);
 ck('有規格圖用規格圖', /imgSpec$/.test(r.item.image), r.item.image);
 ck('只回顧客該看的欄位（沒有賣場、ERP、庫存）', Object.keys(r.item).sort().join(',') === 'image,name,price,sku,spec', Object.keys(r.item));
 r = X.publicPriceLookup_({ code: 'SKU-B' });
@@ -203,6 +213,43 @@ ck('找不到的單號', X.posVoid_({ receiptNo: 'NOPE-0000', by: '店長' }).ok
 NOW = '2026/12/18 09:00:00';
 ck('隔天 0 張', X.posDaySummary_({}).count === 0);
 ck('指定日期查前一天', X.posDaySummary_({ date: '2026/12/17' }).count === 1);
+
+console.log('\n【蝦皮資料匯入】');
+NOW = '2026/12/18 15:00:00';
+ck('第一次查 SKU-A 是 259（放進快取）', X.posLookup_({ codes: ['SKU-A'] }).items[0].price === 259);
+// 秀山莊分成兩個分檔匯入：part1 有 SKU-A（降價到 199）、SKU-G（新品），part2 有 SKU-B（蝦皮新上架）
+r = X.shopeeImport_({ shopId: '875898924', fileName: '1.xlsx', by: '小明', records: [
+  ['SKU-A', '111', '冰絲魔術頭巾', 'm1', '深林之木', '199'], ['SKU-G', '112', '新品手套', 'm2', 'L', '520'], ['', '1', '沒貨號', '', '', '10'] ] });
+ck('匯入成功', r.ok && r.shop === '秀山莊' && r.added === 2 && r.skipped === 1, r);
+ck('建了 蝦皮_875898924 分頁', !!MINE['蝦皮_875898924'] && MINE['蝦皮_875898924'].getLastRow() === 3);
+ck('有寫匯入紀錄', MINE['蝦皮匯入紀錄'] && MINE['蝦皮匯入紀錄'].getLastRow() === 2);
+let a = X.posLookup_({ codes: ['SKU-A', 'SKU-G'] });
+ck('匯入後馬上生效（不等快取過期）：SKU-A 變 199、秀山莊', a.items[0].price === 199 && /秀山莊/.test(a.items[0].shop), a.items[0]);
+ck('只在 POS 匯入裡有的新品也查得到', a.items[1].ok && a.items[1].price === 520 && a.items[1].name === '新品手套', a.items[1]);
+r = X.shopeeImport_({ shopId: '875898924', fileName: '2.xlsx', records: [['SKU-B', '113', '大寬嘴水壺', 'm3', '灰藍', '890']] });
+ck('第二個分檔不會蓋掉第一個', r.ok && MINE['蝦皮_875898924'].getLastRow() === 4 && X.posLookup_({ codes: ['SKU-G'] }).items[0].price === 520, r);
+ck('蝦皮價取代 ERP 價', X.posLookup_({ codes: ['SKU-B'] }).items[0].price === 890);
+// 同賣場在每週表裡的舊價（秀山莊 SKU-A 279）被 POS 匯入的 199 取代；ODM 259 照舊參與比價
+a = X.posLookup_({ codes: ['SKU-A'] }).items[0];
+ck('同賣場以 POS 匯入為準、別的賣場照用每週表', a.shopee.length === 2 && a.shopee.some(x => x.price === 199) && a.shopee.some(x => x.price === 259) && !a.shopee.some(x => x.price === 279), a.shopee);
+r = X.shopeeImport_({ shopId: '875898924', fileName: '1.xlsx', records: [['SKU-A', '111', '冰絲魔術頭巾', 'm1', '深林之木', '299'], ['SKU-G', '112', '新品手套', 'm2', 'L', '520']] });
+ck('再匯一次：漲價算「價格有變」、沒變的算沒變', r.ok && r.priceChanged === 1 && r.unchanged === 1 && r.updated === 1 && r.added === 0, r);
+ck('列出價格變動例子', r.samples[0] === 'SKU-A 199→299', r.samples);
+ck('漲價後最低變回 ODM 259', X.posLookup_({ codes: ['SKU-A'] }).items[0].price === 259);
+ck('同一檔裡重複貨號：算一筆', X.shopeeImport_({ shopId: '174330525', records: [['SKU-Z', '1', 'z', '', '', '6'], ['SKU-Z', '2', 'z2', '', '', '5'], ['SKU-Z', '3', 'z3', '', '', '7']] }).skipped === 2);
+ck('同一檔裡重複貨號：取較低的價格', X.posLookup_({ codes: ['SKU-Z'] }).items[0].price === 5, X.posLookup_({ codes: ['SKU-Z'] }).items[0]);
+ck('賣場代碼不對擋下', X.shopeeImport_({ shopId: 'abc', records: [['X', '', '', '', '', '1']] }).ok === false);
+ck('空檔擋下', X.shopeeImport_({ shopId: '875898924', records: [] }).ok === false);
+r = X.shopeeStatus_({});
+ck('狀態：秀山莊 3 筆、有時間、規則是取最低', r.ok && r.shops.find(x => x.shopId === '875898924').rows === 3 && !!r.shops.find(x => x.shopId === '875898924').at && r.rule === '多賣場取最低價', r);
+PROPS.IMPORT_PIN = '1234';
+ck('設了匯入密碼：沒密碼擋下', X.shopeeImport_({ shopId: '875898924', records: [['SKU-A', '', '', '', '', '1']] }).needPin === true);
+ck('密碼對就可以', X.shopeeImport_({ shopId: '875898924', pin: '1234', records: [['SKU-A', '111', '冰絲魔術頭巾', 'm1', '深林之木', '299']] }).ok === true);
+ck('狀態會說要密碼', X.shopeeStatus_({}).needPin === true);
+delete PROPS.IMPORT_PIN;
+r = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'shopeeImport', shopId: '1451255398', records: [['SKU-C', '9', '登山杖', '', '', '999']] }) } }));
+ck('doPost 匯入（拿鎖）', r.ok && r.shop === 'XLAND', r);
+ck('XLAND 降到 999 → 登山杖最低 999', X.posLookup_({ codes: ['SKU-C'] }).items[0].price === 999);
 
 console.log('\n【入口】');
 let out = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'publicPriceLookup', code: 'SKU-D' }) } }));
