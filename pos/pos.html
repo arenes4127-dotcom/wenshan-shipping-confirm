@@ -50,6 +50,18 @@
   #imgMask img{max-width:100%;max-height:82vh;border-radius:10px;background:#fff;}
   #imgMask div{color:#fff;margin-top:10px;text-align:center;}
   .shf .skip{color:var(--muted);}
+  #searchBox{margin-top:8px;border:1px solid var(--line);border-radius:10px;max-height:52vh;overflow:auto;background:#fff;}
+  #searchBox .sr-head{position:sticky;top:0;background:#f5f7fa;padding:6px 10px;font-size:13px;border-bottom:1px solid var(--line);}
+  #searchBox .sr-empty{padding:14px;color:var(--muted);text-align:center;}
+  #searchBox .sr-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-top:1px solid var(--line);cursor:pointer;}
+  #searchBox .sr-row:hover,#searchBox .sr-row.on{background:#e8f0ff;}
+  #searchBox .th{width:40px;height:40px;border-radius:6px;background:#eef1f5 center/cover no-repeat;flex:none;}
+  #searchBox .th.none{display:flex;align-items:center;justify-content:center;color:#b5bfca;font-size:10px;}
+  #searchBox .sr-info{flex:1;min-width:0;}
+  #searchBox .sr-sku{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;}
+  #searchBox .sr-sku b{background:#fff3b0;}
+  #searchBox .sr-nm{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #searchBox .sr-pr{font-weight:700;white-space:nowrap;}
   .line .nm{font-weight:600;line-height:1.3;word-break:break-word;}
   .line .sub{font-size:13px;color:var(--muted);}
   .line .pr{text-align:right;white-space:nowrap;}
@@ -149,11 +161,12 @@
   <div>
     <div class="card">
       <form class="scanrow" id="scanForm" autocomplete="off">
-        <input id="scanInput" placeholder="掃描條碼或輸入品號，按 Enter" enterkeyhint="go">
+        <input id="scanInput" placeholder="掃描條碼，或打品號（一部分也可以）" enterkeyhint="go" autocomplete="off">
         <button class="btn" type="button" id="btnCam" title="用相機掃">📷</button>
         <button class="btn" type="button" id="btnMisc" title="沒有條碼的商品">＋自訂</button>
       </form>
-      <div class="hint" id="scanHint" style="margin-top:6px;">同一個商品再掃一次＝數量 +1。點單價可以改價。</div>
+      <div id="searchBox" style="display:none;"></div>
+      <div class="hint" id="scanHint" style="margin-top:6px;">同一個商品再掃一次＝數量 +1。點單價可以改價。打品號的一部分會列出符合的商品。</div>
       <div class="hint" id="updHint"></div>
     </div>
     <div class="card cart" id="cartBox"></div>
@@ -427,7 +440,7 @@ function renderCatalogStatus(text){
 async function loadCatalogLocal(){
   try{
     const data = await idbGet('catalog');
-    if(data && data.version){ catalog = buildCatalog(data); renderCatalogStatus(); }
+    if(data && data.version){ catalog = buildCatalog(data); buildSearchIndex(); renderCatalogStatus(); }
   }catch(e){ /* 讀不到本機的就等下載 */ }
 }
 async function checkCatalog(force){
@@ -436,13 +449,23 @@ async function checkCatalog(force){
   try{
     const info = await api('catalogInfo', {}, 30000);
     if(!info || !info.ok || !info.version){ if(!catalog) renderCatalogStatus('後端還沒建立商品主檔（要在 Apps Script 執行 setupCatalog），先問後端查價'); return; }
-    if(!force && catalog && catalog.version === info.version){
+    // 版本一樣、而且這台的項數跟後端一樣才算是最新的。2026-12-17 有一台下載到寫到一半的主檔
+    //（55,081／63,076 項），版本號卻一樣，不比對項數的話永遠不會再下載。
+    if(!force && catalog && catalog.version === info.version && (!info.count || catalog.count >= info.count)){
       catalog.builtAt = info.builtAt; catalog.shopeeAt = info.shopeeAt; renderCatalogStatus(); return;
     }
     renderCatalogStatus('下載商品主檔中…（約 ' + money(info.count) + ' 項，第一次比較久）');
     const data = await api('catalog', {}, 300000);
     if(!data || !data.ok) throw new Error((data && data.error) || '下載失敗');
-    catalog = buildCatalog(data);
+    const fresh = buildCatalog(data);
+    // 下載的途中後端剛好在換版本，或少了東西：這份不存，30 秒後重抓
+    if(data.consistent === false || (info.count && fresh.count < info.count)){
+      renderCatalogStatus('主檔剛好在更新，下載到的不完整（' + money(fresh.count) + '／' + money(info.count) + ' 項），30 秒後自動重抓');
+      setTimeout(function(){ checkCatalog(true); }, 30000);
+      return;
+    }
+    catalog = fresh;
+    buildSearchIndex();
     try{ await idbPut('catalog', data); }catch(e){ /* 存不進本機就只在這次開著的時候用 */ }
     itemCache = {}; save(K.items, itemCache);
     renderCatalogStatus();
@@ -477,6 +500,81 @@ function catalogLookup(code){
           erpPrice: erpPrice, image: rec[4] ? (catalog.imagePrefix || IMAGE_PREFIX) + rec[4] : '', t: Date.now()};
 }
 setInterval(function(){ checkCatalog(false); }, CATALOG_CHECK_MS);
+
+// ---------- 模糊查詢（品號）----------
+// 在本機主檔裡找：打品號的一部分（不分大小寫、可以少打 - 或空白），也可以打品名／規格的字。
+// 空白隔開的多個關鍵字要全部符合。排序：品號開頭符合 > 品號包含 > 只有品名／規格符合。
+let searchIndex = [];   // [{sku, k: 正規化品號, t: 品號＋品名＋規格（小寫）}]
+const SEARCH_MIN = 2, SEARCH_MAX = 50;
+function normKey(s){ return String(s || '').toLowerCase().replace(/[\s\-_.\/]/g, ''); }
+function buildSearchIndex(){
+  searchIndex = [];
+  if(!catalog) return;
+  Object.keys(catalog.items).forEach(function(sku){
+    const r = catalog.items[sku];
+    searchIndex.push({sku: sku, k: normKey(sku), t: (sku + ' ' + (r[0] || '') + ' ' + (r[1] || '')).toLowerCase()});
+  });
+}
+function searchCatalog(q){
+  const words = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if(!words.length || !searchIndex.length) return {list: [], total: 0};
+  const qk = normKey(q);
+  const hits = [];
+  for(let i = 0; i < searchIndex.length; i++){
+    const e = searchIndex[i];
+    let rank;
+    if(qk && e.k.indexOf(qk) === 0) rank = 0;
+    else if(qk && e.k.indexOf(qk) > 0) rank = 1;
+    else if(words.every(function(w){ return e.t.indexOf(w) >= 0 || e.k.indexOf(normKey(w)) >= 0; })) rank = 2;
+    else continue;
+    hits.push({sku: e.sku, rank: rank});
+  }
+  hits.sort(function(a, b){ return a.rank - b.rank || a.sku.length - b.sku.length || (a.sku < b.sku ? -1 : 1); });
+  return {list: hits.slice(0, SEARCH_MAX), total: hits.length};
+}
+let searchSel = -1, searchList = [], searchT = null;
+function closeSearch(){ $('searchBox').style.display = 'none'; $('searchBox').innerHTML = ''; searchSel = -1; searchList = []; }
+function renderSearch(q){
+  const box = $('searchBox');
+  const v = String(q || '').trim();
+  if(v.length < SEARCH_MIN){ closeSearch(); return; }
+  if(!catalog){ box.style.display = ''; box.innerHTML = '<div class="sr-empty">商品主檔還沒下載完成，暫時不能模糊查詢</div>'; return; }
+  const r = searchCatalog(v);
+  searchList = r.list; searchSel = -1;
+  if(!r.total){ box.style.display = ''; box.innerHTML = '<div class="sr-empty">找不到含「' + esc(v) + '」的品號或品名</div>'; return; }
+  box.style.display = '';
+  box.innerHTML = '<div class="sr-head">找到 ' + money(r.total) + ' 筆' + (r.total > SEARCH_MAX ? '，顯示前 ' + SEARCH_MAX + ' 筆（多打幾個字縮小範圍）' : '') +
+    '　<span class="hint">↑↓ 選、Enter 加入、Esc 關閉</span></div>' +
+    r.list.map(function(h, i){
+      const it = catalogLookup(h.sku) || {};
+      const rec = catalog.items[h.sku] || [];
+      const img = rec[4] ? '<div class="th" style="background-image:url(\'' + esc((catalog.imagePrefix || IMAGE_PREFIX) + rec[4] + '_tn') + '\')"></div>' : '<div class="th none">無圖</div>';
+      return '<div class="sr-row" data-i="' + i + '">' + img +
+        '<div class="sr-info"><div class="sr-sku">' + hl(h.sku, v) + '</div><div class="sr-nm">' + esc(rec[0] || '') + (rec[1] ? '　<span class="hint">' + esc(rec[1]) + '</span>' : '') + '</div></div>' +
+        '<div class="sr-pr">' + (it.ok ? 'NT$ ' + money(it.price) : '<span class="hint">沒有價格</span>') + '</div></div>';
+    }).join('');
+}
+// 品號裡符合的那一段加粗（只標連續相符的第一段）
+function hl(sku, q){
+  const i = sku.toLowerCase().indexOf(String(q).trim().toLowerCase());
+  if(i < 0) return esc(sku);
+  const n = String(q).trim().length;
+  return esc(sku.slice(0, i)) + '<b>' + esc(sku.slice(i, i + n)) + '</b>' + esc(sku.slice(i + n));
+}
+function moveSearch(d){
+  if(!searchList.length) return;
+  searchSel = (searchSel + d + searchList.length) % searchList.length;
+  Array.prototype.forEach.call(document.querySelectorAll('#searchBox .sr-row'), function(el, i){ el.classList.toggle('on', i === searchSel); });
+  const on = document.querySelector('#searchBox .sr-row.on'); if(on) on.scrollIntoView({block: 'nearest'});
+}
+function pickSearch(i){
+  const h = searchList[i];
+  if(!h) return;
+  closeSearch();
+  $('scanInput').value = '';
+  addCode(h.sku);
+  focusScan();
+}
 
 // ---------- 加入商品 ----------
 function cleanCode(s){ return String(s || '').replace(/\\[nr]$/g, '').trim(); }
@@ -1136,8 +1234,38 @@ function focusScan(){
 }
 $('scanForm').addEventListener('submit', function(e){
   e.preventDefault();
-  const v = $('scanInput').value; $('scanInput').value = '';
+  // 清單裡有選一筆 → 加那一筆
+  if(searchSel >= 0){ pickSearch(searchSel); return; }
+  const v = cleanCode($('scanInput').value);
+  if(!v) return;
+  // 完整的條碼／品號（掃槍掃的）→ 直接加入，跟原本一樣
+  // 主檔裡對不到、又像是打了一部分 → 打開模糊查詢清單讓人挑；只有一筆就直接加
+  if(catalog && !catalog.codes[v] && !catalog.items[v] && !/^\d{8,14}$/.test(v)){
+    const r = searchCatalog(v);
+    if(r.total === 1){ $('scanInput').value = ''; closeSearch(); addCode(r.list[0].sku); return; }
+    if(r.total > 1){ renderSearch(v); moveSearch(1); return; }
+  }
+  $('scanInput').value = '';
+  closeSearch();
   addCode(v);
+});
+$('scanInput').addEventListener('keydown', function(e){
+  if($('searchBox').style.display === 'none') return;
+  if(e.key === 'ArrowDown'){ e.preventDefault(); moveSearch(1); }
+  else if(e.key === 'ArrowUp'){ e.preventDefault(); moveSearch(-1); }
+  else if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); closeSearch(); }
+});
+// 邊打邊找（停 0.2 秒才找，掃槍連續輸入不會一直跳）
+$('scanInput').addEventListener('input', function(){
+  searchSel = -1;   // 一有輸入就取消選取：清單開著時又掃了一個條碼，不能把之前選的那筆加進去
+  Array.prototype.forEach.call(document.querySelectorAll('#searchBox .sr-row.on'), function(el){ el.classList.remove('on'); });
+  clearTimeout(searchT);
+  const v = $('scanInput').value;
+  searchT = setTimeout(function(){ renderSearch(v); }, 200);
+});
+$('searchBox').addEventListener('mousedown', function(e){
+  const row = e.target.closest('.sr-row');
+  if(row){ e.preventDefault(); pickSearch(Number(row.getAttribute('data-i'))); }
 });
 // 手持掃描器把換行打成字面「\n」的情況（見 index.html wireScanInput 的說明）
 $('scanInput').addEventListener('input', function(){
