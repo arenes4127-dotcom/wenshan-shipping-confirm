@@ -123,7 +123,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], 'utf8')
   + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_, syncCatalog_, setupCatalog, catalogDownload_, catalogInfo_, bucketOf_,"
-  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, publicSearch_, selfUpdate_, setupAutoUpdate, backendInfo_, autoUpdateTrigger, POS_BACKEND_VERSION,"
+  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, publicSearch_, staffList_, selfUpdate_, setupAutoUpdate, backendInfo_, autoUpdateTrigger, POS_BACKEND_VERSION,"
   + " ERP_SOURCE_ID, SHIP_BACKEND_ID, SHEET_SALES};\n";
 vm.runInContext(src, sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -160,6 +160,7 @@ BOOKS['1ogk_YvgJvFhjlnlF0QFiy1LaNMd89Qoe49slswk7Ubs'] = book({
                                         ['', 'SKU-B', '012345678905', '大寬嘴水壺']], true),
   '條碼補充': makeSheet('條碼補充', [['條碼', '品號', '品名'], ['ZZ-777', 'SKU-C', '登山杖']], true),
   '品名補充': makeSheet('品名補充', [['品號', '品名', '規格'], ['NEW-1', '新到貨水壺', '1L']], true),
+  '人員': makeSheet('人員', [['id', 'name'], ['001', '小明'], ['002', '小華'], ['', ''], ['003', '阿美']], true),
   '商品主圖': makeSheet('商品主圖', [['貨號', '圖片ID', '規格圖ID'], ['SKU-A', 'imgMain', 'imgSpec'], ['SKU-B', 'imgB', '']], true),
 });
 
@@ -361,6 +362,14 @@ ck('收銀台查價附縮圖網址', /imgSpec$/.test(X.posLookup_({ codes: ['471
 let cnt = 0, codeCnt = 0; dl.buckets.forEach(b => { const o = JSON.parse(b); cnt += Object.keys(o.i).length; codeCnt += Object.keys(o.c).length; });
 ck('下載內容的貨號數＝主檔貨號數', cnt === X.catalogInfo_().count && cnt >= 10, [cnt, X.catalogInfo_().count]);
 ck('條碼各種寫法都展開了', codeCnt >= 6, codeCnt);
+console.log('\n【收銀人員：鏡射出貨系統人員】');
+ck('同步後有「人員(鏡射)」分頁', !!MINE['人員(鏡射)'] && MINE['人員(鏡射)'].getLastRow() === 4, MINE['人員(鏡射)'] && MINE['人員(鏡射)']._rows);
+let sl = X.staffList_();
+ck('名單：工號（保留前導零）、姓名，空列略過', sl.ok && JSON.stringify(sl.staff) === JSON.stringify([{ id: '001', name: '小明' }, { id: '002', name: '小華' }, { id: '003', name: '阿美' }]), sl);
+READS_FROM_FOREIGN = 0; delete CACHE.staff1;
+sl = X.staffList_();
+ck('讀自己的鏡射，不去讀出貨系統', sl.ok && sl.from === 'mirror' && READS_FROM_FOREIGN === 0, [sl.from, READS_FROM_FOREIGN]);
+
 console.log('\n【顧客查價頁：模糊搜尋】');
 ck('搜尋索引分頁建好', !!MINE['搜尋索引(快取)'] && MINE['搜尋索引(快取)'].getLastRow() >= 2);
 let ps = X.publicSearch_({ session: SESS, q: 'sku-' });
