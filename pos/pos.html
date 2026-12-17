@@ -566,10 +566,13 @@ function catalogLookup(code){
   }
   if(!pick && shopee.length) pick = shopee.reduce(function(a, b){ return b.price < a.price ? b : a; });
   const erpPrice = sellPriceLocal(rec[2], rec[3]);
-  const price = pick ? pick.price : erpPrice;
+  // 蝦皮最低價和 ERP 價取低的（不加收，以最低價結帳）—— 跟後端 applyFinalPrice_ 同一套
+  const useShopee = !!pick && (erpPrice === null || pick.price <= erpPrice);
+  const price = useShopee ? pick.price : erpPrice;
   if(price === null) return {ok: false, reason: 'no_price', sku: sku, name: rec[0]};
   return {ok: true, fromCatalog: true, sku: sku, name: rec[0], spec: rec[1], price: price,
-          priceSource: pick ? 'shopee' : 'erp', shop: pick ? pick.shop : '', shopCount: shopee.length,
+          priceSource: useShopee ? 'shopee' : 'erp', shop: useShopee ? pick.shop : '', shopCount: shopee.length,
+          shopeePrice: pick ? pick.price : null,
           erpPrice: erpPrice, image: rec[4] ? (catalog.imagePrefix || IMAGE_PREFIX) + rec[4] : '', t: Date.now()};
 }
 setInterval(function(){ checkCatalog(false); }, CATALOG_CHECK_MS);
@@ -681,7 +684,7 @@ async function addCode(raw){
       if(x.ok){
         it = {sku: x.sku, name: x.name, spec: x.spec, price: x.price, priceSource: x.priceSource, shop: x.shop || '',
               shopCount: (x.shopee || []).length,
-              erpPrice: x.erpPrice, image: x.image || '', t: Date.now()};
+              erpPrice: x.erpPrice, shopeePrice: x.shopeePrice == null ? null : x.shopeePrice, image: x.image || '', t: Date.now()};
         if(res.updatedAt && !catalog) $('updHint').textContent = '蝦皮價格資料更新於 ' + res.updatedAt;
         itemCache[code] = it;
         if(x.sku !== code) itemCache[x.sku] = it;
@@ -712,7 +715,7 @@ async function addCode(raw){
     ex2.qty++; if((ex2.codes || []).indexOf(code) < 0) (ex2.codes = ex2.codes || []).push(code);
   }else{
     cart.lines.push({sku: it.sku, codes: [code], name: it.name, spec: it.spec, qty: 1,
-                     priceSource: it.priceSource, shop: it.shop, shopCount: it.shopCount || 0, shopeePrice: it.priceSource === 'shopee' ? it.price : '',
+                     priceSource: it.priceSource, shop: it.shop, shopCount: it.shopCount || 0, shopeePrice: it.shopeePrice != null ? it.shopeePrice : (it.priceSource === 'shopee' ? it.price : ''),
                      erpPrice: it.erpPrice == null ? '' : it.erpPrice, image: it.image || '', unitPrice: it.price, edited: false});
   }
   beep(true);
@@ -767,11 +770,17 @@ function cosmosValue(){
   if(v === '' || !isFinite(Number(v)) || Number(v) < 0) return null;
   return r2(Number(v));
 }
+// 以最低價結帳：鼎新合計比這邊低，就照鼎新收（少收的部分）
+function cosmosExtra(total){
+  const cv = cosmosValue();
+  return (cv !== null && cv < total) ? r2(total - cv) : 0;
+}
 function cosmosDiffHtml(total){
   const cv = cosmosValue();
   if(cv === null) return {cls: '', html: ''};
   const d = r2(total - cv);
-  if(d > 0) return {cls: 'up', html: '鼎新要加收 NT$ ' + money(d) + '<small>這邊應收 ' + money(total) + '，鼎新合計 ' + money(cv) + '</small>'};
+  // 鼎新比這邊便宜：不加收，照鼎新的合計結帳（以最低價結帳）
+  if(d > 0) return {cls: 'ok', html: '照鼎新 NT$ ' + money(cv) + ' 結帳，不用調整<small>鼎新比這邊便宜 ' + money(d) + '（這邊 ' + money(total) + '），以最低價結帳</small>'};
   if(d < 0) return {cls: 'down', html: '鼎新要折讓 NT$ ' + money(-d) + '<small>這邊應收 ' + money(total) + '，鼎新合計 ' + money(cv) + '</small>'};
   return {cls: 'ok', html: '金額一致 ✅<small>鼎新不用調整</small>'};
 }
@@ -802,7 +811,10 @@ function renderCart(flashSku){
     box.innerHTML = cart.lines.map(function(l, i){
       const src = l.priceSource === 'shopee' ? '<span class="tag ok">蝦皮' + (l.shopCount > 1 ? '最低' : '') + (l.shop ? '・' + esc(l.shop) : '') +
                   (l.shopCount > 1 ? '（' + l.shopCount + ' 個賣場比價）' : '') + '</span>'
-                : l.priceSource === 'erp' ? '<span class="tag warn">ERP價（蝦皮沒上架）</span>' : '<span class="tag">手動</span>';
+                : l.priceSource === 'erp' ? (l.shopCount > 0
+                    ? '<span class="tag ok">ERP價（比蝦皮便宜' + (l.shopeePrice !== '' && l.shopeePrice != null ? '，蝦皮 ' + money(l.shopeePrice) : '') + '）</span>'
+                    : '<span class="tag warn">ERP價（蝦皮沒上架）</span>')
+                : '<span class="tag">手動</span>';
       const diff = needsCosmosFix(l) ? '　<span class="tag danger">COSMOS ' + money(l.erpPrice) + ' → 要改價</span>' : '';
       // 規格縮圖（_tn 約 40KB），點了看大圖。沒有圖的留一個空框，排版才不會跳
       const th = l.image ? '<div class="th has" data-a="img" style="background-image:url(\'' + esc(l.image + '_tn') + '\')"></div>'
@@ -916,7 +928,7 @@ function openPay(){
   if(!cart.lines.length) return;
   if(!settings.cashier){ askCashier(openPay); return; }   // 先選人，選好自動接著打開結帳金額
   const c = calc();
-  $('payTotal').textContent = 'NT$ ' + money(c.total);
+  $('payTotal').textContent = 'NT$ ' + money(r2(c.total - cosmosExtra(c.total)));
   const fix = cart.lines.filter(needsCosmosFix);
   $('payDiff').innerHTML = fix.length
     ? '<div class="diffl"><b style="color:var(--danger);">COSMOS 要改價（' + fix.length + ' 項）</b>' + fix.map(function(l){
@@ -942,7 +954,8 @@ $('payOk').addEventListener('click', function(){
     items: cart.lines.map(function(l){ return {sku: l.sku, name: l.name, spec: l.spec, qty: l.qty,
       priceSource: l.priceSource, shopeePrice: l.shopeePrice, erpPrice: l.erpPrice, unitPrice: l.unitPrice, edited: !!l.edited}; }),
     // 以下只給本機明細用，後端會自己重算
-    subtotal: c.sub, total: c.total, time: nowText(), status: 'pending'
+    // 以下只給本機明細用，後端會自己重算（鼎新比較便宜時照鼎新收，少收的記在 cosmosExtra）
+    subtotal: c.sub, cosmosExtra: cosmosExtra(c.total), total: r2(c.total - cosmosExtra(c.total)), time: nowText(), status: 'pending'
   };
   outbox.push(sale); save(K.outbox, outbox);
   recent.unshift(sale); recent = recent.slice(0, RECENT_MAX); save(K.recent, recent);
@@ -1013,6 +1026,7 @@ function receiptHtml(s){
     '<div class="hr"></div>' + lines + '<div class="hr"></div>' +
     '<div class="lr"><span>小計</span><span>' + money(s.subtotal) + '</span></div>' +
     (s.discount ? '<div class="lr"><span>折扣</span><span>-' + money(s.discount) + '</span></div>' : '') +
+    (s.cosmosExtra ? '<div class="lr"><span>依鼎新合計</span><span>-' + money(s.cosmosExtra) + '</span></div>' : '') +
     '<div class="lr tot"><span>合計</span><span>NT$ ' + money(s.total) + '</span></div>' +
     (s.note ? '<div>備註：' + esc(s.note) + '</div>' : '') +
     '<div class="hr"></div><div class="c">依蝦皮售價計算，非統一發票</div><div class="c">謝謝光臨</div></div>';
