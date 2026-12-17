@@ -123,7 +123,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], 'utf8')
   + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_, syncCatalog_, setupCatalog, catalogDownload_, catalogInfo_, bucketOf_,"
-  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, selfUpdate_, setupAutoUpdate, backendInfo_, POS_BACKEND_VERSION,"
+  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, selfUpdate_, setupAutoUpdate, backendInfo_, autoUpdateTrigger, POS_BACKEND_VERSION,"
   + " ERP_SOURCE_ID, SHIP_BACKEND_ID, SHEET_SALES};\n";
 vm.runInContext(src, sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -389,6 +389,9 @@ ck('新版本要新權限：不自動部署、說要授權', r.needAuth === true
 NET.manifest = JSON.stringify({ oauthScopes: SC }); NET.apiOn = false;
 r = X.selfUpdate_({});
 ck('Apps Script API 沒打開：講清楚去哪裡打開', r.ok === false && /usersettings/.test(r.error), r);
+TRIGGERS.push({ getHandlerFunction: () => 'autoUpdateTrigger' });
+X.autoUpdateTrigger();
+ck('排程遇到 API 沒開：把自己移除', !TRIGGERS.some(t => t.getHandlerFunction() === 'autoUpdateTrigger'), TRIGGERS.map(t => t.getHandlerFunction()));
 NET.apiOn = true;
 CACHE.selfUpdating = '1';
 ck('同時只跑一個更新', X.selfUpdate_({}).busy === true);

@@ -114,31 +114,31 @@
 `clasp create --type sheets --title "文山前台POS-後端" --parentId 1hWulPjcLf2W9IXhjOYwK_RRFEBAurmOt5GYTeSv-FNU`
 （`--parentId` 讓專案綁在上面這份既有的試算表，不另外建新的），再 `clasp push -f`。
 
-## 之後改後端：自動更新（不用再手動貼程式）
+## 之後改後端：GitHub Actions 自動部署
 
-後端會**每小時自動到 GitHub 檢查 master 上的 `pos/Code.gs`**，版本號（`POS_BACKEND_VERSION`）跟正在跑的不一樣，
-就自己換程式、建新版本、把原本那個網頁應用程式部署指到新版本（**網址不變**）。
-所以之後改後端只要：改 `pos/Code.gs`、**記得改 `POS_BACKEND_VERSION`**、合併到 master，最慢一小時內就上線。
-想馬上上線：POS「設定」→「立即更新後端程式」。每次更新都記在「程式更新紀錄」分頁。
+改 `pos/Code.gs`（**記得改 `POS_BACKEND_VERSION`**）→ 合併到 master →
+GitHub Actions（`.github/workflows/deploy-pos-backend.yml`）會自動：跑離線測試 → `clasp push` →
+更新**既有的**網頁應用程式部署（網址不變）→ 確認正式網址回報的版本號是新的。約 1～2 分鐘。
+部署紀錄：https://github.com/arenes4127-dotcom/wenshan-shipping-confirm/actions/workflows/deploy-pos-backend.yml
+（也可以在那一頁按「Run workflow」手動重跑）
 
-### 第一次開自動更新（一次就好）
+### 第一次要設定一次：repo secret `CLASPRC_JSON`
 
-1. 打開 https://script.google.com/home/usersettings ，把「**Google Apps Script API**」切成「開啟」。
-2. 打開 POS 的 Apps Script 編輯器 → 左邊齒輪「**專案設定**」→ 勾選「**在編輯器中顯示「appsscript.json」資訊清單檔案**」。
-3. 回到「編輯器」，左邊會多一個 `appsscript.json`：內容整個換成 `pos/appsscript.json`
-   （https://raw.githubusercontent.com/arenes4127-dotcom/wenshan-shipping-confirm/master/pos/appsscript.json ），儲存。
-4. `Code.gs` 整個換成最新的 `pos/Code.gs`
-   （https://raw.githubusercontent.com/arenes4127-dotcom/wenshan-shipping-confirm/master/pos/Code.gs ），儲存。
-5. 函式選 `setupAutoUpdate` → 執行 → 授權（會列出：試算表、雲端硬碟唯讀、觸發條件、連外網路、管理 Apps Script 專案與部署），允許。
-   它會：裝「每小時自動更新」、商品主檔還沒建就順便建（`setupCatalog`）、確認 Apps Script API 打得通、檢查一次更新。
-6. 不用再手動部署：`setupAutoUpdate`（和之後每小時的檢查）會發現網頁應用程式還指在舊版本，自動把它部署到最新版（網址不變）。
-   執行紀錄寫「網頁應用程式已重新部署到 …」或「目前已是最新版 …（網頁應用程式也已部署這一版）」就好了。
+跟出貨系統後端的 GitHub Actions 部署共用同一個 secret，設過就不用再設。
 
-注意：
-- 新版本如果要用到**新的權限**（`appsscript.json` 的 `oauthScopes` 多了東西），自動更新會停下來不部署，
-  「程式更新紀錄」會寫「等待授權」——到編輯器執行一次 `setupAutoUpdate` 授權就好。
-- GitHub 上的內容看起來不完整（讀不到、被截斷）也不會更新，正在跑的版本不受影響。
-- 自動更新只會拿 **master** 上的程式，分支上的不會被部署。
+1. 在自己的電腦（裝過 clasp 的那台）：PowerShell 執行 `clasp login`，用擁有 POS 試算表的 Google 帳號登入。
+2. 用記事本打開 `C:\Users\<你>\.clasprc.json`，全選複製。
+3. GitHub repo → Settings → Secrets and variables → Actions → New repository secret，
+   名稱 `CLASPRC_JSON`，內容貼上 → Add secret。
+4. 到上面的部署紀錄頁按「Run workflow」跑一次，看到綠勾就完成了。
+
+### 為什麼不用「後端自己更新自己」
+
+原本做過一版：後端每小時去 GitHub 拿新程式、用 Apps Script API 換掉自己。
+但 POS 的 Apps Script 背後是 Google 代管的隱藏 Cloud 專案（編號 991510082977），裡面的 Apps Script API
+一般帳號打不開（「您需要額外存取權」），要改用自己建的 Cloud 專案、還要把 OAuth 同意畫面發布成正式版，太麻煩。
+clasp 用的是它自己的 Cloud 專案，沒有這個問題，出貨系統本來就是這樣部署的。
+那支每小時的排程遇到「API 沒開」會自己移除；程式碼留著不影響任何東西。
 
 ## 測試
 
@@ -151,7 +151,7 @@ cp Code.gs /tmp/PosRun.js && node tests/pos_harness.js /tmp/PosRun.js
 
 | 檔案 | 說明 |
 |---|---|
-| `Code.gs` / `appsscript.json` | 後端（POS 自己的 Apps Script 專案；每小時從 master 自動更新） |
+| `Code.gs` / `appsscript.json` | 後端（POS 自己的 Apps Script 專案；合併到 master 後由 GitHub Actions 自動部署） |
 | `config.js` | 後端網址（部署後填） |
 | `pos.html` | 收銀計算畫面：掃碼、**商品規格縮圖（點了看大圖）**、數量、改價、整單折扣、COSMOS 改價清單、明細列印、今日紀錄、作廢、**蝦皮資料匯入** |
 | `xlsx.mini.min.js` | 讀蝦皮匯出的 xlsx／zip（SheetJS，跟出貨 APP 同一份） |
