@@ -326,8 +326,13 @@ console.log('\n【自動更新】');
 const myCode = fs.readFileSync(process.argv[2], 'utf8');
 const SC = ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/script.projects'];
 NET.code = myCode; NET.manifest = JSON.stringify({ oauthScopes: SC }); NET.curScopes = SC;
+NET.deployments = [{ deploymentId: 'AKfyMAIN', deploymentConfig: { versionNumber: 3 }, entryPoints: [{ entryPointType: 'WEB_APP' }], updateTime: '2026-12-17T08:00:00Z' }];
 r = X.selfUpdate_({ by: '排程' });
-ck('GitHub 上跟現在同版：不動', r.ok && r.upToDate && NET.calls.length === 0, [r, NET.calls]);
+ck('程式跟 GitHub 同版、但部署還指在舊版：只重新部署、不換內容', r.ok && r.updated && r.contentReplaced === false && NET.calls.join(',') === 'GET /content,POST /versions,GET /deployments,PUT /deployments/AKfyMAIN', [r, NET.calls]);
+ck('記下部署的是哪一版程式', PROPS.deployedCodeVersion === X.POS_BACKEND_VERSION, PROPS.deployedCodeVersion);
+NET.calls = []; delete PROPS.webAppDeploymentId;
+r = X.selfUpdate_({ by: '排程' });
+ck('程式和部署都是最新：不動', r.ok && r.upToDate && NET.calls.length === 0, [r, NET.calls]);
 const newCode = myCode.replace(/const POS_BACKEND_VERSION = '[^']+'/, "const POS_BACKEND_VERSION = '2099-01-01.1'");
 NET.code = newCode;
 NET.deployments = [
@@ -362,7 +367,8 @@ delete CACHE.selfUpdating;
 NET.code = myCode; TRIGGERS.length = 0; X.setupCatalog();
 msg = X.setupAutoUpdate();
 ck('setupAutoUpdate：裝每小時自動更新觸發器，不重複', TRIGGERS.filter(t => t.getHandlerFunction() === 'autoUpdateTrigger').length === 1 && (X.setupAutoUpdate(), TRIGGERS.filter(t => t.getHandlerFunction() === 'autoUpdateTrigger').length === 1), TRIGGERS.map(t => t.getHandlerFunction()));
-ck('setupAutoUpdate：回報 API OK 跟版本', /Apps Script API：OK/.test(msg) && /最新版/.test(msg), msg);
+ck('setupAutoUpdate：回報 API OK，並把網頁應用程式重新部署到目前這一版', /Apps Script API：OK/.test(msg) && /已重新部署到/.test(msg), msg);
+ck('setupAutoUpdate 再跑一次：已是最新版', /最新版/.test(X.setupAutoUpdate()));
 r = X.backendInfo_();
 ck('backendInfo：版本、兩個排程都在', r.version === X.POS_BACKEND_VERSION && r.autoUpdate && r.catalogSync, r);
 
