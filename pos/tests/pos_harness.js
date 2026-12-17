@@ -163,7 +163,7 @@ ck('品名補充有、ERP 沒有 → 帶品名、no_price', by['NEW-1'].name ===
 ck('千分位價格、純數字品號', by['00123'].price === 1280, by['00123']);
 ck('字串型特惠價', by['SKU-D'].price === 88, by['SKU-D']);
 ck('一次最多 30 個', X.posLookup_({ codes: Array.from({ length: 31 }, (_, i) => 'K' + i) }).ok === false);
-ck('第二次查走快取（快取裡有品號）', Object.keys(CACHE).some(k => k === 'item3_0_SKU-A'));
+ck('第二次查走快取（快取裡有品號）', Object.keys(CACHE).some(k => k === 'item3_0_i_SKU-A'));
 
 console.log('\n【顧客查價】');
 r = X.publicPriceLookup_({ code: '4710000000017' });
@@ -292,6 +292,8 @@ X.syncCatalog_(); X.resetMemo();
 ck('下一次整份同步後，POS 匯入的價格還在', X.posLookup_({ codes: ['SKU-B'] }).items[0].price === 777);
 const dl = X.catalogDownload_();
 ck('收銀台下載：512 桶', dl.ok && dl.buckets.length === 512, dl.error);
+ck('收銀台下載保留規格圖代碼（收銀畫面要顯示縮圖）', dl.buckets.some(x => x.indexOf('imgSpec') >= 0) && /shopeesz/.test(dl.imagePrefix));
+ck('收銀台查價附縮圖網址', /imgSpec$/.test(X.posLookup_({ codes: ['4710000000017'] }).items[0].image));
 let cnt = 0, codeCnt = 0; dl.buckets.forEach(b => { const o = JSON.parse(b); cnt += Object.keys(o.i).length; codeCnt += Object.keys(o.c).length; });
 ck('下載內容的貨號數＝主檔貨號數', cnt === X.catalogInfo_().count && cnt >= 10, [cnt, X.catalogInfo_().count]);
 ck('條碼各種寫法都展開了', codeCnt >= 6, codeCnt);

@@ -48,7 +48,7 @@
 
 1. 蝦皮賣家中心 →「批次更新」→ 匯出**銷售資訊**（`mass_update_sales_info_<賣場ID>_….xlsx`）。
 2. POS 上方點「蝦皮資料」，把檔案拖進去。可以一次拖好幾個賣場、好幾個檔，蝦皮打包的 `.zip` 也可以。
-   系統會從檔案自己認賣場；「媒體資訊」檔 POS 用不到，會自動略過。
+   系統會從檔案自己認賣場。「媒體資訊」檔不用拖（拖了會顯示「略過」）：商品規格圖已經從出貨系統的「商品主圖」自動帶進主檔。
 3. 按「確認匯入」。每個檔會列出新增／更新／**價格有變**幾筆，下一次掃描就用新價格。
 
 說明：
@@ -119,7 +119,7 @@ cp Code.gs /tmp/PosRun.js && node tests/pos_harness.js /tmp/PosRun.js
 |---|---|
 | `Code.gs` / `appsscript.json` | 後端（推到 POS 自己的 Apps Script 專案） |
 | `config.js` | 後端網址（部署後填） |
-| `pos.html` | 收銀計算畫面：掃碼、數量、改價、整單折扣、COSMOS 改價清單、明細列印、今日紀錄、作廢、**蝦皮資料匯入** |
+| `pos.html` | 收銀計算畫面：掃碼、**商品規格縮圖（點了看大圖）**、數量、改價、整單折扣、COSMOS 改價清單、明細列印、今日紀錄、作廢、**蝦皮資料匯入** |
 | `xlsx.mini.min.js` | 讀蝦皮匯出的 xlsx／zip（SheetJS，跟出貨 APP 同一份） |
 | `price.html` | 顧客查價：相機掃條碼或輸入號碼，只顯示品名、規格、售價、圖 |
 | `camscan.js` + `zbar*` + `barcode-detector-polyfill.min.js` | 相機掃條碼（跟出貨 APP 同一套，檔案放同網域） |

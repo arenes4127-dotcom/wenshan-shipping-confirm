@@ -425,9 +425,9 @@ function lookupCore_(codes, withImage){
   })};
 }
 
-// 收銀台：蝦皮價（各賣場）＋ERP 價都給，畫面上標出跟 COSMOS 不一樣、要改價的品項。
+// 收銀台：蝦皮價（各賣場）＋ERP 價都給，畫面上標出跟 COSMOS 不一樣、要改價的品項；附規格縮圖。
 function posLookup_(body){
-  return lookupCore_((body && body.codes) || [], false);
+  return lookupCore_((body && body.codes) || [], true);
 }
 
 // 顧客自助查價（公開頁面）：只回品名、規格、售價、圖。沒有庫存、儲位、成本、賣場資訊。
@@ -1024,15 +1024,8 @@ function catalogDownload_(){
   if(!info.version) return {ok: false, error: '商品主檔還沒建立（請在 Apps Script 執行一次 setupCatalog）'};
   const strs = readCatalogStrs_();
   if(!strs) return {ok: false, error: '商品主檔是空的'};
-  // 收銀台不顯示商品圖，圖片代碼拿掉，少傳一成多
-  const slim = strs.map(function(s){
-    try{
-      const o = JSON.parse(s || '{"i":{},"c":{}}');
-      Object.keys(o.i).forEach(function(k){ o.i[k][4] = ''; });
-      return JSON.stringify(o);
-    }catch(e){ return s; }
-  });
-  return Object.assign(info, {buckets: slim});
+  // 圖片代碼保留：收銀畫面要顯示商品規格縮圖（2026-12-17 使用者）
+  return Object.assign(info, {buckets: strs, imagePrefix: IMAGE_PREFIX});
 }
 
 // 第一次部署後在編輯器執行一次：確認讀得到三個來源、建好銷售紀錄分頁。
