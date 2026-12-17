@@ -28,7 +28,7 @@
 //   3. 蝦皮最低價比 ERP 價還貴 → 用 ERP 價（2026-12-17 使用者：「不用加收，以最低價結帳」）。
 //      最後成交價一律是「蝦皮最低價」和「ERP 價」裡低的那個，所以不會比鼎新貴、不會要在鼎新加收。
 
-const POS_BACKEND_VERSION = '2026-12-17.13';
+const POS_BACKEND_VERSION = '2026-12-17.14';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -65,7 +65,8 @@ const IMAGE_PREFIX = 'https://s-cf-tw.shopeesz.com/file/';
 // ---- 自己的資料 ----
 const SHEET_SALES = 'POS結帳紀錄';
 const SALES_HEADER = ['單號','時間','收銀人員','品號','品名','規格','數量','價格來源','蝦皮價','ERP價','成交單價','小計',
-                      '整單折扣','整單應收','狀態','備註','裝置','鼎新合計','價差'];
+                      '整單折扣','整單應收','狀態','備註','裝置','鼎新合計','價差','手開發票','客人電話'];
+// 手開發票／客人電話：開二聯或三聯手開發票時要記客人聯絡電話（2026-12-17 使用者），寫在第一列。
 // 鼎新合計：收銀人員在鼎新 COSMOS POS 刷完後看到的合計（手動填，可空白）；價差＝整單應收－鼎新合計
 //（正數＝鼎新要加收、負數＝鼎新要折讓）。2026-12-17 使用者要求，最後兩欄是後來加的，舊紀錄空白。
 const COL = {}; SALES_HEADER.forEach(function(h, i){ COL[h] = i + 1; });
@@ -81,7 +82,8 @@ function doGet(e){
 }
 
 // 寫入的動作（結帳、作廢）拿這個專案自己的鎖——跟出貨系統是不同的專案，鎖也是不同的。
-const WRITE_ACTIONS = {posCheckout: 1, posVoid: 1, shopeeImport: 1};
+const WRITE_ACTIONS = {posCheckout: 1, posVoid: 1, shopeeImport: 1, posSetInvoice: 1};
+const INVOICE_KINDS = ['二聯', '三聯'];
 
 function doPost(e){
   let body;
@@ -97,6 +99,7 @@ function doPost(e){
         case 'qrEntry': return qrEntry_(body);
         case 'posCheckout': return posCheckout_(body);
         case 'posVoid': return posVoid_(body);
+        case 'posSetInvoice': return posSetInvoice_(body);
         case 'posDaySummary': return posDaySummary_(body);
         case 'shopeeImport': return shopeeImport_(body);
         case 'shopeeStatus': return shopeeStatus_(body);
@@ -522,6 +525,8 @@ function posCheckout_(body){
   const cosmos = (cosmosRaw === '' || cosmosRaw == null || !isFinite(Number(cosmosRaw))) ? '' : round2_(Number(cosmosRaw));
   if(cosmos !== '' && cosmos < 0) return {ok: false, error: '鼎新合計不對'};
   const diff = cosmos === '' ? '' : round2_(total - cosmos);
+  const inv = cleanInvoice_(s.invoiceKind, s.customerPhone);
+  if(inv.error) return {ok: false, error: inv.error};
   // 以最低價結帳：鼎新合計比這邊低，就照鼎新收。少收的部分算進整單折扣，整單應收記實際收的錢
   //（2026-12-17 使用者：「不用加收，以最低價結帳」）。價差欄照樣記原本的差，方便對帳。
   const cosmosExtra = (cosmos !== '' && cosmos < total) ? round2_(total - cosmos) : 0;
@@ -533,13 +538,40 @@ function posCheckout_(body){
     const first = i === 0;
     return [receiptNo, now, cashier, l.sku, l.name, l.spec, l.qty, l.source, l.shopee, l.erp, l.unit, l.lineTotal,
             first ? finalDiscount : '', first ? finalTotal : '', '正常', first ? finalNote : '', device,
-            first ? cosmos : '', first ? diff : ''];
+            first ? cosmos : '', first ? diff : '', first ? inv.kind : '', first ? inv.phone : ''];
   });
   const start = sh.getLastRow() + 1;
   sh.getRange(start, COL['品號'], rows.length, 1).setNumberFormat('@');   // 純數字品號不能被吃掉前導零
+  sh.getRange(start, COL['客人電話'], rows.length, 1).setNumberFormat('@');   // 電話開頭的 0 不能被吃掉
   sh.getRange(start, 1, rows.length, SALES_HEADER.length).setValues(rows);
   return {ok: true, receiptNo: receiptNo, time: now, subtotal: subtotal, discount: finalDiscount,
           total: finalTotal, priceTotal: total, cosmosExtra: cosmosExtra, cosmosTotal: cosmos, cosmosDiff: diff};
+}
+
+// 手開發票種類、客人電話：種類只收 二聯／三聯／空白；電話只收數字和 + - ( ) 空白 #，數字 8～15 碼
+function cleanInvoice_(kind, phone){
+  const k = String(kind || '').trim();
+  const p = String(phone || '').trim();
+  if(k && INVOICE_KINDS.indexOf(k) < 0) return {error: '手開發票種類不對：' + k};
+  if(p && (!/^[0-9+\-() #]{1,30}$/.test(p) || !/^\d{8,15}$/.test(p.replace(/\D/g, '').slice(0, 15)) || p.replace(/\D/g, '').length > 15)){
+    return {error: '客人電話格式不對：' + p};
+  }
+  if(k && !p) return {error: '開手開發票要記客人聯絡電話'};
+  return {kind: k, phone: p};
+}
+
+// 結帳完成後才開手開發票：把種類、電話補記到那張單（第一列）
+function posSetInvoice_(body){
+  const receiptNo = String((body && body.receiptNo) || '').trim();
+  if(!receiptNo) return {ok: false, error: '請提供單號'};
+  const inv = cleanInvoice_(body && body.kind, body && body.phone);
+  if(inv.error) return {ok: false, error: inv.error};
+  const sh = salesSheet_();
+  const r = findRow_(sh, COL['單號'], 2, receiptNo);
+  if(!r) return {ok: false, notFound: true, error: '找不到這張單：' + receiptNo};
+  sh.getRange(r, COL['客人電話']).setNumberFormat('@');
+  sh.getRange(r, COL['手開發票'], 1, 2).setValues([[inv.kind, inv.phone]]);
+  return {ok: true, receiptNo: receiptNo, kind: inv.kind, phone: inv.phone};
 }
 
 // 作廢：那張單每一列狀態改「作廢」，備註補上誰、何時、為什麼。不刪列。
@@ -589,13 +621,15 @@ function posDaySummary_(body){
       let r = receipts[no];
       if(!r){
         r = receipts[no] = {receiptNo: no, time: t, cashier: String(g(v, '收銀人員') || ''),
-                            total: 0, discount: 0,
+                            total: 0, discount: 0, invoiceKind: '', phone: '',
                             qty: 0, voided: false, items: []};
         order.push(no);
       }
       if(g(v, '整單應收') !== '') r.total = Number(g(v, '整單應收')) || 0;
       if(g(v, '整單折扣') !== '') r.discount = Number(g(v, '整單折扣')) || 0;
       if(String(g(v, '狀態')) === '作廢') r.voided = true;
+      if(g(v, '手開發票')) r.invoiceKind = String(g(v, '手開發票'));
+      if(g(v, '客人電話')) r.phone = String(g(v, '客人電話'));
       r.qty += Number(g(v, '數量')) || 0;
       r.items.push({sku: String(g(v, '品號') || ''), name: String(g(v, '品名') || ''),
                     qty: Number(g(v, '數量')) || 0, unitPrice: Number(g(v, '成交單價')) || 0});
