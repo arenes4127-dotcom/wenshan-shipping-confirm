@@ -1,0 +1,84 @@
+# 文山前台 POS 及顧客查價系統
+
+門市用的 **COSMOS POS 沒辦法跟著蝦皮價格隨時更新**，兩邊價格會不同步。
+這套只做一件事：**照蝦皮價格算出結帳金額**。實際銷貨、收款、開發票照舊在 COSMOS 做。
+
+| 頁面 | 給誰用 | 網址（合併到 master 之後） |
+|---|---|---|
+| `pos.html` | 門市收銀人員 | https://arenes4127-dotcom.github.io/wenshan-shipping-confirm/pos/pos.html |
+| `price.html` | 顧客自己用手機掃（店內貼 QR code） | https://arenes4127-dotcom.github.io/wenshan-shipping-confirm/pos/price.html |
+
+## 跟出貨系統的關係：完全獨立
+
+- **自己的 Apps Script 專案、自己的試算表、自己的部署網址**。不跟揀貨／出貨搶寫入鎖，
+  這邊部署或出錯都不影響出貨。
+- 只**讀**這幾份，一格都不寫：
+  - 「規格選項_圖片_貨號對應_四賣場總表」→「貨號對應選項」：**蝦皮售價**（主要價格）
+  - ERP「山物地圖(快取)」：品名、規格、定價／特惠價（＝COSMOS 的價格，拿來對照）
+  - 出貨系統後端的「條碼轉品號」「條碼補充」「品名補充」「商品主圖」：條碼→品號、商品圖
+- 只**寫**自己試算表的「POS結帳紀錄」。
+
+## 價格怎麼決定
+
+1. 蝦皮有上架 → 用蝦皮價。同一個品號在好幾個賣場、價格不同時，照 `Code.gs` 開頭的
+   `SHOPEE_SHOP_PRIORITY`（目前是 `['秀山莊']`）挑賣場；清單裡的賣場都沒有就取最低價。
+2. 蝦皮沒上架 → 用 ERP 價（特惠價比定價低用特惠價，否則定價），畫面標「ERP價」。
+3. 收銀畫面上，跟 COSMOS（ERP）價格不一樣的品項會標紅色「COSMOS xxx → 要改價」，
+   按「結帳金額」時列出要在 COSMOS 改價的清單。
+
+⚠️ 蝦皮價格的新舊＝「貨號對應選項」最後一次更新的時間（出貨系統每週「蝦皮資料更新」匯入）。
+畫面上會顯示「蝦皮價格資料更新於 …」。蝦皮後台改了價、但還沒重新匯入的話，這裡看到的還是舊價。
+
+## 第一次安裝（約 10 分鐘，在自己的電腦上）
+
+需要 Node.js 和 clasp（出貨系統已經裝過的話就有了）。
+
+```powershell
+cd pos
+clasp create --type sheets --title "文山前台POS-後端"
+```
+
+這一步會在 Google 雲端硬碟建一份新的試算表、綁一個新的 Apps Script 專案，並在 `pos` 資料夾產生 `.clasp.json`。
+
+```powershell
+clasp push -f
+clasp open
+```
+
+在打開的 Apps Script 編輯器：
+
+1. 上方選函式 `setupCheck` → 執行 → 第一次會要求授權（讀試算表、讀雲端硬碟檔案的修改時間），允許。
+   執行紀錄應該列出 ERP、蝦皮價格表、出貨後端各有幾列，並建好「POS結帳紀錄」分頁。
+2. 右上「部署」→「新增部署作業」→ 類型「網頁應用程式」→ 執行身分「我」、存取權「所有人」→ 部署。
+3. 複製網址（`https://script.google.com/macros/s/…/exec`），貼到 `pos/config.js` 的 `POS_API_URL`。
+
+把 `config.js` commit、push、合併到 master，GitHub Pages 就會更新兩個頁面。
+
+## 之後改後端
+
+```powershell
+cd pos
+clasp push -f
+clasp deployments                       # 找出剛剛那個部署的 ID
+clasp deploy -i <部署ID> -d "改了什麼"     # 用同一個 ID 更新，網址才不會變
+```
+
+記得把 `Code.gs` 開頭的 `POS_BACKEND_VERSION` 改掉，POS「設定 → 測試連線」看得到版本號。
+
+## 測試
+
+```bash
+cd pos
+cp Code.gs /tmp/PosRun.js && node tests/pos_harness.js /tmp/PosRun.js
+```
+
+## 檔案
+
+| 檔案 | 說明 |
+|---|---|
+| `Code.gs` / `appsscript.json` | 後端（推到 POS 自己的 Apps Script 專案） |
+| `config.js` | 後端網址（部署後填） |
+| `pos.html` | 收銀計算畫面：掃碼、數量、改價、整單折扣、COSMOS 改價清單、明細列印、今日紀錄、作廢 |
+| `price.html` | 顧客查價：相機掃條碼或輸入號碼，只顯示品名、規格、售價、圖 |
+| `camscan.js` + `zbar*` + `barcode-detector-polyfill.min.js` | 相機掃條碼（跟出貨 APP 同一套，檔案放同網域） |
+| `tests/pos_harness.js` | 後端離線測試 |

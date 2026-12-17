@@ -7,3 +7,6 @@
 
 !Code.gs
 !appsscript.json
+
+# pos/ 是另一個獨立的 Apps Script 專案（文山前台POS），絕對不能推進出貨系統
+pos/**
