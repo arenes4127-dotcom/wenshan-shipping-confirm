@@ -84,6 +84,9 @@
   .stgrid .st{border:2px solid var(--line);background:#fff;border-radius:10px;padding:12px 6px;font-size:17px;}
   .stgrid .st small{display:block;font-size:12px;color:var(--muted);margin-top:2px;}
   .stgrid .st.on{border-color:var(--pri);background:#e8f0ff;}
+  .catrow{display:flex;align-items:center;gap:8px;margin:4px 0;flex-wrap:wrap;}
+  .catrow .cc{font-family:ui-monospace,Menlo,Consolas,monospace;background:#eef1f5;border-radius:6px;padding:3px 8px;}
+  .catrow input{width:150px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;font-size:15px;}
   .inv{font-size:14px;color:#111;}
   .inv-t{font-weight:800;font-size:17px;text-align:center;margin-bottom:6px;}
   .inv-date{text-align:center;margin-bottom:8px;}
@@ -340,6 +343,11 @@
       <div class="field" style="flex:1;min-width:140px;"><label>統一編號</label><input id="invTaxId" inputmode="numeric" maxlength="8" autocomplete="off"></div>
     </div>
     <div class="field"><label>地址（可空白）</label><input id="invAddr" autocomplete="off"></div>
+  </div>
+  <div style="margin-top:10px;">
+    <label class="hint" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="invDetail"> 列出詳細品名（不勾＝只寫商品大類）</label>
+    <div id="invCats" style="margin-top:6px;"></div>
+    <datalist id="catPresets"></datalist>
   </div>
   <div id="invView" style="margin-top:12px;"></div>
   <div class="acts"><button class="btn" type="button" id="invPrint">🖨 列印範例</button>
@@ -1113,16 +1121,36 @@ function rocDate(d){
 function invoiceSource(){
   const c = calc();
   const extra = cosmosExtra(c.total);
-  return {lines: cart.lines.map(function(l){ return {name: l.name || l.sku, spec: l.spec || '', qty: l.qty, unitPrice: Number(l.unitPrice)}; }),
+  return {lines: cart.lines.map(function(l){ return {sku: l.sku, name: l.name || l.sku, spec: l.spec || '', qty: l.qty, unitPrice: Number(l.unitPrice)}; }),
           reduce: r2(c.disc + extra), total: r2(c.total - extra), date: new Date()};
 }
 function invoiceFromSale(s){
-  return {lines: s.items.map(function(l){ return {name: l.name || l.sku, spec: l.spec || '', qty: l.qty, unitPrice: Number(l.unitPrice)}; }),
+  return {lines: s.items.map(function(l){ return {sku: l.sku, name: l.name || l.sku, spec: l.spec || '', qty: l.qty, unitPrice: Number(l.unitPrice)}; }),
           reduce: r2((Number(s.discount) || 0) + (Number(s.cosmosExtra) || 0)), total: Number(s.total), date: new Date()};
 }
+// 商品大類：發票不寫詳細品名，寫大類（2026-12-17 使用者）。
+// 品號前 4 碼是類別代碼（例如 3136、2076），但系統裡沒有代碼對應的中文名稱，
+// 所以每個代碼第一次出現時由收銀人員取名（預設「戶外用品」），這台機器記住，下次自動帶出。
+const CAT_DEFAULT = '戶外用品';
+const CAT_PRESETS = ['戶外用品', '登山用品', '露營用品', '服飾', '鞋類', '背包', '配件', '寢具'];
+function catCode(sku){ const m = String(sku || '').match(/^(\d{4})/); return m ? m[1] : '其他'; }
+function catName(code){ return (settings.catNames && settings.catNames[code]) || settings.catDefault || CAT_DEFAULT; }
+// 依大類合併：一個大類一行（數量合計、金額合計、單價留空）
+function groupByCategory(lines){
+  const order = [], by = {};
+  lines.forEach(function(l){
+    const name = catName(catCode(l.sku));
+    if(!by[name]){ by[name] = {name: name, qty: 0, amt: 0}; order.push(name); }
+    by[name].qty += l.qty; by[name].amt = r2(by[name].amt + l.qty * l.unitPrice);
+  });
+  return order.map(function(n){ return {name: n, qty: by[n].qty, unit: '', amt: by[n].amt}; });
+}
+let invDetail = false;   // 勾「列出詳細品名」才一項一行
 // 算出每一格
 function invoiceRows(src, kind){
-  const rows = src.lines.map(function(l){ return {name: l.name + (l.spec ? ' ' + l.spec : ''), qty: l.qty, unit: l.unitPrice, amt: r2(l.qty * l.unitPrice)}; });
+  const rows = invDetail
+    ? src.lines.map(function(l){ return {name: l.name + (l.spec ? ' ' + l.spec : ''), qty: l.qty, unit: l.unitPrice, amt: r2(l.qty * l.unitPrice)}; })
+    : groupByCategory(src.lines);
   if(src.reduce) rows.push({name: '折讓', qty: '', unit: '', amt: -src.reduce});
   const total = Math.round(src.total);
   if(kind === 'two') return {rows: rows, total: total};
@@ -1141,13 +1169,14 @@ function invoiceRows(src, kind){
   if(gap && out.length){
     const last = out[out.length - 1];
     last.amt += gap; last.adjusted = gap;
-    if(last.qty) last.unit = r2(last.amt / last.qty);
+    if(last.qty && last.unit !== '') last.unit = r2(last.amt / last.qty);   // 大類那行本來就不寫單價
   }
   return {rows: out, sales: sales, tax: tax, total: total};
 }
 let invKind = 'two', invSrc = null;
 function openInvoice(src){
   invSrc = src;
+  $('catPresets').innerHTML = CAT_PRESETS.map(function(x){ return '<option value="' + esc(x) + '">'; }).join('');
   if(!invSrc.lines.length){ toast('err', '購物清單是空的'); return; }
   $('invMask').classList.add('show');
   renderInvoice();
@@ -1168,7 +1197,7 @@ function invoiceHtml(){
         (validTaxId(taxId) ? '' : '<span class="iv-bad">　⚠ 統一編號檢查不通過，請再確認</span>') : '<span class="iv-miss">（請填 8 碼統一編號）</span>') + '</td></tr>' +
       '<tr><th>地址</th><td>' + (addr ? fill(addr) : '<span class="hint">（可空白）</span>') + '</td></tr></table>';
   }
-  h += '<table class="inv-body"><tr><th>品名</th><th>數量</th><th>單價' + (three ? '<small>（未稅）</small>' : '') + '</th><th>金額' + (three ? '<small>（未稅）</small>' : '') + '</th><th>備註</th></tr>' +
+  h += '<table class="inv-body"><tr><th>品名' + (invDetail ? '' : '<small>（商品大類）</small>') + '</th><th>數量</th><th>單價' + (three ? '<small>（未稅）</small>' : '') + '</th><th>金額' + (three ? '<small>（未稅）</small>' : '') + '</th><th>備註</th></tr>' +
     r.rows.map(function(x){
       return '<tr><td>' + fill(x.name) + '</td><td class="n">' + fill(x.qty) + '</td><td class="n">' + (x.unit === '' ? '' : fill(money(x.unit))) +
         '</td><td class="n">' + fill(money(x.amt)) + '</td><td class="hint">' + (x.adjusted ? '含尾差 ' + (x.adjusted > 0 ? '+' : '') + x.adjusted : '') + '</td></tr>';
@@ -1191,11 +1220,39 @@ function invoiceHtml(){
   h += '<ul class="inv-notes">' + notes.map(function(n){ return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></div>';
   return h;
 }
+function renderCatEditor(){
+  const box = $('invCats');
+  $('invDetail').checked = invDetail;
+  if(invDetail){ box.innerHTML = ''; return; }
+  const codes = [], info = {};
+  invSrc.lines.forEach(function(l){
+    const c = catCode(l.sku);
+    if(!info[c]){ info[c] = {qty: 0, amt: 0, eg: l.name}; codes.push(c); }
+    info[c].qty += l.qty; info[c].amt = r2(info[c].amt + l.qty * l.unitPrice);
+  });
+  box.innerHTML = '<div class="hint" style="margin-bottom:4px;">商品大類（依品號前 4 碼；取一次名字這台會記住，名字一樣的會合成一行）</div>' +
+    codes.map(function(c){
+      return '<div class="catrow"><span class="cc">' + esc(c) + '</span><input list="catPresets" data-c="' + esc(c) + '" value="' + esc(catName(c)) + '">' +
+        '<span class="hint">' + info[c].qty + ' 件・NT$ ' + money(info[c].amt) + '・例：' + esc(String(info[c].eg).slice(0, 18)) + '</span></div>';
+    }).join('');
+}
 function renderInvoice(){
   Array.prototype.forEach.call($('invKind').children, function(b){ b.classList.toggle('on', b.getAttribute('data-k') === invKind); });
   $('invBuyerBox').style.display = invKind === 'three' ? '' : 'none';
+  if(!document.activeElement || !document.activeElement.closest || !document.activeElement.closest('#invCats')) renderCatEditor();
   $('invView').innerHTML = invoiceHtml();
 }
+$('invCats').addEventListener('input', function(e){
+  const c = e.target.getAttribute('data-c');
+  if(!c) return;
+  settings.catNames = settings.catNames || {};
+  const v = e.target.value.trim();
+  if(v) settings.catNames[c] = v; else delete settings.catNames[c];
+  save(K.set, settings);
+  $('invView').innerHTML = invoiceHtml();
+});
+$('invCats').addEventListener('change', function(){ renderCatEditor(); $('invView').innerHTML = invoiceHtml(); });
+$('invDetail').addEventListener('change', function(){ invDetail = this.checked; renderInvoice(); });
 $('btnInvoice').addEventListener('click', function(){ openInvoice(invoiceSource()); });
 $('invKind').addEventListener('click', function(e){ const k = e.target.getAttribute('data-k'); if(k){ invKind = k; renderInvoice(); } });
 ['invBuyer', 'invTaxId', 'invAddr'].forEach(function(id){ $(id).addEventListener('input', renderInvoice); });
