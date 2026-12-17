@@ -58,7 +58,7 @@ function book(sheets){ return {getSheetByName: n => sheets[n] || null}; }
 
 const CACHE = {};
 const scriptCache = {
-  get: k => (CACHE[k] === undefined ? null : CACHE[k]), put: (k, v) => { CACHE[k] = v; },
+  get: k => (CACHE[k] === undefined ? null : CACHE[k]), put: (k, v) => { CACHE[k] = v; }, remove: k => { delete CACHE[k]; },
   getAll: ks => { const o = {}; ks.forEach(k => { if(CACHE[k] !== undefined) o[k] = CACHE[k]; }); return o; },
   putAll: o => Object.keys(o).forEach(k => { CACHE[k] = o[k]; }),
 };
@@ -77,6 +77,28 @@ const activeSS = {
 const PROPS = {};
 const BOOKS = {};
 const TRIGGERS = [];
+// 自動更新用的假 GitHub／假 Apps Script API
+const NET = { code: '', manifest: '{}', apiOn: true, curScopes: [], calls: [], deployments: [] };
+const UrlFetchApp = { fetch: (url, opt) => {
+  opt = opt || {};
+  const resp = (code, body) => ({ getResponseCode: () => code, getContentText: () => typeof body === 'string' ? body : JSON.stringify(body) });
+  if(url.indexOf('raw.githubusercontent.com') >= 0){
+    if(/Code\.gs/.test(url)) return NET.code ? resp(200, NET.code) : resp(404, '404: Not Found');
+    if(/appsscript\.json/.test(url)) return resp(200, NET.manifest);
+  }
+  if(url.indexOf('script.googleapis.com') >= 0){
+    const m = (opt.method || 'get').toUpperCase(), path = url.split('/projects/SCRIPT1')[1];
+    NET.calls.push(m + ' ' + path);
+    if(opt.headers.Authorization !== 'Bearer tok') return resp(401, { error: { message: 'no auth' } });
+    if(!NET.apiOn) return resp(403, { error: { message: 'User has not enabled the Apps Script API.' } });
+    if(m === 'GET' && path === '/content') return resp(200, { files: [{ name: 'appsscript', source: JSON.stringify({ oauthScopes: NET.curScopes }) }, { name: 'Code', source: 'old' }] });
+    if(m === 'PUT' && path === '/content'){ NET.lastContent = JSON.parse(opt.payload); return resp(200, {}); }
+    if(m === 'POST' && path === '/versions') return resp(200, { versionNumber: 7 });
+    if(m === 'GET' && path === '/deployments') return resp(200, { deployments: NET.deployments });
+    if(m === 'PUT' && path.indexOf('/deployments/') === 0){ NET.lastDeploy = { id: path.split('/')[2], body: JSON.parse(opt.payload) }; return resp(200, {}); }
+  }
+  return resp(500, 'unexpected ' + url);
+} };
 let NOW = '2026/12/17 10:00:00';
 let lockOk = true;
 const sandbox = {
@@ -85,19 +107,20 @@ const sandbox = {
   Utilities: { formatDate: (d, tz, fmt) => fmt === 'yyyy/MM/dd' ? NOW.slice(0, 10) : fmt === 'H' ? '12' : NOW,
     DigestAlgorithm: { MD5: 'md5' }, Charset: { UTF_8: 'utf8' },
     computeDigest: (alg, str) => Array.from(require('crypto').createHash('md5').update(str, 'utf8').digest()).map(b => b > 127 ? b - 256 : b) },
-  ScriptApp: { getProjectTriggers: () => TRIGGERS, deleteTrigger: t => { TRIGGERS.splice(TRIGGERS.indexOf(t), 1); },
+  ScriptApp: { getOAuthToken: () => 'tok', getScriptId: () => 'SCRIPT1', getProjectTriggers: () => TRIGGERS, deleteTrigger: t => { TRIGGERS.splice(TRIGGERS.indexOf(t), 1); },
     newTrigger: fn => ({ timeBased: () => ({ everyHours: n => ({ create: () => { const t = { getHandlerFunction: () => fn, n }; TRIGGERS.push(t); return t; } }) }) }) },
   CacheService: { getScriptCache: () => scriptCache },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => (PROPS[k] === undefined ? null : PROPS[k]), setProperty: (k, v) => { PROPS[k] = String(v); } }) },
   LockService: { getScriptLock: () => ({ tryLock: () => lockOk, releaseLock(){} }) },
   ContentService: { createTextOutput: t => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } },
+  UrlFetchApp,
   SpreadsheetApp: { getActiveSpreadsheet: () => activeSS, openById: id => BOOKS[id], flush(){} },
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], 'utf8')
   + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_, syncCatalog_, setupCatalog, catalogDownload_, catalogInfo_, bucketOf_,"
-  + " resetMemo: () => { _bucketMemo_ = {}; },"
+  + " resetMemo: () => { _bucketMemo_ = {}; }, selfUpdate_, setupAutoUpdate, backendInfo_, POS_BACKEND_VERSION,"
   + " ERP_SOURCE_ID, SHIP_BACKEND_ID, SHEET_SALES};\n";
 vm.runInContext(src, sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -298,6 +321,50 @@ let cnt = 0, codeCnt = 0; dl.buckets.forEach(b => { const o = JSON.parse(b); cnt
 ck('下載內容的貨號數＝主檔貨號數', cnt === X.catalogInfo_().count && cnt >= 10, [cnt, X.catalogInfo_().count]);
 ck('條碼各種寫法都展開了', codeCnt >= 6, codeCnt);
 ck('同步沒變的話版本號不變', (() => { const v = X.catalogInfo_().version; X.syncCatalog_(); return X.catalogInfo_().version === v; })());
+
+console.log('\n【自動更新】');
+const myCode = fs.readFileSync(process.argv[2], 'utf8');
+const SC = ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/script.projects'];
+NET.code = myCode; NET.manifest = JSON.stringify({ oauthScopes: SC }); NET.curScopes = SC;
+r = X.selfUpdate_({ by: '排程' });
+ck('GitHub 上跟現在同版：不動', r.ok && r.upToDate && NET.calls.length === 0, [r, NET.calls]);
+const newCode = myCode.replace(/const POS_BACKEND_VERSION = '[^']+'/, "const POS_BACKEND_VERSION = '2099-01-01.1'");
+NET.code = newCode;
+NET.deployments = [
+  { deploymentId: 'HEAD', deploymentConfig: {}, entryPoints: [{ entryPointType: 'WEB_APP' }], updateTime: '2026-12-17T09:00:00Z' },
+  { deploymentId: 'AKfyOLD', deploymentConfig: { versionNumber: 1 }, entryPoints: [{ entryPointType: 'WEB_APP' }], updateTime: '2026-12-17T07:00:00Z' },
+  { deploymentId: 'AKfyMAIN', deploymentConfig: { versionNumber: 3 }, entryPoints: [{ entryPointType: 'WEB_APP' }], updateTime: '2026-12-17T08:00:00Z' } ];
+r = X.selfUpdate_({ by: '排程' });
+ck('有新版：更新成功', r.ok && r.updated && r.to === '2099-01-01.1' && r.versionNumber === 7, r);
+ck('順序：讀內容→換內容→建版本→查部署→改部署', NET.calls.join(',') === 'GET /content,PUT /content,POST /versions,GET /deployments,PUT /deployments/AKfyMAIN', NET.calls);
+ck('換內容送了 Code 跟 appsscript 兩個檔', NET.lastContent.files.map(f => f.name).sort().join() === 'Code,appsscript' && NET.lastContent.files.find(f => f.name === 'Code').source === newCode);
+ck('部署指到新版本 7（不是 HEAD、是最近更新的那個正式部署，網址不變）', NET.lastDeploy.id === 'AKfyMAIN' && NET.lastDeploy.body.deploymentConfig.versionNumber === 7, NET.lastDeploy);
+ck('記下部署 ID，下次不用再查', PROPS.webAppDeploymentId === 'AKfyMAIN');
+ck('寫了更新紀錄', MINE['程式更新紀錄'] && /已更新並重新部署/.test(MINE['程式更新紀錄']._rows[1][4]), MINE['程式更新紀錄'] && MINE['程式更新紀錄']._rows);
+NET.calls = [];
+X.selfUpdate_({ by: '排程' });
+ck('第二次不再查部署清單', NET.calls.indexOf('GET /deployments') < 0, NET.calls);
+NET.calls = []; NET.code = '<html>404</html>';
+r = X.selfUpdate_({});
+ck('GitHub 給的東西不像程式：不更新', r.ok === false && NET.calls.length === 0, r);
+NET.code = ''; r = X.selfUpdate_({});
+ck('GitHub 讀不到：不更新', r.ok === false && /讀不到/.test(r.error), r);
+NET.code = newCode; NET.manifest = JSON.stringify({ oauthScopes: SC.concat(['https://www.googleapis.com/auth/gmail.send']) });
+NET.calls = []; r = X.selfUpdate_({});
+ck('新版本要新權限：不自動部署、說要授權', r.needAuth === true && NET.calls.join() === 'GET /content', [r, NET.calls]);
+NET.manifest = JSON.stringify({ oauthScopes: SC }); NET.apiOn = false;
+r = X.selfUpdate_({});
+ck('Apps Script API 沒打開：講清楚去哪裡打開', r.ok === false && /usersettings/.test(r.error), r);
+NET.apiOn = true;
+CACHE.selfUpdating = '1';
+ck('同時只跑一個更新', X.selfUpdate_({}).busy === true);
+delete CACHE.selfUpdating;
+NET.code = myCode; TRIGGERS.length = 0; X.setupCatalog();
+msg = X.setupAutoUpdate();
+ck('setupAutoUpdate：裝每小時自動更新觸發器，不重複', TRIGGERS.filter(t => t.getHandlerFunction() === 'autoUpdateTrigger').length === 1 && (X.setupAutoUpdate(), TRIGGERS.filter(t => t.getHandlerFunction() === 'autoUpdateTrigger').length === 1), TRIGGERS.map(t => t.getHandlerFunction()));
+ck('setupAutoUpdate：回報 API OK 跟版本', /Apps Script API：OK/.test(msg) && /最新版/.test(msg), msg);
+r = X.backendInfo_();
+ck('backendInfo：版本、兩個排程都在', r.version === X.POS_BACKEND_VERSION && r.autoUpdate && r.catalogSync, r);
 
 console.log('\n【入口】');
 let out = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'publicPriceLookup', code: 'SKU-D' }) } }));

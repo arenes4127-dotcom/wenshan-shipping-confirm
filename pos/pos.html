@@ -211,6 +211,12 @@
 <!-- 設定 -->
 <section class="view" id="v-set"><div class="wrap">
   <div class="card">
+    <b>後端程式</b>
+    <p class="hint" id="beStatus" style="margin:6px 0;">讀取中…</p>
+    <p class="hint" style="margin:6px 0;line-height:1.7;">後端每小時自動到 GitHub 檢查，有新版就自己更新、自己重新部署（網址不變）。剛合併新功能、想馬上用，就按「立即更新」。</p>
+    <div class="acts"><button class="btn" type="button" id="btnSelfUpdate">立即更新後端程式</button></div>
+  </div>
+  <div class="card">
     <b>商品主檔</b>
     <p class="hint" id="catStatus" style="margin:6px 0;"></p>
     <p class="hint" style="margin:6px 0;line-height:1.7;">後端每小時（7:00～22:59）自動把 ERP、條碼、圖片、蝦皮價格整理成一份主檔，這台機器下載後掃描直接在本機查。
@@ -909,6 +915,30 @@ $('btnCatSync').addEventListener('click', async function(){
   }catch(err){ toast('err', '同步失敗', err.message, 3500); renderCatalogStatus(); }
   finally{ b.disabled = false; }
 });
+async function loadBackendInfo(){
+  try{
+    const r = await api('backendInfo', {}, 30000);
+    if(!r || !r.ok) throw new Error((r && r.error) || '讀不到');
+    $('beStatus').innerHTML = '版本 <b>' + esc(r.version) + '</b>' +
+      (r.lastUpdate ? '　上次自動更新：' + esc(r.lastUpdate) : '') +
+      (r.lastUpdateCheck ? '　最後檢查：' + esc(r.lastUpdateCheck) : '') +
+      '<br>自動更新：' + (r.autoUpdate ? '✅ 已開' : '⚠ 還沒開（到 Apps Script 執行一次 setupAutoUpdate）') +
+      '　主檔每小時同步：' + (r.catalogSync ? '✅ 已開' : '⚠ 還沒開');
+  }catch(err){
+    $('beStatus').textContent = /版本太舊|unknown/.test(err.message) ? '後端還是舊版（沒有自動更新功能）：請照 README 貼一次最新的 Code.gs 並執行 setupAutoUpdate' : '讀不到後端資訊：' + err.message;
+  }
+}
+$('btnSelfUpdate').addEventListener('click', async function(){
+  const b = this; b.disabled = true; $('beStatus').textContent = '檢查更新中…（有新版的話約 30 秒）';
+  try{
+    const r = await api('selfUpdate', {}, 180000);
+    if(r && r.updated) toast('ok', '後端已更新', r.from + ' → ' + r.to, 3500);
+    else if(r && r.upToDate) toast('ok', '已經是最新版', r.version, 2500);
+    else if(r && r.busy) toast('ok', '更新已經在跑了', '', 2500);
+    else throw new Error((r && r.error) || '更新失敗');
+  }catch(err){ toast('err', '更新失敗', err.message, 5000); }
+  finally{ b.disabled = false; loadBackendInfo(); checkCatalog(false); }
+});
 $('btnCatReload').addEventListener('click', function(){ checkCatalog(true); });
 $('btnTestApi').addEventListener('click', async function(){
   $('setHint').textContent = '測試中…';
@@ -1097,7 +1127,7 @@ function switchView(v){
   Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function(b){ b.classList.toggle('on', b.getAttribute('data-v') === v); });
   Array.prototype.forEach.call(document.querySelectorAll('.view'), function(s){ s.classList.toggle('on', s.id === 'v-' + v); });
   if(v === 'day'){ if(!$('dayPick').value) $('dayPick').value = todayIso(); loadDay(); }
-  if(v === 'set'){ fillSettings(); renderCatalogStatus(); }
+  if(v === 'set'){ fillSettings(); renderCatalogStatus(); loadBackendInfo(); }
   if(v === 'shopee') loadShopeeStatus();
   if(v === 'sell') focusScan();
 }

@@ -92,19 +92,30 @@
 `clasp create --type sheets --title "文山前台POS-後端" --parentId 1hWulPjcLf2W9IXhjOYwK_RRFEBAurmOt5GYTeSv-FNU`
 （`--parentId` 讓專案綁在上面這份既有的試算表，不另外建新的），再 `clasp push -f`。
 
-## 之後改後端
+## 之後改後端：自動更新（不用再手動貼程式）
 
-```powershell
-cd pos
-clasp push -f
-clasp deployments                       # 找出剛剛那個部署的 ID
-clasp deploy -i <部署ID> -d "改了什麼"     # 用同一個 ID 更新，網址才不會變
-```
+後端會**每小時自動到 GitHub 檢查 master 上的 `pos/Code.gs`**，版本號（`POS_BACKEND_VERSION`）跟正在跑的不一樣，
+就自己換程式、建新版本、把原本那個網頁應用程式部署指到新版本（**網址不變**）。
+所以之後改後端只要：改 `pos/Code.gs`、**記得改 `POS_BACKEND_VERSION`**、合併到 master，最慢一小時內就上線。
+想馬上上線：POS「設定」→「立即更新後端程式」。每次更新都記在「程式更新紀錄」分頁。
 
-沒用 clasp 的話：在 Apps Script 編輯器貼上新的 `Code.gs` → 儲存 →「部署」→「管理部署作業」→ 編輯（鉛筆）→
-版本選「新版本」→ 部署。**不要用「新增部署作業」**，那會產生新網址，頁面就連不上了。
+### 第一次開自動更新（一次就好）
 
-記得把 `Code.gs` 開頭的 `POS_BACKEND_VERSION` 改掉，POS「設定 → 測試連線」看得到版本號。
+1. 打開 https://script.google.com/home/usersettings ，把「**Google Apps Script API**」切成「開啟」。
+2. 打開 POS 的 Apps Script 編輯器 → 左邊齒輪「**專案設定**」→ 勾選「**在編輯器中顯示「appsscript.json」資訊清單檔案**」。
+3. 回到「編輯器」，左邊會多一個 `appsscript.json`：內容整個換成 `pos/appsscript.json`
+   （https://raw.githubusercontent.com/arenes4127-dotcom/wenshan-shipping-confirm/master/pos/appsscript.json ），儲存。
+4. `Code.gs` 整個換成最新的 `pos/Code.gs`
+   （https://raw.githubusercontent.com/arenes4127-dotcom/wenshan-shipping-confirm/master/pos/Code.gs ），儲存。
+5. 函式選 `setupAutoUpdate` → 執行 → 授權（會列出：試算表、雲端硬碟唯讀、觸發條件、連外網路、管理 Apps Script 專案與部署），允許。
+   它會：裝「每小時自動更新」、商品主檔還沒建就順便建（`setupCatalog`）、確認 Apps Script API 打得通、檢查一次更新。
+6. 最後一次手動部署：「部署」→「管理部署作業」→ 鉛筆 → 版本「新版本」→ 部署。之後就都自動了。
+
+注意：
+- 新版本如果要用到**新的權限**（`appsscript.json` 的 `oauthScopes` 多了東西），自動更新會停下來不部署，
+  「程式更新紀錄」會寫「等待授權」——到編輯器執行一次 `setupAutoUpdate` 授權就好。
+- GitHub 上的內容看起來不完整（讀不到、被截斷）也不會更新，正在跑的版本不受影響。
+- 自動更新只會拿 **master** 上的程式，分支上的不會被部署。
 
 ## 測試
 
@@ -117,7 +128,7 @@ cp Code.gs /tmp/PosRun.js && node tests/pos_harness.js /tmp/PosRun.js
 
 | 檔案 | 說明 |
 |---|---|
-| `Code.gs` / `appsscript.json` | 後端（推到 POS 自己的 Apps Script 專案） |
+| `Code.gs` / `appsscript.json` | 後端（POS 自己的 Apps Script 專案；每小時從 master 自動更新） |
 | `config.js` | 後端網址（部署後填） |
 | `pos.html` | 收銀計算畫面：掃碼、**商品規格縮圖（點了看大圖）**、數量、改價、整單折扣、COSMOS 改價清單、明細列印、今日紀錄、作廢、**蝦皮資料匯入** |
 | `xlsx.mini.min.js` | 讀蝦皮匯出的 xlsx／zip（SheetJS，跟出貨 APP 同一份） |

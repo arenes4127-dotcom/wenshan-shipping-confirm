@@ -26,7 +26,7 @@
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.4';
+const POS_BACKEND_VERSION = '2026-12-17.5';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -94,6 +94,8 @@ function doPost(e){
         case 'catalogInfo': return catalogInfo_();
         case 'catalog': return catalogDownload_();
         case 'syncCatalog': return syncCatalog_();
+        case 'selfUpdate': return selfUpdate_({by: 'POS 按鈕'});
+        case 'backendInfo': return backendInfo_();
         case '__versioncheck__': return {ok: true, version: POS_BACKEND_VERSION};
         default: return {ok: false, error: 'unknown action: ' + body.action};
       }
@@ -1026,6 +1028,155 @@ function catalogDownload_(){
   if(!strs) return {ok: false, error: '商品主檔是空的'};
   // 圖片代碼保留：收銀畫面要顯示商品規格縮圖（2026-12-17 使用者）
   return Object.assign(info, {buckets: strs, imagePrefix: IMAGE_PREFIX});
+}
+
+// ================= 自動更新：從 GitHub master 拉最新程式，自己更新、自己重新部署 =================
+// 2026-12-17 使用者：「授權自動更新執行」——不想每次改版都手動貼程式、手動部署。
+// 做法：每小時（或 POS「設定」按「更新後端程式」）去 GitHub 讀 master 上的 pos/Code.gs、pos/appsscript.json，
+// 版本號（POS_BACKEND_VERSION）跟正在跑的不一樣，就用 Apps Script API：
+//   1. 換掉專案內容  2. 建一個新版本  3. 把「原本那個」網頁應用程式部署指到新版本（網址不變）
+// 前提（一次就好）：https://script.google.com/home/usersettings 打開「Google Apps Script API」，
+// 並在編輯器執行一次 setupAutoUpdate 授權。
+//
+// 安全閥：
+//   - 下載的內容不像這支程式（404 頁、被截斷）就不更新
+//   - 新版本要用到「現在還沒授權的權限」就不自動部署，記下來等人到編輯器執行一次 setupAutoUpdate
+//   - 同一時間只跑一個更新
+const AUTO_UPDATE_SRC = 'https://raw.githubusercontent.com/arenes4127-dotcom/wenshan-shipping-confirm/master/pos/';
+const SHEET_UPDATE_LOG = '程式更新紀錄';
+const SCRIPT_API = 'https://script.googleapis.com/v1/projects/';
+
+function scriptApi_(method, path, payload){
+  const opt = {method: method, muteHttpExceptions: true, contentType: 'application/json',
+               headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()}};
+  if(payload !== undefined) opt.payload = JSON.stringify(payload);
+  const res = UrlFetchApp.fetch(SCRIPT_API + ScriptApp.getScriptId() + path, opt);
+  const code = res.getResponseCode();
+  let body = {};
+  try{ body = JSON.parse(res.getContentText() || '{}'); }catch(e){}
+  if(code >= 300){
+    const msg = (body.error && body.error.message) || ('HTTP ' + code);
+    if(/has not been used|is disabled|not enabled|SERVICE_DISABLED|User has not enabled/i.test(msg)){
+      throw new Error('還沒打開 Apps Script API：請到 https://script.google.com/home/usersettings 把「Google Apps Script API」打開，幾分鐘後再試');
+    }
+    throw new Error('Apps Script API ' + method + ' ' + path + ' 失敗：' + msg);
+  }
+  return body;
+}
+
+function fetchLatestSource_(){
+  const get = function(name){
+    const r = UrlFetchApp.fetch(AUTO_UPDATE_SRC + name + '?t=' + Date.now(), {muteHttpExceptions: true});
+    if(r.getResponseCode() !== 200) throw new Error('讀不到 GitHub 上的 ' + name + '（HTTP ' + r.getResponseCode() + '）');
+    return r.getContentText();
+  };
+  const code = get('Code.gs');
+  const manifest = get('appsscript.json');
+  const m = code.match(/const POS_BACKEND_VERSION = '([^']+)'/);
+  if(!m || code.indexOf('function doPost(') < 0 || code.indexOf('function selfUpdate_(') < 0 || code.length < 20000){
+    throw new Error('GitHub 上的 Code.gs 看起來不完整，不更新');
+  }
+  let mf;
+  try{ mf = JSON.parse(manifest); }catch(e){ throw new Error('GitHub 上的 appsscript.json 格式不對，不更新'); }
+  return {code: code, manifest: manifest, version: m[1], scopes: mf.oauthScopes || null};
+}
+
+function logUpdate_(row){
+  try{
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sh = ss.getSheetByName(SHEET_UPDATE_LOG);
+    if(!sh){ sh = ss.insertSheet(SHEET_UPDATE_LOG); sh.appendRow(['時間', '觸發', '原版本', '新版本', '結果']); try{ sh.setFrozenRows(1); }catch(e){} }
+    sh.appendRow(row);
+  }catch(e){}
+}
+
+// opts.by：'排程'／'POS 按鈕'／'手動'；opts.force：版本號一樣也重新部署
+function selfUpdate_(opts){
+  opts = opts || {};
+  const by = opts.by || '手動';
+  const cache = CacheService.getScriptCache();
+  try{ if(cache.get('selfUpdating')) return {ok: true, busy: true, message: '已經有一個更新在跑'}; }catch(e){}
+  try{ cache.put('selfUpdating', '1', 300); }catch(e){}
+  try{
+    const src = fetchLatestSource_();
+    if(src.version === POS_BACKEND_VERSION && !opts.force){
+      PropertiesService.getScriptProperties().setProperty('lastUpdateCheck', nowStamp_().slice(0, 16));
+      return {ok: true, upToDate: true, version: POS_BACKEND_VERSION};
+    }
+    // 現在專案裡的檔案（順便確認 API 打開了）
+    const cur = scriptApi_('get', '/content');
+    const curMf = (cur.files || []).find(function(f){ return f.name === 'appsscript'; });
+    let curScopes = [];
+    try{ curScopes = JSON.parse(curMf ? curMf.source : '{}').oauthScopes || []; }catch(e){}
+    const newScopes = (src.scopes || []).filter(function(s){ return curScopes.indexOf(s) < 0; });
+    if(newScopes.length){
+      const msg = '新版本 ' + src.version + ' 要用到新的權限（' + newScopes.join('、') + '），請到 Apps Script 編輯器執行一次 setupAutoUpdate 授權';
+      logUpdate_([nowStamp_(), by, POS_BACKEND_VERSION, src.version, '等待授權：' + msg]);
+      return {ok: false, needAuth: true, error: msg};
+    }
+    // 1. 換內容（整份取代：這個專案只有 Code 跟 appsscript 兩個檔）
+    scriptApi_('put', '/content', {files: [
+      {name: 'appsscript', type: 'JSON', source: src.manifest},
+      {name: 'Code', type: 'SERVER_JS', source: src.code}
+    ]});
+    // 2. 新版本
+    const ver = scriptApi_('post', '/versions', {description: 'POS ' + src.version + '（自動更新）'});
+    // 3. 原本那個網頁應用程式部署指到新版本（網址不變）
+    const props = PropertiesService.getScriptProperties();
+    let depId = props.getProperty('webAppDeploymentId');
+    if(!depId){
+      const list = scriptApi_('get', '/deployments').deployments || [];
+      const webs = list.filter(function(d){
+        return d.deploymentConfig && d.deploymentConfig.versionNumber &&
+               (d.entryPoints || []).some(function(e){ return e.entryPointType === 'WEB_APP'; });
+      }).sort(function(a, b){ return String(b.updateTime).localeCompare(String(a.updateTime)); });
+      if(!webs.length) throw new Error('找不到網頁應用程式的部署（請先在編輯器「部署 → 新增部署作業」部署一次）');
+      depId = webs[0].deploymentId;
+      props.setProperty('webAppDeploymentId', depId);
+    }
+    scriptApi_('put', '/deployments/' + depId, {deploymentConfig: {
+      scriptId: ScriptApp.getScriptId(), versionNumber: ver.versionNumber, manifestFileName: 'appsscript',
+      description: 'POS ' + src.version + '（自動更新）'}});
+    props.setProperty('lastUpdateCheck', nowStamp_().slice(0, 16));
+    props.setProperty('lastUpdate', nowStamp_().slice(0, 16) + ' ' + POS_BACKEND_VERSION + ' → ' + src.version);
+    logUpdate_([nowStamp_(), by, POS_BACKEND_VERSION, src.version, '已更新並重新部署（版本 ' + ver.versionNumber + '）']);
+    return {ok: true, updated: true, from: POS_BACKEND_VERSION, to: src.version, versionNumber: ver.versionNumber, deploymentId: depId};
+  }catch(err){
+    const msg = String(err && err.message || err);
+    logUpdate_([nowStamp_(), by, POS_BACKEND_VERSION, '', '失敗：' + msg]);
+    return {ok: false, error: msg};
+  }finally{
+    try{ cache.remove('selfUpdating'); }catch(e){}
+  }
+}
+
+// 排程進入點（每小時）
+function autoUpdateTrigger(){ selfUpdate_({by: '排程'}); }
+
+// 一次就好：在編輯器執行。授權、裝「每小時自動更新」，商品主檔還沒建就順便建，最後檢查一次更新。
+function setupAutoUpdate(){
+  ScriptApp.getProjectTriggers().forEach(function(t){
+    if(t.getHandlerFunction() === 'autoUpdateTrigger') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('autoUpdateTrigger').timeBased().everyHours(1).create();
+  const lines = ['已設定每小時自動從 GitHub 更新後端程式。'];
+  const hasCatalogTrigger = ScriptApp.getProjectTriggers().some(function(t){ return t.getHandlerFunction() === 'syncCatalogTrigger'; });
+  if(!catalogVersion_() || !hasCatalogTrigger) lines.push(setupCatalog());
+  // 確認 API 打得通（沒打開會在這裡講清楚）
+  try{ scriptApi_('get', '/content'); lines.push('Apps Script API：OK'); }
+  catch(err){ lines.push('⚠ ' + err.message); }
+  const r = selfUpdate_({by: '手動'});
+  lines.push(r.upToDate ? '目前已是最新版 ' + r.version : r.updated ? '已更新：' + r.from + ' → ' + r.to : '更新檢查：' + (r.error || JSON.stringify(r)));
+  Logger.log(lines.join('\n'));
+  return lines.join('\n');
+}
+
+function backendInfo_(){
+  const p = PropertiesService.getScriptProperties();
+  const triggers = ScriptApp.getProjectTriggers().map(function(t){ return t.getHandlerFunction(); });
+  return {ok: true, version: POS_BACKEND_VERSION, lastUpdate: p.getProperty('lastUpdate') || '',
+          lastUpdateCheck: p.getProperty('lastUpdateCheck') || '',
+          autoUpdate: triggers.indexOf('autoUpdateTrigger') >= 0, catalogSync: triggers.indexOf('syncCatalogTrigger') >= 0};
 }
 
 // 第一次部署後在編輯器執行一次：確認讀得到三個來源、建好銷售紀錄分頁。
