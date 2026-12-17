@@ -123,7 +123,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], 'utf8')
   + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_, syncCatalog_, setupCatalog, catalogDownload_, catalogInfo_, bucketOf_,"
-  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, selfUpdate_, setupAutoUpdate, backendInfo_, autoUpdateTrigger, POS_BACKEND_VERSION,"
+  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, publicSearch_, selfUpdate_, setupAutoUpdate, backendInfo_, autoUpdateTrigger, POS_BACKEND_VERSION,"
   + " ERP_SOURCE_ID, SHIP_BACKEND_ID, SHEET_SALES};\n";
 vm.runInContext(src, sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -354,6 +354,21 @@ ck('收銀台查價附縮圖網址', /imgSpec$/.test(X.posLookup_({ codes: ['471
 let cnt = 0, codeCnt = 0; dl.buckets.forEach(b => { const o = JSON.parse(b); cnt += Object.keys(o.i).length; codeCnt += Object.keys(o.c).length; });
 ck('下載內容的貨號數＝主檔貨號數', cnt === X.catalogInfo_().count && cnt >= 10, [cnt, X.catalogInfo_().count]);
 ck('條碼各種寫法都展開了', codeCnt >= 6, codeCnt);
+console.log('\n【顧客查價頁：模糊搜尋】');
+ck('搜尋索引分頁建好', !!MINE['搜尋索引(快取)'] && MINE['搜尋索引(快取)'].getLastRow() >= 2);
+let ps = X.publicSearch_({ session: SESS, q: 'sku-' });
+ck('搜品號一部分（不分大小寫）', ps.ok && ps.total >= 5 && ps.items.every(x => /^SKU-/.test(x.sku)), ps);
+ck('沒有價格的不給顧客看（SKU-E）', !ps.items.some(x => x.sku === 'SKU-E'), ps.items.map(x => x.sku));
+ck('顧客看到的是取最低後的價格、有圖', (ps.items.find(x => x.sku === 'SKU-A') || {}).price === 259 && /imgSpec$/.test((ps.items.find(x => x.sku === 'SKU-A') || {}).image), ps.items.find(x => x.sku === 'SKU-A'));
+ck('只回顧客該看的欄位', ps.items.every(x => Object.keys(x).sort().join() === 'image,name,price,sku,spec'), ps.items[0]);
+ps = X.publicSearch_({ session: SESS, q: '冰絲 深林' });
+ck('品名＋規格多關鍵字', ps.ok && ps.items.length === 1 && ps.items[0].sku === 'SKU-A', ps);
+ps = X.publicSearch_({ session: SESS, q: 'skua' });
+ck('少打 - 也找得到，品號開頭的排前面', ps.ok && ps.items[0].sku === 'SKU-A', ps.items.map(x => x.sku));
+ck('沒通行證不能搜', X.publicSearch_({ q: 'sku' }).needEntry === true);
+ck('少於 2 個字不搜', X.publicSearch_({ session: SESS, q: 's' }).ok === false);
+ck('找不到回空清單', (r => r.ok && r.total === 0 && r.items.length === 0)(X.publicSearch_({ session: SESS, q: 'zzzqqq' })));
+CLOCK = '23:00'; ck('打烊後不能搜', X.publicSearch_({ session: SESS, q: 'sku' }).closed === true); CLOCK = '10:00';
 ck('同步沒變的話版本號不變', (() => { const v = X.catalogInfo_().version; X.syncCatalog_(); return X.catalogInfo_().version === v; })());
 
 console.log('\n【自動更新】');

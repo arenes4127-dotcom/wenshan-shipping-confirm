@@ -19,6 +19,9 @@
   .top{background:var(--brand);color:#fff;display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:wrap;}
   .top h1{font-size:18px;margin:0;white-space:nowrap;}
   .top .sp{flex:1;}
+  .clock{font-size:17px;font-weight:600;letter-spacing:.5px;white-space:nowrap;font-variant-numeric:tabular-nums;opacity:.95;margin-left:6px;}
+  .clock small{font-weight:400;opacity:.8;margin:0 4px;}
+  @media (max-width:560px){ .clock{font-size:14px;} }
   .chip{border:0;border-radius:999px;background:rgba(255,255,255,.15);color:#fff;padding:6px 12px;font-size:14px;white-space:nowrap;}
   .chip.ok{background:#1f8a4c;} .chip.err{background:#c62f2f;} .chip.warn{background:#b26a00;}
   .tabs{display:flex;gap:4px;background:#0f2338;padding:0 10px;}
@@ -144,6 +147,7 @@
 <body>
 <div class="top">
   <h1>文山前台 POS</h1>
+  <span class="clock" id="clock"></span>
   <span class="sp"></span>
   <button class="chip" id="chipCashier" type="button">收銀：—</button>
   <span class="chip" id="chipNet">連線中…</span>
@@ -1285,6 +1289,14 @@ document.addEventListener('click', function(e){
   if(!e.target.closest('input,select,button,a,.mask,textarea')) focusScan();
 });
 
+// 上方顯示今天日期與時間（每秒更新）
+function tickClock(){
+  const d = new Date();
+  const wk = '日一二三四五六'.charAt(d.getDay());
+  $('clock').innerHTML = d.getFullYear() + '/' + pad(d.getMonth() + 1) + '/' + pad(d.getDate()) +
+    '<small>（' + wk + '）</small>' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+tickClock(); setInterval(tickClock, 1000);
 renderCashier(); renderCart(); renderOutbox(); renderLast(); focusScan();
 loadCatalogLocal().then(function(){ checkCatalog(false); });
 api('__versioncheck__', {}, 20000).catch(function(){});
