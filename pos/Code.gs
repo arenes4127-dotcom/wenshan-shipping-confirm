@@ -10,22 +10,38 @@
 // 這套只負責「照蝦皮價格算出結帳金額」；實際銷貨、開發票照舊在 COSMOS 做。
 // 所以這裡沒有付款方式、找零、發票——只算錢、留一份計算紀錄方便對帳。
 //
+// 蝦皮價格有兩個來源，同一個賣場以「比較新的」為準：
+//   - POS 自己的「蝦皮_<賣場ID>」分頁：門市人員在 POS「蝦皮資料」頁拖 mass_update 銷售資訊檔進來
+//     （每天、甚至改價當下就能更新，不用等出貨系統每週匯入）
+//   - 「規格選項_圖片_貨號對應_四賣場總表」的「貨號對應選項」（只讀）：出貨系統每週匯入的那份，當備援
+//
 // 只「讀」別的試算表，一格都不寫：
-//   - 「規格選項_圖片_貨號對應_四賣場總表」的「貨號對應選項」：各賣場的蝦皮售價（主要價格）
-//     這張表是出貨系統每週「蝦皮資料更新」匯進來的，價格就是那次匯出當下的蝦皮價格
+//   - 上面的「貨號對應選項」
 //   - ERP 庫存表「山物地圖(快取)」：品名、規格、定價、特惠價（＝COSMOS 裡的價格，拿來對照）
 //   - 出貨系統後端試算表的「條碼轉品號」「條碼補充」「品名補充」「商品主圖」：條碼→品號、圖片
-// 只「寫」自己這份試算表的「POS結帳紀錄」。
+// 只「寫」自己這份試算表：「POS結帳紀錄」「蝦皮_<賣場ID>」「蝦皮匯入紀錄」。
 //
 // 價格規則：
-//   1. 蝦皮有上架 → 用蝦皮價。同一個品號掛在好幾個賣場時，照 SHOPEE_SHOP_PRIORITY 的順序挑賣場；
-//      清單裡的賣場都沒有，就取所有賣場裡最低的那個價格。
+//   1. 蝦皮有上架 → 用蝦皮價。同一個品號掛在好幾個賣場、價格不同時，**取最低價**
+//     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.2';
+const POS_BACKEND_VERSION = '2026-12-17.3';
 
-// 同一個品號在好幾個賣場上架、價格不同時，以哪個賣場為準（照順序，名稱用「包含」比對）。
-const SHOPEE_SHOP_PRIORITY = ['秀山莊'];
+// 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
+// 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
+const SHOPEE_SHOP_PRIORITY = [];
+
+// 賣場代碼 → 名稱（跟出貨系統 SHOPEE_SHOPS 同一份）。匯出檔第 2 列第 4 欄是賣場ID。
+const SHOPEE_SHOPS = {
+  '875898924': '秀山莊', '1451255398': 'XLAND', '198785670': '青森戶外', '820820755': 'MCED',
+  '174330525': 'ODM', '1192278230': 'ODM V2'
+};
+const POS_SHOPEE_PREFIX = '蝦皮_';           // POS 自己的蝦皮價格分頁：蝦皮_<賣場ID>
+const POS_SHOPEE_HEADER = ['貨號','商品ID','商品名稱','選項ID','規格名稱','價格','更新時間','來源檔'];
+const SHEET_IMPORT_LOG = '蝦皮匯入紀錄';
+const IMPORT_LOG_HEADER = ['時間','人員','賣場ID','賣場','檔名','筆數','新增','更新','價格有變','沒變'];
+const IMPORT_MAX_RECORDS = 30000;
 
 // ---- 唯讀來源 ----
 const ERP_SOURCE_ID = '1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4';   // 山物倉地圖（ERP 庫存表鏡像）
@@ -59,7 +75,7 @@ function doGet(e){
 }
 
 // 寫入的動作（結帳、作廢）拿這個專案自己的鎖——跟出貨系統是不同的專案，鎖也是不同的。
-const WRITE_ACTIONS = {posCheckout: 1, posVoid: 1};
+const WRITE_ACTIONS = {posCheckout: 1, posVoid: 1, shopeeImport: 1};
 
 function doPost(e){
   let body;
@@ -73,6 +89,8 @@ function doPost(e){
         case 'posCheckout': return posCheckout_(body);
         case 'posVoid': return posVoid_(body);
         case 'posDaySummary': return posDaySummary_(body);
+        case 'shopeeImport': return shopeeImport_(body);
+        case 'shopeeStatus': return shopeeStatus_(body);
         case '__versioncheck__': return {ok: true, version: POS_BACKEND_VERSION};
         default: return {ok: false, error: 'unknown action: ' + body.action};
       }
@@ -238,24 +256,55 @@ function erpItem_(sku){
   return out;
 }
 
-// 蝦皮各賣場的價格：「貨號對應選項」裡 商品選項貨號＝這個品號 的每一列。
+// 蝦皮各賣場的價格。兩個來源合併，同一個賣場以「比較新的」為準：
+//   A. POS 自己的「蝦皮_<賣場ID>」分頁（POS 拖檔匯入）
+//   B. 「貨號對應選項」（出貨系統每週匯入，只讀）
+// 一個賣場在 A 裡有這個貨號就用 A；A 沒有（那個賣場沒匯過、或匯的那幾個分檔沒包含它）才用 B。
 let _shopeeCol_ = null;
 function shopeeColumns_(sh){
   if(_shopeeCol_) return _shopeeCol_;
   const header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function(x){ return String(x || '').trim(); });
   const col = {};
-  ['賣場名稱','商品名稱','商品規格名稱','商品選項貨號','價格'].forEach(function(h){ col[h] = header.indexOf(h) + 1; });
+  ['賣場ID','賣場名稱','商品名稱','商品規格名稱','商品選項貨號','價格'].forEach(function(h){ col[h] = header.indexOf(h) + 1; });
   if(!col['商品選項貨號'] || !col['價格']) throw new Error('蝦皮價格表欄位跟預期不符（缺 商品選項貨號／價格）');
   return (_shopeeCol_ = col);
 }
-function shopeePrices_(sku){
+function shopName_(id){ return SHOPEE_SHOPS[id] || ('賣場 ' + id); }
+
+// A：POS 自己的分頁。整份試算表一次 TextFinder，再只留「蝦皮_」分頁第 1 欄的命中。
+function posShopeePrices_(sku){
+  const out = [];
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let cells = [];
+  try{ cells = ss.createTextFinder(sku).matchEntireCell(true).findAll(); }catch(err){ return out; }
+  const seen = {};
+  cells.forEach(function(c){
+    const sh = c.getSheet();
+    const name = sh.getName();
+    if(name.indexOf(POS_SHOPEE_PREFIX) !== 0 || c.getColumn() !== 1 || c.getRow() < 2) return;
+    const shopId = name.slice(POS_SHOPEE_PREFIX.length);
+    if(seen[shopId]) return;
+    const v = sh.getRange(c.getRow(), 1, 1, POS_SHOPEE_HEADER.length).getValues()[0];
+    if(String(v[0] || '').trim() !== sku) return;
+    const p = normPrice_(v[5]);
+    if(p === '' || !(Number(p) > 0)) return;
+    seen[shopId] = 1;
+    const at = v[6] instanceof Date ? Utilities.formatDate(v[6], tz_(), 'yyyy/MM/dd HH:mm') : String(v[6] || '');
+    out.push({shopId: shopId, shop: shopName_(shopId), price: Number(p), itemName: String(v[2] || '').trim(),
+              specName: String(v[4] || '').trim(), from: 'pos', at: at});
+  });
+  return out;
+}
+
+// B：「貨號對應選項」
+function weeklyShopeePrices_(sku){
   const sh = openById_(SHOPEE_SOURCE_ID).getSheetByName(SHOPEE_TAB);
   if(!sh) throw new Error('找不到蝦皮價格表「' + SHOPEE_TAB + '」分頁');
   const col = shopeeColumns_(sh);
   const last = sh.getLastRow();
   if(last < 2) return [];
   const cells = sh.getRange(2, col['商品選項貨號'], last - 1, 1).createTextFinder(sku).matchEntireCell(true).findAll();
-  const width = Math.max(col['賣場名稱'], col['商品名稱'], col['商品規格名稱'], col['商品選項貨號'], col['價格']);
+  const width = Math.max(col['賣場ID'], col['賣場名稱'], col['商品名稱'], col['商品規格名稱'], col['商品選項貨號'], col['價格']);
   const out = [], seenShop = {};
   cells.slice(0, 20).forEach(function(c){
     const v = sh.getRange(c.getRow(), 1, 1, width).getValues()[0];
@@ -263,13 +312,24 @@ function shopeePrices_(sku){
     if(String(get('商品選項貨號') || '').trim() !== sku) return;
     const p = normPrice_(get('價格'));
     if(p === '' || !(Number(p) > 0)) return;
-    const shop = String(get('賣場名稱') || '').trim();
-    if(seenShop[shop]) return;   // 同賣場重複上架只取第一筆
-    seenShop[shop] = 1;
-    out.push({shop: shop, price: Number(p), itemName: String(get('商品名稱') || '').trim(),
-              specName: String(get('商品規格名稱') || '').trim()});
+    const shopId = String(get('賣場ID') || '').trim();
+    const shop = String(get('賣場名稱') || '').trim() || shopName_(shopId);
+    const key = shopId || shop;
+    if(seenShop[key]) return;   // 同賣場重複上架只取第一筆
+    seenShop[key] = 1;
+    out.push({shopId: shopId, shop: shop, price: Number(p), itemName: String(get('商品名稱') || '').trim(),
+              specName: String(get('商品規格名稱') || '').trim(), from: 'weekly'});
   });
   return out;
+}
+
+function shopeePrices_(sku){
+  const a = posShopeePrices_(sku);
+  let b = [];
+  try{ b = weeklyShopeePrices_(sku); }catch(err){ if(!a.length) throw err; }   // 備援表壞了，POS 自己有資料就照用
+  const have = {};
+  a.forEach(function(x){ have[x.shopId] = 1; });
+  return a.concat(b.filter(function(x){ return !(x.shopId && have[x.shopId]); }));
 }
 function pickShopee_(list){
   if(!list.length) return null;
@@ -281,8 +341,15 @@ function pickShopee_(list){
   return list.reduce(function(a, b){ return b.price < a.price ? b : a; });
 }
 
-// 蝦皮價格表的「資料更新時間」＝檔案最後修改時間（每週匯入時會變）
+// 蝦皮價格的「資料更新時間」：POS 最近一次拖檔匯入的時間；沒匯過就用每週那份表的修改時間
 function shopeeUpdatedAt_(){
+  try{
+    const t = PropertiesService.getScriptProperties().getProperty('shopeeLastImport');
+    if(t) return t;
+  }catch(e){}
+  return weeklyUpdatedAt_();
+}
+function weeklyUpdatedAt_(){
   const cache = CacheService.getScriptCache();
   try{ const hit = cache.get('shopeeUpd1'); if(hit) return hit; }catch(e){}
   let t = '';
@@ -316,7 +383,10 @@ function lookupCore_(codes, withImage){
 
   const skuOf = resolveCodes_(list);
   const cache = CacheService.getScriptCache();
-  const ikey = function(s){ return 'item2_' + (withImage ? 'i_' : '') + s; };
+  // 匯入蝦皮資料後世代號 +1，舊的品項快取自然失效，剛匯入的價格馬上生效
+  let gen = '0';
+  try{ gen = PropertiesService.getScriptProperties().getProperty('shopeeGen') || '0'; }catch(e){}
+  const ikey = function(s){ return 'item3_' + gen + '_' + (withImage ? 'i_' : '') + s; };
   const skus = [];
   list.forEach(function(c){ if(skus.indexOf(skuOf[c]) < 0) skus.push(skuOf[c]); });
   let hits = {};
@@ -331,7 +401,7 @@ function lookupCore_(codes, withImage){
     const pick = pickShopee_(x.shopee);
     if(pick){
       x.found = true;
-      x.price = pick.price; x.priceSource = 'shopee'; x.shop = pick.shop;
+      x.price = pick.price; x.priceSource = 'shopee'; x.shop = pick.shop; x.shopAt = pick.at || '';
       if(!x.name) x.name = pick.itemName;
       if(!x.spec) x.spec = pick.specName;
     }else{
@@ -507,6 +577,106 @@ function posDaySummary_(body){
           receipts: order.map(function(no){ return receipts[no]; }).reverse()};
 }
 
+// ================= 蝦皮資料匯入（POS「蝦皮資料」頁拖檔）=================
+// 前端用 SheetJS 讀 mass_update「銷售資訊」xlsx，解析成 records 送上來（每個檔一次）。
+// body = {shopId, fileName, fileTime, by, pin, records:[[貨號, 商品ID, 商品名稱, 選項ID, 規格名稱, 價格], ...]}
+//
+// 依貨號「更新或新增」，不整張覆蓋：大賣場的銷售資訊會拆成 1.xlsx～5.xlsx，
+// 整張覆蓋的話後面的檔會把前面的蓋掉。蝦皮下架的商品不會自己消失——
+// 要清掉某賣場重來，在試算表把那個「蝦皮_<賣場ID>」分頁刪掉再重新匯入就好。
+//
+// 匯入密碼（選用）：指令碼屬性設 IMPORT_PIN 就要輸入才能匯入；沒設就不檢查。
+function shopeeImport_(body){
+  const pinNeed = PropertiesService.getScriptProperties().getProperty('IMPORT_PIN');
+  if(pinNeed && String((body && body.pin) || '') !== pinNeed) return {ok: false, error: '匯入密碼不對', needPin: true};
+  const shopId = String((body && body.shopId) || '').trim();
+  if(!/^\d{3,15}$/.test(shopId)) return {ok: false, error: '賣場代碼不對：' + shopId};
+  const recs = (body && body.records) || [];
+  if(!Array.isArray(recs) || !recs.length) return {ok: false, error: '檔案裡沒有可匯入的商品'};
+  if(recs.length > IMPORT_MAX_RECORDS) return {ok: false, error: '一個檔最多 ' + IMPORT_MAX_RECORDS + ' 列'};
+  const fileName = String((body && body.fileName) || '').slice(0, 120);
+  const by = String((body && body.by) || '').slice(0, 40);
+  const now = nowStamp_();
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const name = POS_SHOPEE_PREFIX + shopId;
+  let sh = ss.getSheetByName(name);
+  if(!sh){
+    sh = ss.insertSheet(name);
+    sh.getRange(1, 1, 1, POS_SHOPEE_HEADER.length).setValues([POS_SHOPEE_HEADER]).setFontWeight('bold');
+    try{ sh.setFrozenRows(1); sh.getRange(1, 1).setNote(shopName_(shopId) + '（' + shopId + '）的蝦皮價格，由 POS「蝦皮資料」頁匯入。要整個重來就刪掉這個分頁再匯入。'); }catch(e){}
+  }
+  const W = POS_SHOPEE_HEADER.length;
+  const last = sh.getLastRow();
+  const data = last >= 2 ? sh.getRange(2, 1, last - 1, W).getValues() : [];
+  const bySku = {};
+  data.forEach(function(r, i){ const k = String(r[0] || '').trim(); if(k && bySku[k] === undefined) bySku[k] = i; });
+
+  let added = 0, updated = 0, priceChanged = 0, unchanged = 0, skipped = 0;
+  const samples = [];
+  const seenInFile = {};
+  recs.forEach(function(r){
+    if(!Array.isArray(r)) { skipped++; return; }
+    const sku = String(r[0] || '').trim();
+    if(!sku || sku.length > 64){ skipped++; return; }
+    const price = normPrice_(r[5]);
+    // 同一個賣場把同一個貨號上架兩次（實際檔案裡有）：跟多賣場一樣取低的那個
+    if(seenInFile[sku] !== undefined){
+      skipped++;
+      const j = bySku[sku], cur = normPrice_(data[j][5]);
+      if(price !== '' && Number(price) > 0 && (cur === '' || Number(price) < Number(cur))){
+        data[j][1] = String(r[1] || '').slice(0, 30); data[j][2] = String(r[2] || '').slice(0, 200);
+        data[j][3] = String(r[3] || '').slice(0, 30); data[j][4] = String(r[4] || '').slice(0, 120); data[j][5] = Number(price);
+      }
+      return;
+    }
+    seenInFile[sku] = 1;
+    const row = [sku, String(r[1] || '').slice(0, 30), String(r[2] || '').slice(0, 200), String(r[3] || '').slice(0, 30),
+                 String(r[4] || '').slice(0, 120), price === '' ? '' : Number(price), now, fileName];
+    const i = bySku[sku];
+    if(i === undefined){ bySku[sku] = data.length; data.push(row); added++; return; }
+    const old = data[i];
+    const oldP = normPrice_(old[5]);
+    const same = old.slice(1, 6).map(String).join('\u0001') === row.slice(1, 6).map(String).join('\u0001');
+    if(oldP !== price){
+      priceChanged++;
+      if(samples.length < 8) samples.push(sku + ' ' + (oldP || '—') + '→' + (price || '—'));
+    }
+    if(same){ unchanged++; data[i][6] = now; data[i][7] = fileName; return; }
+    data[i] = row; updated++;
+  });
+  if(data.length){
+    const rng = sh.getRange(2, 1, data.length, W);
+    sh.getRange(2, 1, data.length, 1).setNumberFormat('@');   // 純數字貨號不能被吃掉前導零
+    rng.setValues(data);
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('shopeeGen', String((Number(props.getProperty('shopeeGen')) || 0) + 1));
+  props.setProperty('shopeeLastImport', now.slice(0, 16));
+  props.setProperty('shopeeImport_' + shopId, now.slice(0, 16));
+
+  let log = ss.getSheetByName(SHEET_IMPORT_LOG);
+  if(!log){ log = ss.insertSheet(SHEET_IMPORT_LOG); log.appendRow(IMPORT_LOG_HEADER); try{ log.setFrozenRows(1); }catch(e){} }
+  log.appendRow([now, by, "'" + shopId, shopName_(shopId), fileName, recs.length, added, updated, priceChanged, unchanged]);
+
+  return {ok: true, shopId: shopId, shop: shopName_(shopId), rows: recs.length, added: added, updated: updated,
+          priceChanged: priceChanged, unchanged: unchanged, skipped: skipped, samples: samples, total: data.length, at: now};
+}
+
+// 各賣場目前的蝦皮價格資料：POS 匯入的筆數與時間、每週那份表的時間、要不要密碼。
+function shopeeStatus_(body){
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const props = PropertiesService.getScriptProperties();
+  const shops = Object.keys(SHOPEE_SHOPS).map(function(id){
+    const sh = ss.getSheetByName(POS_SHOPEE_PREFIX + id);
+    return {shopId: id, shop: SHOPEE_SHOPS[id], rows: sh ? Math.max(0, sh.getLastRow() - 1) : 0,
+            at: props.getProperty('shopeeImport_' + id) || ''};
+  });
+  return {ok: true, shops: shops, weeklyAt: weeklyUpdatedAt_(), needPin: !!props.getProperty('IMPORT_PIN'),
+          rule: SHOPEE_SHOP_PRIORITY.length ? '優先賣場：' + SHOPEE_SHOP_PRIORITY.join('→') : '多賣場取最低價'};
+}
+
 // 第一次部署後在編輯器執行一次：確認讀得到三個來源、建好銷售紀錄分頁。
 function setupCheck(){
   const lines = ['文山前台POS 環境檢查　' + POS_BACKEND_VERSION];
@@ -514,7 +684,7 @@ function setupCheck(){
        lines.push('ERP「' + ERP_TAB + '」：' + (sh ? sh.getLastRow() + ' 列' : '找不到分頁')); }
   catch(err){ lines.push('ERP 打不開：' + err); }
   try{ const sh = openById_(SHOPEE_SOURCE_ID).getSheetByName(SHOPEE_TAB);
-       lines.push('蝦皮價格表「' + SHOPEE_TAB + '」：' + (sh ? sh.getLastRow() + ' 列，更新於 ' + shopeeUpdatedAt_() : '找不到分頁')); }
+       lines.push('蝦皮價格表「' + SHOPEE_TAB + '」：' + (sh ? sh.getLastRow() + ' 列，更新於 ' + weeklyUpdatedAt_() : '找不到分頁')); }
   catch(err){ lines.push('蝦皮價格表打不開：' + err); }
   try{ const ship = openById_(SHIP_BACKEND_ID);
        [TAB_BARCODE, TAB_BARCODE_PATCH, TAB_NAME_PATCH, TAB_IMAGE].forEach(function(t){

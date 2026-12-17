@@ -13,46 +13,66 @@
 - **自己的 Apps Script 專案、自己的試算表、自己的部署網址**。不跟揀貨／出貨搶寫入鎖，
   這邊部署或出錯都不影響出貨。
 - 只**讀**這幾份，一格都不寫：
-  - 「規格選項_圖片_貨號對應_四賣場總表」→「貨號對應選項」：**蝦皮售價**（主要價格）
+  - 「規格選項_圖片_貨號對應_四賣場總表」→「貨號對應選項」：出貨系統每週匯入的蝦皮售價（備援）
   - ERP「山物地圖(快取)」：品名、規格、定價／特惠價（＝COSMOS 的價格，拿來對照）
   - 出貨系統後端的「條碼轉品號」「條碼補充」「品名補充」「商品主圖」：條碼→品號、商品圖
-- 只**寫**自己試算表的「POS結帳紀錄」。
+- 只**寫**自己的試算表：「POS結帳紀錄」、「蝦皮_<賣場ID>」（POS 匯入的蝦皮價格）、「蝦皮匯入紀錄」。
 
 ## 價格怎麼決定
 
-1. 蝦皮有上架 → 用蝦皮價。同一個品號在好幾個賣場、價格不同時，照 `Code.gs` 開頭的
-   `SHOPEE_SHOP_PRIORITY`（目前是 `['秀山莊']`）挑賣場；清單裡的賣場都沒有就取最低價。
+1. 蝦皮有上架 → 用蝦皮價。**同一個品號在好幾個賣場、價格不同時，取最低價**
+   （`Code.gs` 開頭 `SHOPEE_SHOP_PRIORITY = []`＝取最低；要改成某賣場優先再填賣場名稱）。
+   同一個賣場把同一個貨號上架兩次，也取低的那個。
 2. 蝦皮沒上架 → 用 ERP 價（特惠價比定價低用特惠價，否則定價），畫面標「ERP價」。
 3. 收銀畫面上，跟 COSMOS（ERP）價格不一樣的品項會標紅色「COSMOS xxx → 要改價」，
    按「結帳金額」時列出要在 COSMOS 改價的清單。
 
-⚠️ 蝦皮價格的新舊＝「貨號對應選項」最後一次更新的時間（出貨系統每週「蝦皮資料更新」匯入）。
-畫面上會顯示「蝦皮價格資料更新於 …」。蝦皮後台改了價、但還沒重新匯入的話，這裡看到的還是舊價。
+## 更新蝦皮價格（POS「蝦皮資料」頁）
 
-## 第一次安裝（約 10 分鐘，在自己的電腦上）
+門市人員每天、或蝦皮一改價就可以自己更新，不用等出貨系統每週匯入：
 
-需要 Node.js 和 clasp（出貨系統已經裝過的話就有了）。
+1. 蝦皮賣家中心 →「批次更新」→ 匯出**銷售資訊**（`mass_update_sales_info_<賣場ID>_….xlsx`）。
+2. POS 上方點「蝦皮資料」，把檔案拖進去。可以一次拖好幾個賣場、好幾個檔，蝦皮打包的 `.zip` 也可以。
+   系統會從檔案自己認賣場；「媒體資訊」檔 POS 用不到，會自動略過。
+3. 按「確認匯入」。每個檔會列出新增／更新／**價格有變**幾筆，下一次掃描就用新價格。
 
-```powershell
-cd pos
-clasp create --type sheets --title "文山前台POS-後端"
-```
+說明：
+- 價格存在 POS 自己試算表的「蝦皮_<賣場ID>」分頁，**依貨號更新或新增**，不整張覆蓋
+  （大賣場會拆成 1.xlsx～5.xlsx，分開匯入也不會互相蓋掉）。
+- 某個賣場在 POS 匯入過的貨號，就用 POS 匯入的價格；沒匯入過的才用出貨系統每週那份（「貨號對應選項」）。
+- 蝦皮下架的商品不會自己從 POS 消失。要整個賣場重來：在試算表刪掉那個「蝦皮_<賣場ID>」分頁，再重新匯入。
+- 每次匯入都記在「蝦皮匯入紀錄」分頁（誰、哪個賣場、哪個檔、幾筆價格有變）。
+- **匯入密碼（選用）**：POS 網址是公開的，怕有人亂匯入的話，在 Apps Script「專案設定」→「指令碼屬性」
+  新增 `IMPORT_PIN`（值＝密碼）。設了之後「蝦皮資料」頁會多一格密碼，沒輸入對就不能匯入。
 
-這一步會在 Google 雲端硬碟建一份新的試算表、綁一個新的 Apps Script 專案，並在 `pos` 資料夾產生 `.clasp.json`。
+⚠️ 蝦皮後台改了價、但還沒在 POS 匯入的話，這裡看到的還是舊價。畫面上會顯示「蝦皮價格資料更新於 …」。
 
-```powershell
-clasp push -f
-clasp open
-```
+## 雲端硬碟位置
 
-在打開的 Apps Script 編輯器：
+| 名稱 | ID | 說明 |
+|---|---|---|
+| 文山前台POS及顧客查價系統（資料夾） | `12DcibNhljTFJc0Z6oFm9KhdoRWM89cun` | 這套系統在雲端硬碟的資料夾（程式儲存庫底下） |
+| 文山前台POS-後端（試算表） | `1hWulPjcLf2W9IXhjOYwK_RRFEBAurmOt5GYTeSv-FNU` | POS 的 Apps Script 綁在這份上；「POS結帳紀錄」分頁也在這裡 |
+| 文山前台POS-後端（Apps Script） | scriptId `15oTXF8WAbndlPhTpPxuCK2p3PfRgZgoM_puiB7CrqYPZb56D9u16Pg-f` | 綁在上面那份試算表；`pos/.clasp.json` 已寫好，`cd pos` 後 `clasp push -f` 就推得上去 |
+| 文山前台POS-後端（網頁應用程式網址） | `https://script.google.com/macros/s/AKfycbzA-5Y9Ce4JpGjaaoMax0cP-F6xPG32KMW1t3wXJtVVDILSQrNJvwlIqCWV2YckR1ABsw/exec` | 已填在 `config.js`。之後改程式要「管理部署作業 → 編輯 → 新版本」，用同一個部署，網址才不會變 |
 
-1. 上方選函式 `setupCheck` → 執行 → 第一次會要求授權（讀試算表、讀雲端硬碟檔案的修改時間），允許。
-   執行紀錄應該列出 ERP、蝦皮價格表、出貨後端各有幾列，並建好「POS結帳紀錄」分頁。
-2. 右上「部署」→「新增部署作業」→ 類型「網頁應用程式」→ 執行身分「我」、存取權「所有人」→ 部署。
-3. 複製網址（`https://script.google.com/macros/s/…/exec`），貼到 `pos/config.js` 的 `POS_API_URL`。
+## 第一次安裝（不用裝任何工具，瀏覽器就能做，約 10 分鐘）
 
-把 `config.js` commit、push、合併到 master，GitHub Pages 就會更新兩個頁面。
+1. 打開試算表「文山前台POS-後端」：
+   https://docs.google.com/spreadsheets/d/1hWulPjcLf2W9IXhjOYwK_RRFEBAurmOt5GYTeSv-FNU/edit
+2. 上方選單「擴充功能」→「Apps Script」。會開一個新的 Apps Script 專案，**它就綁在這份試算表上**。
+3. 把編輯器裡預設的 `function myFunction() {}` 全部刪掉，貼上 `pos/Code.gs` 的完整內容
+  （原始檔：https://raw.githubusercontent.com/arenes4127-dotcom/wenshan-shipping-confirm/master/pos/Code.gs ），按儲存。
+   專案名稱可以改成「文山前台POS-後端」。
+4. 上方函式下拉選 `setupCheck` → 執行。第一次會要求授權（讀寫試算表、讀雲端硬碟檔案的修改時間），允許。
+   「執行紀錄」應該列出 ERP、蝦皮價格表、出貨後端各有幾列，試算表裡會多一個「POS結帳紀錄」分頁。
+5. 右上「部署」→「新增部署作業」→ 齒輪選「網頁應用程式」→ 執行身分「我」、存取權「所有人」→ 部署。
+6. 複製網址（`https://script.google.com/macros/s/…/exec`），填進 `pos/config.js` 的 `POS_API_URL`，
+   commit 後合併到 master，兩個頁面就接上了。
+
+想用 clasp 的話：在 `pos` 資料夾執行
+`clasp create --type sheets --title "文山前台POS-後端" --parentId 1hWulPjcLf2W9IXhjOYwK_RRFEBAurmOt5GYTeSv-FNU`
+（`--parentId` 讓專案綁在上面這份既有的試算表，不另外建新的），再 `clasp push -f`。
 
 ## 之後改後端
 
@@ -62,6 +82,9 @@ clasp push -f
 clasp deployments                       # 找出剛剛那個部署的 ID
 clasp deploy -i <部署ID> -d "改了什麼"     # 用同一個 ID 更新，網址才不會變
 ```
+
+沒用 clasp 的話：在 Apps Script 編輯器貼上新的 `Code.gs` → 儲存 →「部署」→「管理部署作業」→ 編輯（鉛筆）→
+版本選「新版本」→ 部署。**不要用「新增部署作業」**，那會產生新網址，頁面就連不上了。
 
 記得把 `Code.gs` 開頭的 `POS_BACKEND_VERSION` 改掉，POS「設定 → 測試連線」看得到版本號。
 
@@ -78,7 +101,8 @@ cp Code.gs /tmp/PosRun.js && node tests/pos_harness.js /tmp/PosRun.js
 |---|---|
 | `Code.gs` / `appsscript.json` | 後端（推到 POS 自己的 Apps Script 專案） |
 | `config.js` | 後端網址（部署後填） |
-| `pos.html` | 收銀計算畫面：掃碼、數量、改價、整單折扣、COSMOS 改價清單、明細列印、今日紀錄、作廢 |
+| `pos.html` | 收銀計算畫面：掃碼、數量、改價、整單折扣、COSMOS 改價清單、明細列印、今日紀錄、作廢、**蝦皮資料匯入** |
+| `xlsx.mini.min.js` | 讀蝦皮匯出的 xlsx／zip（SheetJS，跟出貨 APP 同一份） |
 | `price.html` | 顧客查價：相機掃條碼或輸入號碼，只顯示品名、規格、售價、圖 |
 | `camscan.js` + `zbar*` + `barcode-detector-polyfill.min.js` | 相機掃條碼（跟出貨 APP 同一套，檔案放同網域） |
 | `tests/pos_harness.js` | 後端離線測試 |

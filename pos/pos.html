@@ -76,6 +76,11 @@
   .acts{display:flex;gap:8px;margin-top:16px;} .acts .btn{flex:1;}
   .diffl{background:#fff4f4;border:1px solid #f3c4c4;border-radius:10px;padding:8px 10px;font-size:14px;margin-bottom:6px;}
   .diffl .lr{display:flex;justify-content:space-between;gap:8px;padding:3px 0;}
+  .drop{display:block;border:2px dashed #9fb3c8;border-radius:12px;padding:26px 12px;text-align:center;color:var(--muted);cursor:pointer;background:#f8fafc;}
+  .drop.over{border-color:var(--pri);background:#e8f0ff;color:var(--pri);}
+  .shf{border-top:1px solid var(--line);padding:8px 2px;font-size:14px;}
+  .shf .nm{font-weight:700;word-break:break-all;}
+  .shf .err{color:var(--danger);} .shf .ok{color:var(--ok);}
   /* 收據 */
   .rcpt{font-family:"Courier New",ui-monospace,monospace,"Noto Sans TC";font-size:13px;line-height:1.45;color:#000;
         width:var(--paper);max-width:100%;margin:0 auto;padding:4px 2px;}
@@ -127,6 +132,7 @@
 <div class="tabs">
   <button type="button" data-v="sell" class="on">收銀</button>
   <button type="button" data-v="day">今日紀錄</button>
+  <button type="button" data-v="shopee">蝦皮資料</button>
   <button type="button" data-v="set">設定</button>
 </div>
 
@@ -171,6 +177,29 @@
   <div class="card" style="overflow:auto;"><table class="list" id="dayTable"></table></div>
 </div></section>
 
+<!-- 蝦皮資料 -->
+<section class="view" id="v-shopee"><div class="wrap">
+  <div class="card">
+    <b>更新蝦皮價格</b>
+    <p class="hint" style="margin:6px 0 10px;line-height:1.7;">
+      蝦皮賣家中心 →「批次更新」→ 匯出<b>銷售資訊</b>（mass_update_sales_info_….xlsx），把檔案拖進來。
+      可以一次拖好幾個賣場、好幾個檔；蝦皮打包下載的 .zip 也可以直接拖。系統會自己認是哪個賣場。<br>
+      改了蝦皮價格之後隨時匯入，結帳馬上用新價格。同一個商品在好幾個賣場時，<b>自動取最低價</b>。
+    </p>
+    <label class="drop" id="shDrop">📂 把 .xlsx 或 .zip 檔拖到這裡，或點這裡選檔
+      <input type="file" id="shFiles" accept=".xlsx,.xls,.zip" multiple style="display:none;"></label>
+    <div class="field" id="shPinBox" style="display:none;"><label>匯入密碼</label><input id="shPin" type="password" autocomplete="off"></div>
+    <div id="shList" style="margin-top:10px;"></div>
+    <div class="acts"><button class="btn" type="button" id="shClear">清除清單</button>
+      <button class="btn pri" type="button" id="shApply" disabled>確認匯入</button></div>
+  </div>
+  <div class="card">
+    <div class="row" style="justify-content:space-between;"><b>各賣場目前的價格資料</b>
+      <button class="btn sm" type="button" id="shReload">重新整理</button></div>
+    <div id="shStatus" class="hint" style="margin-top:6px;">讀取中…</div>
+  </div>
+</div></section>
+
 <!-- 設定 -->
 <section class="view" id="v-set"><div class="wrap">
   <div class="card">
@@ -190,7 +219,7 @@
     <b>說明</b>
     <ul class="hint" style="line-height:1.8;padding-left:18px;margin:6px 0;">
       <li>這套只負責「照蝦皮價格算結帳金額」。實際銷貨、收款、開發票照舊在 COSMOS POS 做。</li>
-      <li>價格用蝦皮賣場售價（每週「蝦皮資料更新」匯入的那份）。同一個品號在好幾個賣場時，以後端設定的優先賣場為準；蝦皮沒上架的才用 ERP 價，標「ERP價」。</li>
+      <li>價格用蝦皮賣場售價：「蝦皮資料」頁拖檔匯入的最新價格；沒匯入過的賣場用出貨系統每週匯入的那份。同一個品號在好幾個賣場時<b>取最低價</b>；蝦皮沒上架的才用 ERP 價，標「ERP價」。</li>
       <li>紅色「COSMOS」標籤＝COSMOS（ERP）裡的價格跟蝦皮價不一樣，在 COSMOS 結帳時要改成這邊的價格。</li>
       <li>按「完成」會在 POS 自己的試算表「POS結帳紀錄」留一份計算紀錄（跟出貨系統分開），方便事後對帳。</li>
       <li>斷線也能先算：紀錄先存在這台，連上線自動補送（上方黃色標籤）。</li>
@@ -337,6 +366,7 @@ async function addCode(raw){
       const x = res.items[0];
       if(x.ok){
         it = {sku: x.sku, name: x.name, spec: x.spec, price: x.price, priceSource: x.priceSource, shop: x.shop || '',
+              shopCount: (x.shopee || []).length,
               erpPrice: x.erpPrice, t: Date.now()};
         if(res.updatedAt) $('updHint').textContent = '蝦皮價格資料更新於 ' + res.updatedAt;
         itemCache[code] = it;
@@ -368,7 +398,7 @@ async function addCode(raw){
     ex2.qty++; if((ex2.codes || []).indexOf(code) < 0) (ex2.codes = ex2.codes || []).push(code);
   }else{
     cart.lines.push({sku: it.sku, codes: [code], name: it.name, spec: it.spec, qty: 1,
-                     priceSource: it.priceSource, shop: it.shop, shopeePrice: it.priceSource === 'shopee' ? it.price : '',
+                     priceSource: it.priceSource, shop: it.shop, shopCount: it.shopCount || 0, shopeePrice: it.priceSource === 'shopee' ? it.price : '',
                      erpPrice: it.erpPrice == null ? '' : it.erpPrice, unitPrice: it.price, edited: false});
   }
   beep(true);
@@ -416,7 +446,8 @@ function renderCart(flashSku){
     box.innerHTML = '<div class="empty">掃描商品條碼開始計算</div>';
   }else{
     box.innerHTML = cart.lines.map(function(l, i){
-      const src = l.priceSource === 'shopee' ? '<span class="tag ok">蝦皮' + (l.shop ? '・' + esc(l.shop) : '') + '</span>'
+      const src = l.priceSource === 'shopee' ? '<span class="tag ok">蝦皮' + (l.shopCount > 1 ? '最低' : '') + (l.shop ? '・' + esc(l.shop) : '') +
+                  (l.shopCount > 1 ? '（' + l.shopCount + ' 個賣場比價）' : '') + '</span>'
                 : l.priceSource === 'erp' ? '<span class="tag warn">ERP價（蝦皮沒上架）</span>' : '<span class="tag">手動</span>';
       const diff = needsCosmosFix(l) ? '　<span class="tag danger">COSMOS ' + money(l.erpPrice) + ' → 要改價</span>' : '';
       return '<div class="line' + (l.sku === flashSku ? ' flash' : '') + '" data-i="' + i + '">' +
@@ -736,12 +767,184 @@ $('btnTestApi').addEventListener('click', async function(){
   }catch(err){ $('setHint').textContent = '連線失敗：' + err.message; }
 });
 
+// ---------- 蝦皮資料匯入 ----------
+// 瀏覽器裡用 SheetJS 讀 mass_update「銷售資訊」檔，只把 貨號／商品ID／商品名稱／選項ID／規格名稱／價格 送上去。
+// 解析規則跟出貨系統的 parseShopeeSalesValues_ 一樣（選項貨號優先，沒有才用主商品貨號）。
+const SHOP_NAMES = {'875898924':'秀山莊','1451255398':'XLAND','198785670':'青森戶外','820820755':'MCED','174330525':'ODM','1192278230':'ODM V2'};
+let xlsxPromise = null;
+function loadXlsx(){
+  if(window.XLSX) return Promise.resolve();
+  if(xlsxPromise) return xlsxPromise;
+  xlsxPromise = new Promise(function(resolve, reject){
+    const sc = document.createElement('script');
+    sc.src = 'xlsx.mini.min.js';
+    sc.onload = function(){ resolve(); };
+    sc.onerror = function(){ xlsxPromise = null; reject(new Error('讀檔元件載入失敗，請確認網路後再試')); };
+    document.head.appendChild(sc);
+  });
+  return xlsxPromise;
+}
+// 蝦皮大賣場會把銷售資訊拆成 1.xlsx～5.xlsx 打包成 zip；SheetJS 內建的 CFB 就解得開
+function unzipXlsx(buf){
+  const c = XLSX.CFB.read(new Uint8Array(buf), {type: 'array'});
+  const out = [];
+  c.FileIndex.forEach(function(f, i){
+    const full = String(c.FullPaths[i] || ''), base = full.split('/').pop();
+    if(f.type !== 2 || !f.content || !/\.xlsx?$/i.test(base) || /(^|\/)(__MACOSX|\.)/.test(full.replace(/^Root Entry\//, ''))) return;
+    out.push({name: base, bytes: f.content});
+  });
+  out.sort(function(a, b){ return a.name.localeCompare(b.name, 'zh-TW', {numeric: true}); });
+  return out;
+}
+function parseShopeeFile(buf){
+  const wb = XLSX.read(buf, {type: 'array'});
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1, raw: false, defval: ''});
+  // 第 2 列附近：「sales_info／media_info, 雜湊, 0, 賣場ID, …」
+  let type = '', shopId = '';
+  for(let r = 0; r < Math.min(rows.length, 6); r++){
+    const a = String((rows[r] || [])[0] || '').trim();
+    if(/^[a-z_]+_info$/.test(a)){ type = a; shopId = String(rows[r][3] || '').trim(); break; }
+  }
+  if(!type) return {error: '認不得：不像蝦皮「批次更新」匯出檔'};
+  if(type !== 'sales_info') return {skip: true, type: type, shopId: shopId,
+    error: type === 'media_info' ? '媒體資訊（圖片）POS 用不到，略過；請拖「銷售資訊」檔' : '「' + type + '」用不到，只收銷售資訊'};
+  if(!/^\d+$/.test(shopId)) return {error: '讀不到賣場代碼'};
+  const need = ['商品ID', '商品選項ID', '商品規格名稱', '價格'];
+  let h = -1;
+  for(let r = 0; r < Math.min(rows.length, 15); r++){
+    const set = {}; (rows[r] || []).forEach(function(c){ set[String(c || '').trim()] = 1; });
+    if(need.every(function(k){ return set[k]; })){ h = r; break; }
+  }
+  if(h < 0) return {error: '找不到表頭（需要：' + need.join('／') + '）'};
+  const head = rows[h].map(function(x){ return String(x || '').trim(); });
+  const ix = {}; ['商品ID','商品名稱','商品選項ID','商品規格名稱','主商品貨號','商品選項貨號','價格'].forEach(function(k){ ix[k] = head.indexOf(k); });
+  if(ix['商品選項貨號'] < 0 && ix['主商品貨號'] < 0) return {error: '找不到「商品選項貨號」也找不到「主商品貨號」'};
+  const g = function(row, k){ return ix[k] >= 0 ? String(row[ix[k]] == null ? '' : row[ix[k]]).trim() : ''; };
+  const records = []; let total = 0, noSku = 0;
+  for(let i = h + 1; i < rows.length; i++){
+    const row = rows[i] || [];
+    const pid = g(row, '商品ID');
+    if(!/^\d+$/.test(pid)) continue;   // 表頭下面的「必填／說明」列、空列
+    total++;
+    const sku = g(row, '商品選項貨號') || g(row, '主商品貨號');
+    if(!sku){ noSku++; continue; }
+    records.push([sku, pid, g(row, '商品名稱'), g(row, '商品選項ID'), g(row, '商品規格名稱'), g(row, '價格').replace(/,/g, '')]);
+  }
+  return {type: type, shopId: shopId, shop: SHOP_NAMES[shopId] || ('賣場 ' + shopId), records: records, total: total, noSku: noSku};
+}
+let shFiles = [];   // [{name, parsed, status, result, error}]
+let shBusy = false;
+function renderShList(){
+  $('shList').innerHTML = shFiles.map(function(f){
+    let body = '';
+    if(f.error) body = '<span class="err">✕ ' + esc(f.error) + '</span>';
+    else if(f.status === 'reading') body = '<span class="hint">讀取中…</span>';
+    else if(f.status === 'sending') body = '<span class="hint">匯入中…（大檔約 30 秒，請不要關掉這一頁）</span>';
+    else if(f.result){
+      const r = f.result;
+      body = '<span class="ok">✅ ' + esc(r.shop) + ' 已匯入</span>　新增 ' + money(r.added) + '、更新 ' + money(r.updated) +
+        '、<b style="color:var(--warn);">價格有變 ' + money(r.priceChanged) + '</b>、沒變 ' + money(r.unchanged) +
+        (r.samples && r.samples.length ? '<div class="hint">例：' + r.samples.slice(0, 5).map(esc).join('　') + '</div>' : '');
+    }else if(f.parsed){
+      body = '<b>' + esc(f.parsed.shop) + '</b>　銷售資訊　' + money(f.parsed.records.length) + ' 個貨號' +
+        (f.parsed.noSku ? '<span class="hint">（沒貨號略過 ' + money(f.parsed.noSku) + ' 列）</span>' : '') + '　<span class="hint">待匯入</span>';
+    }
+    return '<div class="shf"><div class="nm">' + esc(f.name) + '</div>' + body + '</div>';
+  }).join('');
+  const ready = shFiles.filter(function(f){ return f.parsed && !f.result && !f.error; }).length;
+  $('shApply').disabled = shBusy || !ready || shFiles.some(function(f){ return f.status === 'reading'; });
+  $('shApply').textContent = shBusy ? '匯入中…' : ready ? '確認匯入（' + ready + ' 個檔）' : '確認匯入';
+}
+async function shAddFiles(list){
+  const files = Array.from(list || []).filter(function(f){ return /\.(xlsx?|zip)$/i.test(f.name); });
+  if(!files.length){ toast('err', '請拖 .xlsx 或 .zip 檔', '蝦皮「批次更新」匯出的銷售資訊', 2200); return; }
+  try{ await loadXlsx(); }catch(err){ toast('err', err.message, '', 2500); return; }
+  const added = [];
+  for(const f of files){
+    if(!/\.zip$/i.test(f.name)){ const o = {name: f.name, file: f, status: 'reading'}; shFiles.push(o); added.push(o); continue; }
+    try{
+      const inner = unzipXlsx(await f.arrayBuffer());
+      if(!inner.length){ shFiles.push({name: f.name, error: '壓縮檔裡沒有 .xlsx 檔'}); continue; }
+      inner.forEach(function(x){ const o = {name: f.name + ' › ' + x.name, buf: x.bytes, status: 'reading'}; shFiles.push(o); added.push(o); });
+    }catch(err){ shFiles.push({name: f.name, error: '解不開這個壓縮檔：' + (err.message || err)}); }
+  }
+  renderShList();
+  for(const f of added){
+    try{
+      const buf = f.buf || await f.file.arrayBuffer();
+      const p = parseShopeeFile(buf);
+      f.buf = null; f.file = null;
+      if(p.error) f.error = p.error;
+      else if(!p.records.length) f.error = '檔案裡沒有有貨號的商品';
+      else f.parsed = p;
+    }catch(err){ f.error = '讀不了這個檔：' + (err.message || err); }
+    f.status = '';
+    renderShList();
+  }
+}
+async function shApply(){
+  const todo = shFiles.filter(function(f){ return f.parsed && !f.result && !f.error; });
+  if(!todo.length || shBusy) return;
+  shBusy = true; renderShList();
+  let ok = 0, bad = 0;
+  for(const f of todo){
+    f.status = 'sending'; renderShList();
+    try{
+      const res = await api('shopeeImport', {shopId: f.parsed.shopId, fileName: f.name, by: settings.cashier || '',
+                                             pin: $('shPin').value, records: f.parsed.records}, 180000);
+      if(res && res.ok){ f.result = res; ok++; }
+      else{
+        f.error = (res && res.error) || '匯入失敗'; bad++;
+        if(res && res.needPin){ $('shPinBox').style.display = ''; }
+      }
+    }catch(err){ f.error = '匯入失敗：' + (err.message || err); bad++; }
+    f.status = ''; f.parsed.records = f.result ? [] : f.parsed.records;
+    renderShList();
+  }
+  shBusy = false;
+  // 本機價格快取整個清掉，下一次掃描就拿新價格
+  itemCache = {}; save(K.items, itemCache);
+  renderShList();
+  loadShopeeStatus();
+  if(bad) toast('err', '有 ' + bad + ' 個檔沒匯入成功', '看清單裡的紅字', 3500);
+  else toast('ok', '蝦皮價格已更新（' + ok + ' 個檔）', cart.lines.length ? '購物清單裡已經掃的商品不會自動改價，要重掃' : '', 3500);
+}
+async function loadShopeeStatus(){
+  const box = $('shStatus');
+  box.textContent = '讀取中…';
+  try{
+    const r = await api('shopeeStatus', {}, 30000);
+    if(!r || !r.ok) throw new Error((r && r.error) || '讀取失敗');
+    $('shPinBox').style.display = r.needPin ? '' : 'none';
+    box.innerHTML = '<table class="list"><tr><th>賣場</th><th class="n">POS 匯入的貨號數</th><th>最後匯入</th></tr>' +
+      r.shops.map(function(x){
+        return '<tr><td>' + esc(x.shop) + ' <span class="hint">' + esc(x.shopId) + '</span></td><td class="n">' + (x.rows ? money(x.rows) : '—') +
+          '</td><td>' + (x.at ? esc(x.at) : '<span class="hint">還沒匯入（用每週那份）</span>') + '</td></tr>';
+      }).join('') + '</table>' +
+      '<p class="hint" style="margin-top:8px;">規則：' + esc(r.rule) + '。沒在 POS 匯入的賣場，用出貨系統每週匯入的那份（更新於 ' + esc(r.weeklyAt || '—') + '）。</p>';
+  }catch(err){ box.textContent = '讀不到：' + err.message; }
+}
+(function(){
+  const drop = $('shDrop');
+  ['dragenter', 'dragover'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('over'); }); });
+  drop.addEventListener('drop', function(e){ shAddFiles(e.dataTransfer.files); });
+  $('shFiles').addEventListener('change', function(e){ shAddFiles(e.target.files); e.target.value = ''; });
+  $('shApply').addEventListener('click', shApply);
+  $('shClear').addEventListener('click', function(){ if(!shBusy){ shFiles = []; renderShList(); } });
+  $('shReload').addEventListener('click', loadShopeeStatus);
+  // 整頁其他地方放開檔案不要讓瀏覽器直接打開它
+  window.addEventListener('dragover', function(e){ e.preventDefault(); });
+  window.addEventListener('drop', function(e){ e.preventDefault(); });
+})();
+
 // ---------- 畫面切換、掃描輸入 ----------
 function switchView(v){
   Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function(b){ b.classList.toggle('on', b.getAttribute('data-v') === v); });
   Array.prototype.forEach.call(document.querySelectorAll('.view'), function(s){ s.classList.toggle('on', s.id === 'v-' + v); });
   if(v === 'day'){ if(!$('dayPick').value) $('dayPick').value = todayIso(); loadDay(); }
   if(v === 'set') fillSettings();
+  if(v === 'shopee') loadShopeeStatus();
   if(v === 'sell') focusScan();
 }
 document.querySelector('.tabs').addEventListener('click', function(e){ const v = e.target.getAttribute('data-v'); if(v) switchView(v); });
