@@ -245,8 +245,11 @@ ck('建了 POS銷售紀錄、兩列明細', sh && sh.getLastRow() === 3, sh && s
 ck('整單欄位只寫第一列', sh._rows[1][13] === 1538 && sh._rows[2][13] === '', sh._rows);
 ck('沒填鼎新合計：最後兩欄空白', sh._rows[1][17] === '' && sh._rows[1][18] === '', sh._rows[1]);
 r = X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100009-CS', cosmosTotal: '1500' }) });
-ck('填鼎新合計 1500：價差＝1538−1500＝38（鼎新要加收）', r.ok && r.cosmosTotal === 1500 && r.cosmosDiff === 38, r);
-ck('鼎新合計、價差寫在第一列', (rr => rr[17] === 1500 && rr[18] === 38)(sh._rows.find(x => x[0] === 'P20261217-100009-CS')));
+ck('鼎新合計 1500 比這邊 1538 低：照鼎新收 1500，不加收', r.ok && r.total === 1500 && r.priceTotal === 1538 && r.cosmosExtra === 38 && r.cosmosDiff === 38, r);
+ck('紀錄：整單應收 1500、折扣 50+38=88、價差 38、備註寫依鼎新合計', (rr => rr[13] === 1500 && rr[12] === 88 && rr[17] === 1500 && rr[18] === 38 && /依鼎新合計結帳（少收 38）/.test(rr[15]))(sh._rows.find(x => x[0] === 'P20261217-100009-CS')), sh._rows.find(x => x[0] === 'P20261217-100009-CS'));
+r = X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100011-CS', cosmosTotal: '1600' }) });
+ck('鼎新合計 1600 比這邊高：照這邊 1538 收，價差 −62（鼎新要折讓）', r.ok && r.total === 1538 && r.cosmosExtra === 0 && r.cosmosDiff === -62, r);
+sh._rows = sh._rows.filter(x => x[0] !== 'P20261217-100011-CS');
 ck('鼎新合計是負數擋下', X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100010-CS', cosmosTotal: -5 }) }).ok === false);
 X.posVoid_({ receiptNo: 'P20261217-100009-CS', by: '測試' });
 sh._rows = sh._rows.filter(x => x[0] !== 'P20261217-100009-CS');
@@ -318,6 +321,11 @@ delete PROPS.IMPORT_PIN;
 r = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'shopeeImport', shopId: '1451255398', records: [['SKU-C', '9', '登山杖', '', '', '999']] }) } }));
 ck('doPost 匯入（拿鎖）', r.ok && r.shop === 'XLAND', r);
 ck('XLAND 降到 999 → 登山杖最低 999', X.posLookup_({ codes: ['SKU-C'] }).items[0].price === 999);
+r = X.shopeeImport_({ shopId: '1451255398', records: [['SKU-D', '9', '只有特惠價', '', '', '120']] });
+const dd = X.posLookup_({ codes: ['SKU-D'] }).items[0];
+ck('蝦皮價（120）比 ERP 價（88）貴：用 ERP 價，不加收', dd.price === 88 && dd.priceSource === 'erp' && dd.shopeePrice === 120 && dd.shopee.length === 1, dd);
+const da = X.posLookup_({ codes: ['SKU-A'] }).items[0];
+ck('蝦皮比 ERP 便宜：照用蝦皮，也帶出蝦皮最低價', da.priceSource === 'shopee' && da.shopeePrice === da.price, da);
 
 console.log('\n【商品主檔（鏡射）】');
 const live = X.posLookup_({ codes: ['4710000000017', '12345678905', 'ZZ-777', 'SKU-B', 'NOPE', 'SKU-E', 'NEW-1', '00123', 'SKU-D', 'SKU-F', 'SKU-G'] });

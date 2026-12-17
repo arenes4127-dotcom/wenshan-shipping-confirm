@@ -25,8 +25,10 @@
 //   1. 蝦皮有上架 → 用蝦皮價。同一個品號掛在好幾個賣場、價格不同時，**取最低價**
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
+//   3. 蝦皮最低價比 ERP 價還貴 → 用 ERP 價（2026-12-17 使用者：「不用加收，以最低價結帳」）。
+//      最後成交價一律是「蝦皮最低價」和「ERP 價」裡低的那個，所以不會比鼎新貴、不會要在鼎新加收。
 
-const POS_BACKEND_VERSION = '2026-12-17.12';
+const POS_BACKEND_VERSION = '2026-12-17.13';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -413,14 +415,11 @@ function lookupCore_(codes, withImage){
     const x = erpItem_(s);
     x.erpPrice = sellPrice_(x.listPrice, x.specialPrice);
     x.shopee = shopeePrices_(s);
-    const pick = pickShopee_(x.shopee);
+    const pick = applyFinalPrice_(x);
     if(pick){
       x.found = true;
-      x.price = pick.price; x.priceSource = 'shopee'; x.shop = pick.shop; x.shopAt = pick.at || '';
       if(!x.name) x.name = pick.itemName;
       if(!x.spec) x.spec = pick.specName;
-    }else{
-      x.price = x.erpPrice; x.priceSource = x.erpPrice === null ? '' : 'erp'; x.shop = '';
     }
     if(withImage) x.image = x.found ? imageUrl_(s) : '';
     info[s] = x;
@@ -523,18 +522,24 @@ function posCheckout_(body){
   const cosmos = (cosmosRaw === '' || cosmosRaw == null || !isFinite(Number(cosmosRaw))) ? '' : round2_(Number(cosmosRaw));
   if(cosmos !== '' && cosmos < 0) return {ok: false, error: '鼎新合計不對'};
   const diff = cosmos === '' ? '' : round2_(total - cosmos);
+  // 以最低價結帳：鼎新合計比這邊低，就照鼎新收。少收的部分算進整單折扣，整單應收記實際收的錢
+  //（2026-12-17 使用者：「不用加收，以最低價結帳」）。價差欄照樣記原本的差，方便對帳。
+  const cosmosExtra = (cosmos !== '' && cosmos < total) ? round2_(total - cosmos) : 0;
+  const finalTotal = round2_(total - cosmosExtra);
+  const finalDiscount = round2_(discount + cosmosExtra);
+  const finalNote = cosmosExtra ? ('依鼎新合計結帳（少收 ' + cosmosExtra + '）' + (note ? '；' + note : '')) : note;
   // 整單層級的欄位（折扣／應收／備註）只寫第一列，加總才不會重複算
   const rows = lines.map(function(l, i){
     const first = i === 0;
     return [receiptNo, now, cashier, l.sku, l.name, l.spec, l.qty, l.source, l.shopee, l.erp, l.unit, l.lineTotal,
-            first ? discount : '', first ? total : '', '正常', first ? note : '', device,
+            first ? finalDiscount : '', first ? finalTotal : '', '正常', first ? finalNote : '', device,
             first ? cosmos : '', first ? diff : ''];
   });
   const start = sh.getLastRow() + 1;
   sh.getRange(start, COL['品號'], rows.length, 1).setNumberFormat('@');   // 純數字品號不能被吃掉前導零
   sh.getRange(start, 1, rows.length, SALES_HEADER.length).setValues(rows);
-  return {ok: true, receiptNo: receiptNo, time: now, subtotal: subtotal, discount: discount,
-          total: total, cosmosTotal: cosmos, cosmosDiff: diff};
+  return {ok: true, receiptNo: receiptNo, time: now, subtotal: subtotal, discount: finalDiscount,
+          total: finalTotal, priceTotal: total, cosmosExtra: cosmosExtra, cosmosTotal: cosmos, cosmosDiff: diff};
 }
 
 // 作廢：那張單每一列狀態改「作廢」，備註補上誰、何時、為什麼。不刪列。
@@ -1003,14 +1008,23 @@ function readBucket_(i){
 }
 
 // 主檔裡的一筆 → 查價結果（跟 lookupCore_ 原本回傳的格式一樣）
+// 最後成交價：蝦皮最低（或優先賣場）跟 ERP 價取低的。x 要先有 shopee（陣列）、erpPrice。
+function applyFinalPrice_(x){
+  const pick = pickShopee_(x.shopee || []);
+  x.shopeePrice = pick ? pick.price : null;
+  if(pick && (x.erpPrice === null || pick.price <= x.erpPrice)){
+    x.price = pick.price; x.priceSource = 'shopee'; x.shop = pick.shop; x.shopAt = pick.at || '';
+  }else{
+    x.price = x.erpPrice; x.priceSource = x.erpPrice === null ? '' : 'erp'; x.shop = ''; x.shopAt = '';
+  }
+  return pick;
+}
 function itemFromCatalog_(sku, rec, withImage){
   if(!rec) return {sku: sku, found: false};
   const x = {sku: sku, found: true, name: rec[0], spec: rec[1], listPrice: rec[2], specialPrice: rec[3]};
   x.erpPrice = sellPrice_(x.listPrice, x.specialPrice);
   x.shopee = (rec[5] || []).map(function(s){ return {shopId: s[0], shop: SHOPEE_SHOPS[s[0]] || s[0], price: s[1], from: s[2] === 'p' ? 'pos' : 'weekly'}; });
-  const pick = pickShopee_(x.shopee);
-  if(pick){ x.price = pick.price; x.priceSource = 'shopee'; x.shop = pick.shop; }
-  else { x.price = x.erpPrice; x.priceSource = x.erpPrice === null ? '' : 'erp'; x.shop = ''; }
+  applyFinalPrice_(x);
   if(withImage) x.image = rec[4] ? IMAGE_PREFIX + rec[4] : '';
   return x;
 }
