@@ -80,6 +80,10 @@
   .sum .r{display:flex;justify-content:space-between;padding:6px 0;}
   .sum .total{font-size:30px;font-weight:800;border-top:2px solid var(--ink);margin-top:6px;padding-top:10px;}
   .sum .disc{color:var(--danger);}
+  .stgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:6px;max-height:50vh;overflow:auto;}
+  .stgrid .st{border:2px solid var(--line);background:#fff;border-radius:10px;padding:12px 6px;font-size:17px;}
+  .stgrid .st small{display:block;font-size:12px;color:var(--muted);margin-top:2px;}
+  .stgrid .st.on{border-color:var(--pri);background:#e8f0ff;}
   .cos{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);}
   .cos label{display:block;font-size:14px;color:var(--muted);margin-bottom:4px;}
   .cos input{width:100%;font-size:22px;padding:10px 12px;border:2px solid var(--line);border-radius:10px;text-align:right;font-weight:700;}
@@ -301,6 +305,15 @@
     <button class="btn ok lg" type="button" id="payOk">完成</button></div>
 </div></div>
 
+<!-- 收銀人員 -->
+<div class="mask" id="staffMask"><div class="dlg" style="max-width:560px;">
+  <h2>選擇收銀人員</h2>
+  <p class="hint" style="margin-top:-6px;">名單來自文山出貨系統的「人員」（每小時同步）。要新增人員請在出貨 APP 的設定裡加。</p>
+  <div id="staffGrid" class="stgrid"></div>
+  <div class="acts"><button class="btn" type="button" id="staffManual">手動輸入</button>
+    <button class="btn" type="button" id="staffClose">關閉</button></div>
+</div></div>
+
 <!-- 折扣 -->
 <div class="mask" id="discMask"><div class="dlg">
   <h2>整單折扣</h2>
@@ -334,7 +347,7 @@
 // POS 自己的後端（pos/Code.gs，獨立的 Apps Script 專案，不是出貨系統那個）。動作：posLookup／posCheckout／posVoid／posDaySummary。
 // 離線優先：結帳先存本機待送區（outbox），再背景送後端；後端用單號擋重複，所以重送不會記兩次。
 const DEFAULT_API = window.POS_API_URL || '';
-const K = {set:'wsPosSettings', items:'wsPosItems', cart:'wsPosCart', outbox:'wsPosOutbox', recent:'wsPosRecent'};
+const K = {set:'wsPosSettings', items:'wsPosItems', cart:'wsPosCart', outbox:'wsPosOutbox', recent:'wsPosRecent', staff:'wsPosStaff'};
 const ITEM_FRESH_MS = 5 * 60 * 1000;   // 本機價格快取多久內直接用（跟後端快取一樣 5 分鐘）
 const RECENT_MAX = 100;
 
@@ -403,13 +416,52 @@ function setNet(ok){
 
 // ---------- 收銀人員 ----------
 function renderCashier(){ $('chipCashier').textContent = '收銀：' + (settings.cashier || '（點這裡填）'); }
-function askCashier(){
-  const v = prompt('收銀人員姓名', settings.cashier || '');
-  if(v === null) return false;
-  settings.cashier = v.trim(); save(K.set, settings); renderCashier();
-  return !!settings.cashier;
+// 收銀人員：用文山出貨系統的人員名單（後端每小時鏡射一份），點名字選人。
+// 名單先用這台上次存的，背景再跟後端要最新的；名單裡沒有的人可以手動輸入。
+let staffList = load(K.staff, []);
+let afterPickCashier = null;
+async function loadStaff(){
+  try{
+    const r = await api('staffList', {}, 30000);
+    if(r && r.ok && Array.isArray(r.staff)){ staffList = r.staff; save(K.staff, staffList); if($('staffMask').classList.contains('show')) renderStaffPicker(); }
+  }catch(e){ /* 拿不到就用上次存的 */ }
 }
-$('chipCashier').addEventListener('click', askCashier);
+function renderStaffPicker(){
+  const box = $('staffGrid');
+  box.innerHTML = staffList.length ? staffList.map(function(x, i){
+    const on = settings.cashier === x.name;
+    return '<button type="button" class="st' + (on ? ' on' : '') + '" data-i="' + i + '"><b>' + esc(x.name) + '</b>' +
+      (x.id ? '<small>' + esc(x.id) + '</small>' : '') + '</button>';
+  }).join('') : '<p class="hint" style="grid-column:1/-1;">還沒拿到出貨系統的人員名單（第一次要連線）。可以先用下面「手動輸入」。</p>';
+}
+function askCashier(then){
+  afterPickCashier = typeof then === 'function' ? then : null;
+  renderStaffPicker();
+  $('staffMask').classList.add('show');
+  loadStaff();
+  return false;
+}
+function pickCashier(name, id){
+  settings.cashier = String(name || '').trim();
+  settings.cashierId = String(id || '').trim();
+  save(K.set, settings); renderCashier();
+  $('staffMask').classList.remove('show');
+  toast('ok', '收銀人員：' + settings.cashier, '', 1200);
+  const fn = afterPickCashier; afterPickCashier = null;
+  if(fn) fn(); else focusScan();
+}
+$('chipCashier').addEventListener('click', function(){ askCashier(); });
+$('staffGrid').addEventListener('click', function(e){
+  const b = e.target.closest('.st');
+  if(!b) return;
+  const x = staffList[Number(b.getAttribute('data-i'))];
+  if(x) pickCashier(x.name, x.id);
+});
+$('staffManual').addEventListener('click', function(){
+  const v = prompt('收銀人員姓名（名單裡沒有的人）', '');
+  if(v && v.trim()) pickCashier(v.trim(), '');
+});
+$('staffClose').addEventListener('click', function(){ $('staffMask').classList.remove('show'); afterPickCashier = null; focusScan(); });
 
 // ---------- 商品主檔（下載到這台機器）----------
 // 後端每小時把 ERP、條碼、蝦皮價格整理成一份主檔；這裡整份下載存進瀏覽器（IndexedDB），
@@ -862,7 +914,7 @@ $('discOk').addEventListener('click', function(){
 // ---------- 結帳金額（實際收款、發票在 COSMOS） ----------
 function openPay(){
   if(!cart.lines.length) return;
-  if(!settings.cashier && !askCashier()){ toast('err', '請先填收銀人員'); return; }
+  if(!settings.cashier){ askCashier(openPay); return; }   // 先選人，選好自動接著打開結帳金額
   const c = calc();
   $('payTotal').textContent = 'NT$ ' + money(c.total);
   const fix = cart.lines.filter(needsCosmosFix);
@@ -1358,7 +1410,7 @@ $('btnMisc').addEventListener('click', function(){ addMisc('MISC', ''); focusSca
 // 視窗開著時按 Esc 關掉
 document.addEventListener('keydown', function(e){
   if(e.key !== 'Escape') return;
-  ['payMask', 'discMask', 'rcptMask', 'imgMask'].forEach(function(id){ $(id).classList.remove('show'); });
+  ['payMask', 'discMask', 'rcptMask', 'imgMask', 'staffMask'].forEach(function(id){ $(id).classList.remove('show'); });
   focusScan();
 });
 // 點空白處把焦點拉回掃描框，掃槍才打得進去
@@ -1374,6 +1426,7 @@ function tickClock(){
     '<small>（' + wk + '）</small>' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
 }
 tickClock(); setInterval(tickClock, 1000);
+loadStaff();
 renderCashier(); renderCart(); renderOutbox(); renderLast(); focusScan();
 loadCatalogLocal().then(function(){ checkCatalog(false); });
 api('__versioncheck__', {}, 20000).catch(function(){});

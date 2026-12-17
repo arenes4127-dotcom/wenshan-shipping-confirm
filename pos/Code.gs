@@ -26,7 +26,7 @@
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.11';
+const POS_BACKEND_VERSION = '2026-12-17.12';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -56,6 +56,8 @@ const TAB_BARCODE = '條碼轉品號';   // B 品號 C 條碼 D 品名
 const TAB_BARCODE_PATCH = '條碼補充'; // A 條碼 B 品號 C 品名
 const TAB_NAME_PATCH = '品名補充';   // A 品號 B 品名 C 規格
 const TAB_IMAGE = '商品主圖';        // A 貨號 B 圖片ID C 規格圖ID
+const TAB_STAFF = '人員';            // A 工號 B 姓名（出貨系統 APP 存人員名單時整份覆蓋）
+const SHEET_STAFF_MIRROR = '人員(鏡射)';
 const IMAGE_PREFIX = 'https://s-cf-tw.shopeesz.com/file/';
 
 // ---- 自己的資料 ----
@@ -96,6 +98,7 @@ function doPost(e){
         case 'posDaySummary': return posDaySummary_(body);
         case 'shopeeImport': return shopeeImport_(body);
         case 'shopeeStatus': return shopeeStatus_(body);
+        case 'staffList': return staffList_();
         case 'catalogInfo': return catalogInfo_();
         case 'catalog': return catalogDownload_();
         case 'syncCatalog': return syncCatalog_();
@@ -935,7 +938,10 @@ function readCatalogStrs_(){
 function syncCatalog_(){
   const t0 = Date.now();
   const ext = readExternalCatalog_();
+  let staff = null;
+  try{ staff = readShipStaff_(); }catch(e){ staff = null; }   // 讀不到人員不影響主檔
   return withLock_(function(){
+    if(staff && staff.length) writeStaffMirror_(staff);
     const posRows = mergePosShopee_(ext.items);
     const strs = bucketize_(ext.items, ext.codes);
     const count = Object.keys(ext.items).length;
@@ -1344,6 +1350,55 @@ function checkPublicAccess_(token){
   if(n >= SESSION_MAX_LOOKUPS) return {ok: false, needEntry: true, error: '查詢次數太多了，請重新掃描櫃台螢幕上的 QR code'};
   try{ cache.put(key, String(n + 1), 21600); }catch(e){}
   return null;
+}
+
+// ================= 收銀人員：鏡射出貨系統的「人員」名單 =================
+// 2026-12-17 使用者：收銀人員不要手打，直接用文山出貨的人員。
+// 每小時同步主檔時順便把出貨後端的「人員」（A 工號 B 姓名）抄一份到自己的「人員(鏡射)」；
+// POS 讀自己這份（快），出貨那邊暫時打不開也還有名單。還沒同步過才即時去讀出貨那份。
+function readShipStaff_(){
+  const sh = openById_(SHIP_BACKEND_ID).getSheetByName(TAB_STAFF);
+  if(!sh || sh.getLastRow() < 2) return [];
+  const out = [], seen = {};
+  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function(v){
+    const id = String(v[0] == null ? '' : v[0]).trim(), name = String(v[1] == null ? '' : v[1]).trim();
+    if(!name || seen[id + '|' + name]) return;
+    seen[id + '|' + name] = 1;
+    out.push({id: id, name: name});
+  });
+  return out;
+}
+function writeStaffMirror_(list){
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_STAFF_MIRROR);
+  if(!sh){
+    sh = ss.insertSheet(SHEET_STAFF_MIRROR);
+    try{ sh.getRange(1, 1).setNote('從文山出貨系統的「人員」自動抄過來（每小時），要改名單請在出貨 APP 改。'); }catch(e){}
+  }
+  const rows = [['工號', '姓名']].concat(list.map(function(x){ return [x.id, x.name]; }));
+  const cur = sh.getLastRow() >= 1 ? sh.getRange(1, 1, sh.getLastRow(), 2).getValues() : [];
+  if(JSON.stringify(cur.map(function(r){ return [String(r[0]), String(r[1])]; })) === JSON.stringify(rows)) return false;   // 沒變就不寫
+  sh.clearContents();
+  sh.getRange(1, 1, rows.length, 1).setNumberFormat('@');   // 工號可能是 001 這種，不能被吃掉前導零
+  sh.getRange(1, 1, rows.length, 2).setValues(rows);
+  try{ CacheService.getScriptCache().remove('staff1'); }catch(e){}
+  return true;
+}
+function staffList_(){
+  const cache = CacheService.getScriptCache();
+  try{ const hit = cache.get('staff1'); if(hit) return {ok: true, staff: JSON.parse(hit), from: 'cache'}; }catch(e){}
+  let list = [], from = 'mirror';
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_STAFF_MIRROR);
+  if(sh && sh.getLastRow() >= 2){
+    list = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues()
+      .map(function(v){ return {id: String(v[0] == null ? '' : v[0]).trim(), name: String(v[1] == null ? '' : v[1]).trim()}; })
+      .filter(function(x){ return x.name; });
+  }
+  if(!list.length){
+    try{ list = readShipStaff_(); from = 'live'; }catch(e){ return {ok: false, error: '讀不到出貨系統的人員名單'}; }
+  }
+  try{ cache.put('staff1', JSON.stringify(list), 600); }catch(e){}
+  return {ok: true, staff: list, from: from};
 }
 
 // ================= 顧客查價頁的模糊搜尋（後端搜）=================
