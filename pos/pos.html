@@ -203,6 +203,14 @@
 <!-- 設定 -->
 <section class="view" id="v-set"><div class="wrap">
   <div class="card">
+    <b>商品主檔</b>
+    <p class="hint" id="catStatus" style="margin:6px 0;"></p>
+    <p class="hint" style="margin:6px 0;line-height:1.7;">後端每小時（7:00～22:59）自動把 ERP、條碼、圖片、蝦皮價格整理成一份主檔，這台機器下載後掃描直接在本機查。
+      ERP 剛改價、或出貨系統剛綁新條碼，想馬上生效就按「立即同步」（約 1～2 分鐘）。</p>
+    <div class="acts"><button class="btn" type="button" id="btnCatSync">立即同步主檔</button>
+      <button class="btn" type="button" id="btnCatReload">重新下載到這台</button></div>
+  </div>
+  <div class="card">
     <div class="field"><label>收據抬頭（店名）</label><input id="setTitle"></div>
     <div class="field"><label>收據第二行（地址／電話，可空白）</label><input id="setSub"></div>
     <div class="field"><label>收據紙寬</label>
@@ -222,7 +230,7 @@
       <li>價格用蝦皮賣場售價：「蝦皮資料」頁拖檔匯入的最新價格；沒匯入過的賣場用出貨系統每週匯入的那份。同一個品號在好幾個賣場時<b>取最低價</b>；蝦皮沒上架的才用 ERP 價，標「ERP價」。</li>
       <li>紅色「COSMOS」標籤＝COSMOS（ERP）裡的價格跟蝦皮價不一樣，在 COSMOS 結帳時要改成這邊的價格。</li>
       <li>按「完成」會在 POS 自己的試算表「POS結帳紀錄」留一份計算紀錄（跟出貨系統分開），方便事後對帳。</li>
-      <li>斷線也能先算：紀錄先存在這台，連上線自動補送（上方黃色標籤）。</li>
+      <li>斷線也能先算：商品主檔存在這台機器上，查價不用連線；紀錄先存在這台，連上線自動補送（上方黃色標籤）。</li>
     </ul>
   </div>
 </div></section>
@@ -347,6 +355,106 @@ function askCashier(){
 }
 $('chipCashier').addEventListener('click', askCashier);
 
+// ---------- 商品主檔（下載到這台機器）----------
+// 後端每小時把 ERP、條碼、蝦皮價格整理成一份主檔；這裡整份下載存進瀏覽器（IndexedDB），
+// 掃描直接在本機查，不用每次問後端。版本號有變才重新下載。
+const CATALOG_CHECK_MS = 10 * 60 * 1000;
+let catalog = null;          // {version, builtAt, count, items:{}, codes:{}, shops:{}, priority:[]}
+let catalogLoading = false;
+function idb(){
+  return new Promise(function(resolve, reject){
+    if(!window.indexedDB) return reject(new Error('這個瀏覽器不支援 IndexedDB'));
+    const r = indexedDB.open('wsPosDB', 1);
+    r.onupgradeneeded = function(){ r.result.createObjectStore('kv'); };
+    r.onsuccess = function(){ resolve(r.result); };
+    r.onerror = function(){ reject(r.error); };
+  });
+}
+async function idbGet(k){
+  const db = await idb();
+  return new Promise(function(resolve, reject){
+    const q = db.transaction('kv', 'readonly').objectStore('kv').get(k);
+    q.onsuccess = function(){ resolve(q.result); }; q.onerror = function(){ reject(q.error); };
+  });
+}
+async function idbPut(k, v){
+  const db = await idb();
+  return new Promise(function(resolve, reject){
+    const t = db.transaction('kv', 'readwrite');
+    t.objectStore('kv').put(v, k);
+    t.oncomplete = function(){ resolve(); }; t.onerror = function(){ reject(t.error); };
+  });
+}
+function buildCatalog(data){
+  const items = {}, codes = {};
+  (data.buckets || []).forEach(function(b){
+    if(!b) return;
+    const o = JSON.parse(b);
+    Object.assign(items, o.i); Object.assign(codes, o.c);
+  });
+  return {version: data.version, builtAt: data.builtAt || '', count: Object.keys(items).length, items: items, codes: codes,
+          shops: data.shops || {}, priority: data.priority || [], shopeeAt: data.shopeeAt || ''};
+}
+function renderCatalogStatus(text){
+  const t = text || (catalog ? '商品主檔：' + money(catalog.count) + ' 項，同步於 ' + catalog.builtAt +
+    (catalog.shopeeAt ? '　蝦皮價格更新於 ' + catalog.shopeeAt : '') : '商品主檔還沒下載，先問後端查價（比較慢）');
+  $('updHint').textContent = t;
+  const el = $('catStatus'); if(el) el.textContent = t;
+}
+async function loadCatalogLocal(){
+  try{
+    const data = await idbGet('catalog');
+    if(data && data.version){ catalog = buildCatalog(data); renderCatalogStatus(); }
+  }catch(e){ /* 讀不到本機的就等下載 */ }
+}
+async function checkCatalog(force){
+  if(catalogLoading) return;
+  catalogLoading = true;
+  try{
+    const info = await api('catalogInfo', {}, 30000);
+    if(!info || !info.ok || !info.version){ if(!catalog) renderCatalogStatus('後端還沒建立商品主檔（要在 Apps Script 執行 setupCatalog），先問後端查價'); return; }
+    if(!force && catalog && catalog.version === info.version){
+      catalog.builtAt = info.builtAt; catalog.shopeeAt = info.shopeeAt; renderCatalogStatus(); return;
+    }
+    renderCatalogStatus('下載商品主檔中…（約 ' + money(info.count) + ' 項，第一次比較久）');
+    const data = await api('catalog', {}, 300000);
+    if(!data || !data.ok) throw new Error((data && data.error) || '下載失敗');
+    catalog = buildCatalog(data);
+    try{ await idbPut('catalog', data); }catch(e){ /* 存不進本機就只在這次開著的時候用 */ }
+    itemCache = {}; save(K.items, itemCache);
+    renderCatalogStatus();
+  }catch(err){
+    renderCatalogStatus(catalog ? '主檔更新失敗（' + err.message + '），先用這台上次下載的' : '主檔下載失敗（' + err.message + '），先問後端查價');
+  }finally{ catalogLoading = false; }
+}
+// 跟後端 itemFromCatalog_／sellPrice_／pickShopee_ 同一套規則
+function sellPriceLocal(l, s){
+  const L = Number(l), S = Number(s);
+  const hasL = l !== '' && l != null && isFinite(L) && L > 0, hasS = s !== '' && s != null && isFinite(S) && S > 0;
+  if(hasS && (!hasL || S < L)) return S;
+  if(hasL) return L;
+  return null;
+}
+function catalogLookup(code){
+  if(!catalog) return null;
+  const sku = catalog.codes[code] || code;
+  const rec = catalog.items[sku];
+  if(!rec) return null;
+  const shopee = (rec[5] || []).map(function(x){ return {shop: catalog.shops[x[0]] || x[0], price: x[1]}; });
+  let pick = null;
+  for(let i = 0; i < catalog.priority.length && !pick; i++){
+    pick = shopee.find(function(x){ return x.shop.indexOf(catalog.priority[i]) >= 0; }) || null;
+  }
+  if(!pick && shopee.length) pick = shopee.reduce(function(a, b){ return b.price < a.price ? b : a; });
+  const erpPrice = sellPriceLocal(rec[2], rec[3]);
+  const price = pick ? pick.price : erpPrice;
+  if(price === null) return {ok: false, reason: 'no_price', sku: sku, name: rec[0]};
+  return {ok: true, fromCatalog: true, sku: sku, name: rec[0], spec: rec[1], price: price,
+          priceSource: pick ? 'shopee' : 'erp', shop: pick ? pick.shop : '', shopCount: shopee.length,
+          erpPrice: erpPrice, t: Date.now()};
+}
+setInterval(function(){ checkCatalog(false); }, CATALOG_CHECK_MS);
+
 // ---------- 加入商品 ----------
 function cleanCode(s){ return String(s || '').replace(/\\[nr]$/g, '').trim(); }
 
@@ -357,8 +465,19 @@ async function addCode(raw){
   const exist = cart.lines.find(function(l){ return l.sku === code || (l.codes || []).indexOf(code) >= 0; });
   if(exist){ exist.qty++; afterCartChange(exist.sku); beep(true); return; }
 
-  let it = itemCache[code];
-  if(!it || Date.now() - it.t > ITEM_FRESH_MS){
+  // 先查這台機器上的商品主檔（幾乎即時）；主檔裡沒有、或還沒下載完，才問後端
+  let it = catalogLookup(code);
+  if(it && !it.ok){
+    // 主檔裡有這個商品但沒有價格：直接問要不要手動輸入，不用再問後端
+    if(it.reason === 'no_price'){
+      beep(false);
+      if(confirm('蝦皮沒上架、ERP 也沒有價格：' + code + (it.name ? '（' + it.name + '）' : '') + '\n\n要手動輸入價格加入嗎？')) addMisc(it.sku, it.name);
+      return;
+    }
+    it = null;
+  }
+  if(!it) it = itemCache[code];
+  if(!it || (!it.fromCatalog && Date.now() - it.t > ITEM_FRESH_MS)){
     $('scanHint').textContent = '查詢中… ' + code;
     try{
       const res = await api('posLookup', {codes: [code]}, 20000);
@@ -368,7 +487,7 @@ async function addCode(raw){
         it = {sku: x.sku, name: x.name, spec: x.spec, price: x.price, priceSource: x.priceSource, shop: x.shop || '',
               shopCount: (x.shopee || []).length,
               erpPrice: x.erpPrice, t: Date.now()};
-        if(res.updatedAt) $('updHint').textContent = '蝦皮價格資料更新於 ' + res.updatedAt;
+        if(res.updatedAt && !catalog) $('updHint').textContent = '蝦皮價格資料更新於 ' + res.updatedAt;
         itemCache[code] = it;
         if(x.sku !== code) itemCache[x.sku] = it;
         trimItemCache(); save(K.items, itemCache);
@@ -759,6 +878,17 @@ $('btnSaveSet').addEventListener('click', function(){
   save(K.set, settings);
   $('setHint').textContent = '已儲存';
 });
+$('btnCatSync').addEventListener('click', async function(){
+  const b = this; b.disabled = true; renderCatalogStatus('後端同步主檔中…（約 1～2 分鐘，請不要關掉這一頁）');
+  try{
+    const r = await api('syncCatalog', {}, 360000);
+    if(!r || !r.ok) throw new Error((r && r.error) || '同步失敗');
+    toast('ok', '主檔同步完成', money(r.count) + ' 項，' + Math.round(r.ms / 1000) + ' 秒', 3000);
+    await checkCatalog(false);
+  }catch(err){ toast('err', '同步失敗', err.message, 3500); renderCatalogStatus(); }
+  finally{ b.disabled = false; }
+});
+$('btnCatReload').addEventListener('click', function(){ checkCatalog(true); });
 $('btnTestApi').addEventListener('click', async function(){
   $('setHint').textContent = '測試中…';
   try{
@@ -906,6 +1036,7 @@ async function shApply(){
   itemCache = {}; save(K.items, itemCache);
   renderShList();
   loadShopeeStatus();
+  checkCatalog(false);   // 後端已經把剛匯入的價格改進主檔，這台馬上抓新版
   if(bad) toast('err', '有 ' + bad + ' 個檔沒匯入成功', '看清單裡的紅字', 3500);
   else toast('ok', '蝦皮價格已更新（' + ok + ' 個檔）', cart.lines.length ? '購物清單裡已經掃的商品不會自動改價，要重掃' : '', 3500);
 }
@@ -943,7 +1074,7 @@ function switchView(v){
   Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function(b){ b.classList.toggle('on', b.getAttribute('data-v') === v); });
   Array.prototype.forEach.call(document.querySelectorAll('.view'), function(s){ s.classList.toggle('on', s.id === 'v-' + v); });
   if(v === 'day'){ if(!$('dayPick').value) $('dayPick').value = todayIso(); loadDay(); }
-  if(v === 'set') fillSettings();
+  if(v === 'set'){ fillSettings(); renderCatalogStatus(); }
   if(v === 'shopee') loadShopeeStatus();
   if(v === 'sell') focusScan();
 }
@@ -979,6 +1110,7 @@ document.addEventListener('click', function(e){
 });
 
 renderCashier(); renderCart(); renderOutbox(); renderLast(); focusScan();
+loadCatalogLocal().then(function(){ checkCatalog(false); });
 api('__versioncheck__', {}, 20000).catch(function(){});
 if(outbox.length) flushOutbox();
 </script>
