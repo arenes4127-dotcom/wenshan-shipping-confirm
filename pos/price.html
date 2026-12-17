@@ -46,6 +46,11 @@
   .hist .row .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .hist .row .p{font-weight:700;white-space:nowrap;}
   .hist .row .p.s{color:var(--sale);}
+  .sess{font-size:13px;color:var(--muted);text-align:center;margin:-4px 0 10px;}
+  .gate{padding:28px 20px;text-align:center;line-height:1.7;}
+  .gate .big{font-size:52px;line-height:1;margin-bottom:10px;}
+  .gate b{font-size:18px;}
+  .gate .scanbtn{margin-top:16px;font-size:17px;padding:16px;}
   footer{max-width:560px;margin:0 auto;padding:0 20px 30px;color:var(--muted);font-size:12px;line-height:1.6;text-align:center;}
   #camMask{position:fixed;inset:0;background:#000;display:none;z-index:50;flex-direction:column;}
   #camMask.show{display:flex;}
@@ -61,6 +66,9 @@
   <p>掃描商品上的條碼，馬上看到售價</p>
 </header>
 <main>
+  <div id="gate" class="card" style="display:none;"></div>
+  <div id="app">
+  <div class="sess" id="sessInfo"></div>
   <button class="scanbtn" id="btnScan" type="button">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>
     掃描條碼查價格
@@ -71,6 +79,7 @@
   </form>
   <div id="resultBox"></div>
   <div class="hist" id="histBox"></div>
+  </div>
 </main>
 <footer>
   <span id="updText"></span>
@@ -84,13 +93,65 @@
   <button id="camClose" type="button">關閉</button>
 </div>
 
-<script src="config.js?v=2026-12-17"></script>
+<script src="config.js?v=2026-12-17b"></script>
 <script src="camscan.js?v=2026-12-17"></script>
 <script>
 // 顧客自己用手機開的頁面。只打 POS 後端的 publicPriceLookup（只回品名／規格／售價／圖），
 // 看不到庫存、儲位或任何內部資料。
 const API_URL = window.POS_API_URL || '';
 const HIST_KEY = 'wsPriceHist';
+const SESS_KEY = 'wsPriceSess';
+// 查價通行證：在店內掃櫃台螢幕上的 QR code 換來的，預設 2 小時（不超過打烊）。過期就要回店裡重掃。
+let sess = null;
+try{ sess = JSON.parse(localStorage.getItem(SESS_KEY) || 'null'); }catch(e){ sess = null; }
+function sessValid(){ return sess && sess.session && sess.expiresAt > Date.now(); }
+function hhmm(t){ const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function showGate(msg, kind){
+  document.getElementById('app').style.display = 'none';
+  const g = document.getElementById('gate');
+  g.style.display = '';
+  g.innerHTML = '<div class="gate"><div class="big">' + (kind === 'closed' ? '🌙' : '📱') + '</div>' +
+    '<b>' + esc(msg || '請在店內掃描櫃台螢幕上的 QR code，就可以開始查價') + '</b>' +
+    (kind === 'closed' ? '' : '<div class="msg" style="padding:8px 0 0;">也可以按下面的按鈕，用這個頁面直接掃櫃台的 QR code</div>' +
+      '<button class="scanbtn" id="gateScan" type="button">掃描櫃台 QR code</button>') + '</div>';
+  const b = document.getElementById('gateScan');
+  if(b) b.addEventListener('click', function(){ CamScan.open(function(code){ handleScanned(code); }); });
+}
+function showApp(){
+  document.getElementById('gate').style.display = 'none';
+  document.getElementById('app').style.display = '';
+  document.getElementById('sessInfo').textContent = sessValid() ? '查價有效到 ' + hhmm(sess.expiresAt) : '';
+}
+// 掃到的是櫃台 QR（網址裡有 e=）就拿去換通行證；不然當商品條碼查
+function entryFrom(text){
+  const m = String(text || '').match(/[?&]e=([0-9a-fA-F]{6,32})/);
+  return m ? m[1] : '';
+}
+async function enter(e){
+  showGate('驗證中…', 'wait');
+  let r;
+  try{ r = await api({action: 'publicEnter', e: e}); }
+  catch(err){ showGate('連線失敗，請稍後再掃一次', 'err'); return; }
+  if(r && r.ok){
+    sess = {session: r.session, expiresAt: r.expiresAt};
+    try{ localStorage.setItem(SESS_KEY, JSON.stringify(sess)); }catch(x){}
+    showApp();
+  }else{
+    showGate((r && r.error) || '驗證失敗，請重新掃描', r && r.closed ? 'closed' : 'err');
+  }
+}
+function handleScanned(text){
+  const e = entryFrom(text);
+  if(e) enter(e); else lookup(text);
+}
+function denied(res){
+  if(res && (res.needEntry || res.closed)){
+    if(res.needEntry){ sess = null; try{ localStorage.removeItem(SESS_KEY); }catch(x){} }
+    showGate(res.error, res.closed ? 'closed' : 'err');
+    return true;
+  }
+  return false;
+}
 const HIST_MAX = 10;
 let history = [];
 try{ history = JSON.parse(localStorage.getItem(HIST_KEY) || '[]') || []; }catch(e){ history = []; }
@@ -123,13 +184,15 @@ async function lookup(raw){
   let res;
   shownCode = '';
   if(!API_URL){ box.innerHTML = '<div class="card"><div class="msg err">查價系統尚未設定完成，請洽現場服務人員</div></div>'; return; }
-  try{ res = await api({action:'publicPriceLookup', code: code}); }
+  if(!sessValid()){ showGate('查價時間到了，請回到店內重新掃描櫃台螢幕上的 QR code'); return; }
+  try{ res = await api({action:'publicPriceLookup', code: code, session: sess.session}); }
   catch(err){
     if(my !== seq) return;
     box.innerHTML = '<div class="card"><div class="msg err">連線失敗，請稍後再試一次</div></div>';
     return;
   }
   if(my !== seq) return;
+  if(denied(res)){ box.innerHTML = ''; return; }
   if(!res || !res.ok){
     box.innerHTML = '<div class="card"><div class="msg err">' + esc((res && res.error) || '查詢失敗') + '</div></div>';
     return;
@@ -174,7 +237,7 @@ function renderHist(){
   }).join('') + '</div>';
 }
 
-document.getElementById('btnScan').addEventListener('click', function(){ CamScan.open(lookup); });
+document.getElementById('btnScan').addEventListener('click', function(){ CamScan.open(handleScanned); });
 document.getElementById('manualForm').addEventListener('submit', function(e){
   e.preventDefault();
   const el = document.getElementById('codeInput');
@@ -184,12 +247,22 @@ document.getElementById('histBox').addEventListener('click', function(e){
   const row = e.target.closest('.row');
   if(row) lookup(row.getAttribute('data-code'));
 });
-// 從店內 QR code 帶 ?code= 進來的話直接查
+// 進來的方式：
+//   掃櫃台 QR → 網址帶 ?e=入場碼 → 換通行證（網址裡的 e 拿掉，加到書籤也沒用）
+//   之前換過、還沒過期 → 直接用
+//   都沒有 → 請他掃櫃台 QR
 (function(){
-  const q = new URLSearchParams(location.search).get('code');
-  if(q) lookup(q);
+  const qs = new URLSearchParams(location.search);
+  const e = qs.get('e');
+  renderHist();
+  if(e){
+    try{ window.history.replaceState(null, '', location.pathname); }catch(x){}
+    enter(e);
+  }else if(sessValid()) showApp();
+  else showGate('');
+  // 開著不關的話，時間到也要擋下來
+  setInterval(function(){ if(sess && !sessValid() && document.getElementById('app').style.display !== 'none') showGate('查價時間到了，請回到店內重新掃描櫃台螢幕上的 QR code'); else if(sessValid()) document.getElementById('sessInfo').textContent = '查價有效到 ' + hhmm(sess.expiresAt); }, 30000);
 })();
-renderHist();
 </script>
 </body>
 </html>

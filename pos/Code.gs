@@ -26,7 +26,7 @@
 //     （SHOPEE_SHOP_PRIORITY 是空的＝取最低；要改成某賣場優先再填）。
 //   2. 蝦皮沒上架 → 退回 ERP 價（有特惠價且比定價低用特惠價，否則定價），畫面上標「ERP價」。
 
-const POS_BACKEND_VERSION = '2026-12-17.6';
+const POS_BACKEND_VERSION = '2026-12-17.7';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -86,6 +86,8 @@ function doPost(e){
       switch(body.action){
         case 'posLookup': return posLookup_(body);
         case 'publicPriceLookup': return publicPriceLookup_(body);
+        case 'publicEnter': return publicEnter_(body);
+        case 'qrEntry': return qrEntry_(body);
         case 'posCheckout': return posCheckout_(body);
         case 'posVoid': return posVoid_(body);
         case 'posDaySummary': return posDaySummary_(body);
@@ -434,6 +436,9 @@ function posLookup_(body){
 
 // 顧客自助查價（公開頁面）：只回品名、規格、售價、圖。沒有庫存、儲位、成本、賣場資訊。
 function publicPriceLookup_(body){
+  // 店內 QR 換來的通行證、營業時間（見「顧客查價：店內動態 QR」那一段）
+  const deny = checkPublicAccess_(body && body.session);
+  if(deny) return deny;
   const code = String((body && body.code) || '').trim();
   if(!code) return {ok: false, error: '請掃描或輸入商品條碼'};
   const res = lookupCore_([code], true);
@@ -1189,6 +1194,121 @@ function backendInfo_(){
           autoUpdate: triggers.indexOf('autoUpdateTrigger') >= 0, catalogSync: triggers.indexOf('syncCatalogTrigger') >= 0};
 }
 
+// ================= 顧客查價：店內動態 QR ＋ 通行證 ＋ 營業時間 =================
+// 2026-12-17 使用者：要避免顧客離開賣場後還持續使用查價系統。做法（使用者選「動態 QR」）：
+//   1. 櫃台螢幕開 qr.html，顯示一個每 5 分鐘換一次的 QR code（入場碼）。螢幕要輸入「QR 螢幕金鑰」才拿得到入場碼，
+//      所以在店外拿不到有效的入場碼；拍照帶走的 QR 最多 10 分鐘就失效（接受目前和上一個時段）。
+//   2. 顧客掃 QR → price.html 拿入場碼換一張「查價通行證」，預設 2 小時有效（而且不超過今天打烊時間）。
+//   3. 營業時間以外一律不給查。
+// 入場碼與通行證都是後端用祕密金鑰（指令碼屬性 QR_SECRET，第一次用到自動產生）簽出來的，網頁偽造不了。
+// 營業時間、通行證時數、QR 螢幕金鑰都放在試算表「系統設定」分頁，直接改那一格就好。
+const SHEET_SETTINGS = '系統設定';
+const QR_WINDOW_SEC = 300;
+const SESSION_MAX_LOOKUPS = 300;          // 一張通行證最多查幾次（擋大量抓價）
+const DEFAULT_SETTINGS = [
+  ['營業時間', '09:00-22:00', '顧客查價只在這段時間開放（台灣時間，格式 09:00-22:00）'],
+  ['查價有效時數', '2', '顧客掃 QR 之後可以查價幾小時（不會超過當天打烊時間）'],
+  ['QR螢幕金鑰', '', '櫃台 QR 螢幕（qr.html）第一次打開要輸入這組。外流了就清空這格，系統會換一組新的'],
+];
+
+function settings_(){
+  const cache = CacheService.getScriptCache();
+  try{ const hit = cache.get('settings1'); if(hit) return JSON.parse(hit); }catch(e){}
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_SETTINGS);
+  if(!sh){
+    sh = ss.insertSheet(SHEET_SETTINGS);
+    sh.getRange(1, 1, 1, 3).setValues([['項目', '值', '說明']]).setFontWeight('bold');
+    sh.getRange(2, 1, DEFAULT_SETTINGS.length, 3).setValues(DEFAULT_SETTINGS);
+    sh.getRange(2, 2, DEFAULT_SETTINGS.length, 1).setNumberFormat('@');
+  }
+  const out = {};
+  const last = sh.getLastRow();
+  const vals = last >= 2 ? sh.getRange(2, 1, last - 1, 2).getValues() : [];
+  vals.forEach(function(v){ out[String(v[0] || '').trim()] = String(v[1] == null ? '' : v[1]).trim(); });
+  // 沒設的補預設；QR 螢幕金鑰沒有就產生一組寫回去
+  DEFAULT_SETTINGS.forEach(function(d){
+    if(out[d[0]] !== undefined && out[d[0]] !== '') return;
+    let val = d[1];
+    if(d[0] === 'QR螢幕金鑰') val = Utilities.getUuid().replace(/-/g, '').slice(0, 8).toUpperCase();
+    const row = vals.findIndex(function(v){ return String(v[0] || '').trim() === d[0]; });
+    if(row >= 0) sh.getRange(row + 2, 2).setNumberFormat('@').setValue(val);
+    else sh.appendRow([d[0], "'" + val, d[2]]);
+    out[d[0]] = val;
+  });
+  try{ cache.put('settings1', JSON.stringify(out), 120); }catch(e){}
+  return out;
+}
+
+function qrSecret_(){
+  const p = PropertiesService.getScriptProperties();
+  let s = p.getProperty('QR_SECRET');
+  if(!s){ s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('QR_SECRET', s); }
+  return s;
+}
+function hmacHex_(msg){
+  return Utilities.computeHmacSha256Signature(msg, qrSecret_())
+    .map(function(b){ return ((b + 256) % 256).toString(16).padStart(2, '0'); }).join('');
+}
+function entryCode_(win){ return hmacHex_('e:' + win).slice(0, 12); }
+
+// 營業時間：回傳 {open: 是否營業中, minutesLeft: 離打烊幾分鐘, hours: '09:00-22:00'}
+function businessHours_(){
+  const hours = settings_()['營業時間'] || '09:00-22:00';
+  const m = hours.match(/(\d{1,2}):(\d{2})\s*[-~～－]\s*(\d{1,2}):(\d{2})/);
+  const now = Utilities.formatDate(new Date(), tz_(), 'HH:mm').split(':');
+  const cur = Number(now[0]) * 60 + Number(now[1]);
+  if(!m) return {open: true, minutesLeft: 24 * 60, hours: hours};
+  const o = Number(m[1]) * 60 + Number(m[2]), c = Number(m[3]) * 60 + Number(m[4]);
+  return {open: cur >= o && cur < c, minutesLeft: c - cur, hours: m[1] + ':' + m[2] + '-' + m[3] + ':' + m[4]};
+}
+
+// 櫃台 QR 螢幕：拿目前的入場碼（要金鑰）
+function qrEntry_(body){
+  const st = settings_();
+  if(String((body && body.key) || '').trim().toUpperCase() !== String(st['QR螢幕金鑰'] || '').toUpperCase()){
+    return {ok: false, badKey: true, error: 'QR 螢幕金鑰不對（在「文山前台POS-後端」試算表的「系統設定」分頁）'};
+  }
+  const bh = businessHours_();
+  const win = Math.floor(Date.now() / 1000 / QR_WINDOW_SEC);
+  return {ok: true, code: entryCode_(win), nextChangeAt: (win + 1) * QR_WINDOW_SEC * 1000, windowSec: QR_WINDOW_SEC,
+          open: bh.open, hours: bh.hours, sessionHours: Number(st['查價有效時數']) || 2};
+}
+
+// 顧客掃 QR：入場碼換通行證
+function publicEnter_(body){
+  const bh = businessHours_();
+  if(!bh.open) return {ok: false, closed: true, hours: bh.hours, error: '查價服務只在營業時間 ' + bh.hours + ' 開放'};
+  const e = String((body && body.e) || '').trim().toLowerCase();
+  const win = Math.floor(Date.now() / 1000 / QR_WINDOW_SEC);
+  if(!e || (e !== entryCode_(win) && e !== entryCode_(win - 1))){
+    return {ok: false, needEntry: true, error: '這個 QR code 已經過期了，請重新掃描店內櫃台螢幕上的 QR code'};
+  }
+  const hrs = Math.max(0.25, Number(settings_()['查價有效時數']) || 2);
+  const mins = Math.min(hrs * 60, Math.max(1, bh.minutesLeft));
+  const exp = Date.now() + Math.round(mins * 60 * 1000);
+  return {ok: true, session: exp + '.' + hmacHex_('s:' + exp).slice(0, 24), expiresAt: exp, hours: bh.hours};
+}
+
+// 查價前檢查：營業時間＋通行證。回傳 null＝可以查；否則回傳要給前端的錯誤
+function checkPublicAccess_(token){
+  const bh = businessHours_();
+  if(!bh.open) return {ok: false, closed: true, hours: bh.hours, error: '查價服務只在營業時間 ' + bh.hours + ' 開放'};
+  const t = String(token || '');
+  const m = t.match(/^(\d{10,16})\.([0-9a-f]{24})$/);
+  if(!m || hmacHex_('s:' + m[1]).slice(0, 24) !== m[2]){
+    return {ok: false, needEntry: true, error: '請先掃描店內櫃台螢幕上的 QR code'};
+  }
+  if(Number(m[1]) < Date.now()) return {ok: false, needEntry: true, expired: true, error: '查價時間到了，請回到店內重新掃描櫃台螢幕上的 QR code'};
+  const cache = CacheService.getScriptCache();
+  const key = 'sessN_' + m[2];
+  let n = 0;
+  try{ n = Number(cache.get(key)) || 0; }catch(e){}
+  if(n >= SESSION_MAX_LOOKUPS) return {ok: false, needEntry: true, error: '查詢次數太多了，請重新掃描櫃台螢幕上的 QR code'};
+  try{ cache.put(key, String(n + 1), 21600); }catch(e){}
+  return null;
+}
+
 // 第一次部署後在編輯器執行一次：確認讀得到三個來源、建好銷售紀錄分頁。
 function setupCheck(){
   const lines = ['文山前台POS 環境檢查　' + POS_BACKEND_VERSION];
@@ -1205,6 +1325,8 @@ function setupCheck(){
   catch(err){ lines.push('出貨系統後端打不開：' + err); }
   salesSheet_();
   lines.push('「' + SHEET_SALES + '」分頁：OK');
+  const st = settings_();
+  lines.push('顧客查價：營業時間 ' + st['營業時間'] + '，掃 QR 後 ' + st['查價有效時數'] + ' 小時內可查；櫃台 QR 螢幕金鑰：' + st['QR螢幕金鑰'] + '（在「系統設定」分頁）');
   const ci = catalogInfo_();
   lines.push('商品主檔：' + (ci.version ? ci.count + ' 個貨號，同步於 ' + ci.builtAt : '還沒建立 → 請執行 setupCatalog'));
   Logger.log(lines.join('\n'));

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>顧客查價 QR（櫃台螢幕）</title>
+<style>
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;background:#1f5f3f;color:#fff;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;}
+  .wrap{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;}
+  h1{margin:0 0 6px;font-size:clamp(26px,5vw,48px);}
+  .sub{font-size:clamp(16px,2.6vw,26px);opacity:.9;margin-bottom:22px;}
+  #qrBox{background:#fff;border-radius:22px;padding:18px;line-height:0;}
+  #qrBox svg{width:min(62vh,78vw);height:min(62vh,78vw);display:block;}
+  .foot{margin-top:18px;font-size:clamp(14px,2vw,20px);opacity:.85;}
+  .warn{margin-top:10px;background:#b26a00;border-radius:10px;padding:8px 14px;font-size:16px;display:none;}
+  .closed{font-size:clamp(28px,5vw,46px);font-weight:700;padding:60px 20px;}
+  .keybox{background:#fff;color:#18212b;border-radius:16px;padding:24px;max-width:420px;width:100%;}
+  .keybox input{width:100%;font-size:24px;padding:12px;border:2px solid #cbd5e1;border-radius:10px;text-align:center;letter-spacing:3px;text-transform:uppercase;margin:12px 0;}
+  .keybox button{width:100%;font-size:20px;padding:12px;border:0;border-radius:10px;background:#1f6feb;color:#fff;font-weight:700;}
+  .keybox p{color:#5b6672;font-size:14px;line-height:1.6;text-align:left;}
+  .err{color:#c62f2f;font-weight:700;}
+  #reset{position:fixed;right:10px;bottom:8px;background:transparent;border:0;color:rgba(255,255,255,.35);font-size:12px;}
+</style>
+</head>
+<body>
+<div class="wrap" id="main"></div>
+<button id="reset" type="button">重設金鑰</button>
+
+<script src="config.js?v=2026-12-17b"></script>
+<script src="qrcode.js"></script>
+<script>
+// 櫃台螢幕：顯示每 5 分鐘換一次的顧客查價 QR code。
+// 入場碼要用「QR 螢幕金鑰」跟後端拿（在店外拿不到）；顧客掃了之後 price.html 拿它換 2 小時的查價通行證。
+// 每 30 秒問一次後端；斷線時沿用最後拿到的碼，等它過期才停。
+const API_URL = window.POS_API_URL || '';
+const KEY = 'wsQrKey';
+const POLL_MS = 30000;
+let last = null, timer = null, failSince = 0;
+const $ = function(id){ return document.getElementById(id); };
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+
+async function api(payload){
+  const ctl = new AbortController();
+  const t = setTimeout(function(){ ctl.abort(); }, 25000);
+  try{
+    const res = await fetch(API_URL, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'},
+                                      body: JSON.stringify(payload), signal: ctl.signal});
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  }finally{ clearTimeout(t); }
+}
+
+function askKey(msg){
+  clearTimeout(timer);
+  $('main').innerHTML = '<div class="keybox"><b style="font-size:20px;">顧客查價 QR 螢幕</b>' +
+    (msg ? '<p class="err">' + esc(msg) + '</p>' : '') +
+    '<p>請輸入「QR 螢幕金鑰」。金鑰在「文山前台POS-後端」試算表的「<b>系統設定</b>」分頁。<br>這台螢幕只要輸入一次。</p>' +
+    '<input id="keyIn" autocomplete="off" maxlength="20"><button id="keyOk" type="button">開始顯示</button></div>';
+  $('keyIn').focus();
+  const go = function(){ const v = $('keyIn').value.trim(); if(!v) return; localStorage.setItem(KEY, v); refresh(); };
+  $('keyOk').addEventListener('click', go);
+  $('keyIn').addEventListener('keydown', function(e){ if(e.key === 'Enter') go(); });
+}
+
+function priceUrl(code){
+  const u = new URL('price.html', location.href);
+  u.search = '?e=' + encodeURIComponent(code);
+  return u.toString();
+}
+
+function render(){
+  if(!last) return;
+  if(!last.open){
+    $('main').innerHTML = '<div class="closed">目前非營業時間<br><span style="font-size:.6em;font-weight:400;">查價服務時間 ' + esc(last.hours) + '</span></div>';
+    return;
+  }
+  const qr = qrcode(0, 'M');
+  qr.addData(priceUrl(last.code));
+  qr.make();
+  const mins = Math.max(0, Math.ceil((last.nextChangeAt - Date.now()) / 60000));
+  $('main').innerHTML = '<h1>📱 掃描查價格</h1><div class="sub">用手機相機掃描，商品價格一掃就知道</div>' +
+    '<div id="qrBox">' + qr.createSvgTag(6, 2) + '</div>' +
+    '<div class="foot">掃描後 ' + esc(last.sessionHours) + ' 小時內可查價・QR code 每 5 分鐘更新（約 ' + mins + ' 分鐘後換）</div>' +
+    '<div class="warn" id="warn"></div>';
+  if(failSince){
+    $('warn').style.display = 'block';
+    $('warn').textContent = '⚠ 連不上系統，暫時顯示最後一組 QR code';
+  }
+}
+
+async function refresh(){
+  clearTimeout(timer);
+  const key = localStorage.getItem(KEY);
+  if(!API_URL){ $('main').innerHTML = '<div class="closed">還沒設定後端網址（config.js）</div>'; return; }
+  if(!key){ askKey(''); return; }
+  try{
+    const r = await api({action: 'qrEntry', key: key});
+    if(r && r.badKey){ localStorage.removeItem(KEY); askKey('金鑰不對，請重新輸入'); return; }
+    if(!r || !r.ok) throw new Error((r && r.error) || '讀取失敗');
+    last = r; failSince = 0;
+  }catch(err){
+    if(!failSince) failSince = Date.now();
+    // 最後一組碼過了「換碼時間＋一個時段」就真的不能用了（後端只接受目前和上一個時段）
+    if(last && Date.now() > last.nextChangeAt + last.windowSec * 1000){
+      $('main').innerHTML = '<div class="closed">連不上系統<br><span style="font-size:.55em;font-weight:400;">請檢查網路，恢復後會自動顯示 QR code</span></div>';
+      timer = setTimeout(refresh, 10000);
+      return;
+    }
+  }
+  render();
+  // 剛好在換碼時間點再問一次，不用等滿 30 秒
+  const untilChange = last ? last.nextChangeAt - Date.now() + 1500 : POLL_MS;
+  timer = setTimeout(refresh, Math.max(3000, Math.min(POLL_MS, untilChange)));
+}
+
+$('reset').addEventListener('click', function(){ if(confirm('清除這台螢幕記住的金鑰？')){ localStorage.removeItem(KEY); askKey(''); } });
+// 螢幕一直開著：不要讓它進休眠（支援的瀏覽器才有）
+async function keepAwake(){ try{ if(navigator.wakeLock) await navigator.wakeLock.request('screen'); }catch(e){} }
+document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible'){ keepAwake(); refresh(); } });
+keepAwake();
+refresh();
+</script>
+</body>
+</html>
