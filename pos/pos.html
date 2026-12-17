@@ -84,6 +84,8 @@
   .stgrid .st{border:2px solid var(--line);background:#fff;border-radius:10px;padding:12px 6px;font-size:17px;}
   .stgrid .st small{display:block;font-size:12px;color:var(--muted);margin-top:2px;}
   .stgrid .st.on{border-color:var(--pri);background:#e8f0ff;}
+  #invMask,#staffMask{z-index:50;}   /* 可能從明細／結帳視窗上面再打開，要蓋在它們上面 */
+  .invphone{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;}
   .catrow{display:flex;align-items:center;gap:8px;margin:4px 0;flex-wrap:wrap;}
   .catrow .cc{font-family:ui-monospace,Menlo,Consolas,monospace;background:#eef1f5;border-radius:6px;padding:3px 8px;}
   .catrow input{width:150px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;font-size:15px;}
@@ -337,6 +339,12 @@
   <div class="pays" style="grid-template-columns:1fr 1fr;" id="invKind">
     <button type="button" data-k="two" class="on">二聯式（一般消費者）</button><button type="button" data-k="three">三聯式（打統一編號）</button>
   </div>
+  <div class="invphone">
+    <div class="field" style="flex:1;min-width:200px;margin-top:10px;"><label>客人聯絡電話（開手開發票一定要記）</label>
+      <input id="invPhone" inputmode="tel" autocomplete="off"></div>
+    <button class="btn ok" type="button" id="invSave" style="margin-top:32px;">記錄到這張單</button>
+  </div>
+  <div class="hint" id="invSaved" style="margin-top:4px;"></div>
   <div style="margin-top:10px;">
     <label class="hint" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="invDetail"> 列出詳細品名（不勾＝只寫商品大類）</label>
     <div id="invCats" style="margin-top:6px;"></div>
@@ -980,6 +988,7 @@ function openPay(){
       }).join('') + '</div>'
     : '<p class="hint" style="text-align:center;">所有品項的價格跟 COSMOS 一樣，不用改價</p>';
   if(c.disc) $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">另有整單折扣 −' + money(c.disc) + '</p>';
+  if(cart.invoice) $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">🧾 手開' + esc(cart.invoice.kind) + '，客人電話 ' + esc(cart.invoice.phone) + '</p>';
   const cd = cosmosDiffHtml(c.total);
   if(cd.cls) $('payDiff').innerHTML += '<div class="cdiff ' + cd.cls + '" style="margin-bottom:8px;">' + cd.html + '</div>';
   else $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">還沒填鼎新 POS 合計（可以空白）</p>';
@@ -994,6 +1003,7 @@ $('payOk').addEventListener('click', function(){
   const sale = {
     receiptNo: newReceiptNo(), cashier: settings.cashier, device: settings.device || settings.devId,
     discount: c.disc, note: $('payNote').value.trim(), cosmosTotal: cosmosValue() === null ? '' : cosmosValue(),
+    invoiceKind: cart.invoice ? cart.invoice.kind : '', customerPhone: cart.invoice ? cart.invoice.phone : '',
     items: cart.lines.map(function(l){ return {sku: l.sku, name: l.name, spec: l.spec, qty: l.qty,
       priceSource: l.priceSource, shopeePrice: l.shopeePrice, erpPrice: l.erpPrice, unitPrice: l.unitPrice, edited: !!l.edited}; }),
     // 以下只給本機明細用，後端會自己重算
@@ -1105,11 +1115,53 @@ function invoiceSource(){
   const c = calc();
   const extra = cosmosExtra(c.total);
   return {lines: cart.lines.map(function(l){ return {sku: l.sku, name: l.name || l.sku, spec: l.spec || '', qty: l.qty, unitPrice: Number(l.unitPrice)}; }),
-          reduce: r2(c.disc + extra), total: r2(c.total - extra), date: new Date()};
+          reduce: r2(c.disc + extra), total: r2(c.total - extra), date: new Date(), from: 'cart'};
 }
 function invoiceFromSale(s){
   return {lines: s.items.map(function(l){ return {sku: l.sku, name: l.name || l.sku, spec: l.spec || '', qty: l.qty, unitPrice: Number(l.unitPrice)}; }),
-          reduce: r2((Number(s.discount) || 0) + (Number(s.cosmosExtra) || 0)), total: Number(s.total), date: new Date()};
+          reduce: r2((Number(s.discount) || 0) + (Number(s.cosmosExtra) || 0)), total: Number(s.total), date: new Date(), from: 'sale', sale: s};
+}
+// ---- 開手開發票要記客人聯絡電話（2026-12-17 使用者）----
+// 結帳前開：記在購物清單上（cart.invoice），按「完成」時跟著這張單一起存。
+// 結帳後（從明細）開：還沒上傳的直接改待送區那筆；已經上傳的送 posSetInvoice 補記到那張單。
+const KIND_LABEL = {two: '二聯', three: '三聯'};
+function phoneOk(p){
+  const d = String(p || '').replace(/\D/g, '');
+  return /^[0-9+\-() #]{1,30}$/.test(String(p || '').trim()) && d.length >= 8 && d.length <= 15;
+}
+function currentInvoiceRec(){
+  if(!invSrc) return null;
+  if(invSrc.from === 'cart') return cart.invoice || null;
+  const s = invSrc.sale;
+  return s && s.invoiceKind ? {kind: s.invoiceKind, phone: s.customerPhone} : null;
+}
+function renderInvoiceSaved(){
+  const rec = currentInvoiceRec();
+  $('invSaved').innerHTML = rec ? '✅ 已記錄：手開' + esc(rec.kind) + '，電話 ' + esc(rec.phone) +
+    (invSrc.from === 'cart' ? '（按「完成」時跟這張單一起存）' : '') : '<span style="color:var(--danger);">還沒記錄電話</span>';
+}
+async function saveInvoiceRec(){
+  const phone = $('invPhone').value.trim();
+  if(!phoneOk(phone)){ toast('err', '電話格式不對', '手機 09 開頭 10 碼，市話含區碼', 2500); $('invPhone').focus(); return; }
+  const kind = KIND_LABEL[invKind];
+  if(invSrc.from === 'cart'){
+    cart.invoice = {kind: kind, phone: phone}; save(K.cart, cart);
+    renderInvoiceSaved(); toast('ok', '已記錄客人電話', '結帳完成時一起存', 1500);
+    return;
+  }
+  const s = invSrc.sale;
+  const pending = outbox.find(function(x){ return x.receiptNo === s.receiptNo; });
+  s.invoiceKind = kind; s.customerPhone = phone;
+  if(pending){ pending.invoiceKind = kind; pending.customerPhone = phone; save(K.outbox, outbox); }
+  save(K.recent, recent);
+  if(pending){ renderInvoiceSaved(); toast('ok', '已記錄客人電話', '這張還沒上傳，上傳時一起送', 1800); return; }
+  $('invSave').disabled = true;
+  try{
+    const r = await api('posSetInvoice', {receiptNo: s.receiptNo, kind: kind, phone: phone}, 30000);
+    if(!r || !r.ok) throw new Error((r && r.error) || '記錄失敗');
+    renderInvoiceSaved(); toast('ok', '已記錄客人電話', s.receiptNo, 1500);
+  }catch(err){ toast('err', '電話沒記錄成功', err.message + '（請再按一次）', 4000); }
+  finally{ $('invSave').disabled = false; }
 }
 // 商品大類：發票不寫詳細品名，寫大類（2026-12-17 使用者）。
 // 品號前 4 碼是類別代碼（例如 3136、2076），但系統裡沒有代碼對應的中文名稱，
@@ -1159,6 +1211,9 @@ function invoiceRows(src, kind){
 let invKind = 'two', invSrc = null;
 function openInvoice(src){
   invSrc = src;
+  const rec = currentInvoiceRec();
+  $('invPhone').value = rec ? rec.phone : '';
+  if(rec) invKind = rec.kind === '三聯' ? 'three' : 'two';
   $('catPresets').innerHTML = CAT_PRESETS.map(function(x){ return '<option value="' + esc(x) + '">'; }).join('');
   if(!invSrc.lines.length){ toast('err', '購物清單是空的'); return; }
   $('invMask').classList.add('show');
@@ -1221,6 +1276,7 @@ function renderCatEditor(){
 function renderInvoice(){
   Array.prototype.forEach.call($('invKind').children, function(b){ b.classList.toggle('on', b.getAttribute('data-k') === invKind); });
   if(!document.activeElement || !document.activeElement.closest || !document.activeElement.closest('#invCats')) renderCatEditor();
+  renderInvoiceSaved();
   $('invView').innerHTML = invoiceHtml();
 }
 $('invCats').addEventListener('input', function(e){
@@ -1235,6 +1291,8 @@ $('invCats').addEventListener('input', function(e){
 $('invCats').addEventListener('change', function(){ renderCatEditor(); $('invView').innerHTML = invoiceHtml(); });
 $('invDetail').addEventListener('change', function(){ invDetail = this.checked; renderInvoice(); });
 $('btnInvoice').addEventListener('click', function(){ openInvoice(invoiceSource()); });
+$('invSave').addEventListener('click', saveInvoiceRec);
+$('invPhone').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); saveInvoiceRec(); } });
 $('invKind').addEventListener('click', function(e){ const k = e.target.getAttribute('data-k'); if(k){ invKind = k; renderInvoice(); } });
 $('invClose').addEventListener('click', function(){ $('invMask').classList.remove('show'); focusScan(); });
 $('invPrint').addEventListener('click', function(){
@@ -1327,6 +1385,7 @@ function renderDay(){
   $('dayStats').innerHTML = html;
 
   const rows = pend.map(function(s){ return {receiptNo: s.receiptNo, time: s.time, cashier: s.cashier,
+      invoiceKind: s.invoiceKind || '', phone: s.customerPhone || '',
       total: s.total, qty: s.items.reduce(function(a, x){ return a + x.qty; }, 0), items: s.items,
       local: true, failed: s.status === 'failed', error: s.error}; })
     .concat(d.receipts || []);
@@ -1335,7 +1394,8 @@ function renderDay(){
       const cls = r.voided ? 'void' : r.failed ? 'fail' : r.local ? 'pend' : '';
       const tag = r.voided ? '<span class="tag">作廢</span>' : r.failed ? '<span class="tag danger" title="' + esc(r.error) + '">被拒收</span>'
                 : r.local ? '<span class="tag warn">待上傳</span>' : '';
-      const content = r.items.slice(0, 3).map(function(x){ return esc(x.name || x.sku) + '×' + x.qty; }).join('、') +
+      const invTag = r.invoiceKind ? '<div><span class="tag ok">手開' + esc(r.invoiceKind) + '</span> ' + esc(r.phone || '') + '</div>' : '';
+      const content = invTag + r.items.slice(0, 3).map(function(x){ return esc(x.name || x.sku) + '×' + x.qty; }).join('、') +
                       (r.items.length > 3 ? ' …共 ' + r.items.length + ' 項' : '');
       return '<tr class="' + cls + '"><td>' + esc(String(r.time).slice(11, 16)) + '</td><td>' + esc(r.receiptNo) + ' ' + tag + '</td>' +
         '<td>' + esc(r.cashier) + '</td><td>' + content + (r.failed ? '<div class="hint" style="color:var(--danger);">' + esc(r.error) + '</div>' : '') + '</td>' +
@@ -1657,7 +1717,10 @@ $('btnMisc').addEventListener('click', function(){ addMisc('MISC', ''); focusSca
 // 視窗開著時按 Esc 關掉
 document.addEventListener('keydown', function(e){
   if(e.key !== 'Escape') return;
-  ['payMask', 'discMask', 'rcptMask', 'imgMask', 'staffMask', 'invMask'].forEach(function(id){ $(id).classList.remove('show'); });
+  // 只關最上層那一個：從明細打開發票範例時，Esc 關掉範例、明細還在
+  const top = ['imgMask', 'invMask', 'staffMask'].find(function(id){ return $(id).classList.contains('show'); });
+  if(top){ $(top).classList.remove('show'); if($('rcptMask').classList.contains('show') || $('payMask').classList.contains('show')) return; }
+  else ['payMask', 'discMask', 'rcptMask'].forEach(function(id){ $(id).classList.remove('show'); });
   focusScan();
 });
 // 點空白處把焦點拉回掃描框，掃槍才打得進去

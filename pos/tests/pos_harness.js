@@ -123,7 +123,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], 'utf8')
   + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_, syncCatalog_, setupCatalog, catalogDownload_, catalogInfo_, bucketOf_,"
-  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, publicSearch_, staffList_, selfUpdate_, setupAutoUpdate, backendInfo_, autoUpdateTrigger, POS_BACKEND_VERSION,"
+  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, publicSearch_, staffList_, posSetInvoice_, selfUpdate_, setupAutoUpdate, backendInfo_, autoUpdateTrigger, POS_BACKEND_VERSION,"
   + " ERP_SOURCE_ID, SHIP_BACKEND_ID, SHEET_SALES};\n";
 vm.runInContext(src, sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -250,6 +250,15 @@ ck('紀錄：整單應收 1500、折扣 50+38=88、價差 38、備註寫依鼎�
 r = X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100011-CS', cosmosTotal: '1600' }) });
 ck('鼎新合計 1600 比這邊高：照這邊 1538 收，價差 −62（鼎新要折讓）', r.ok && r.total === 1538 && r.cosmosExtra === 0 && r.cosmosDiff === -62, r);
 sh._rows = sh._rows.filter(x => x[0] !== 'P20261217-100011-CS');
+r = X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100012-IV', invoiceKind: '三聯', customerPhone: '0912-345-678' }) });
+ck('結帳時記三聯＋電話', r.ok && (rr => rr[19] === '三聯' && rr[20] === '0912-345-678')(sh._rows.find(x => x[0] === 'P20261217-100012-IV')), sh._rows.find(x => x[0] === 'P20261217-100012-IV'));
+ck('開發票沒填電話擋下', X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100013-IV', invoiceKind: '二聯' }) }).ok === false);
+ck('電話格式不對擋下', X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100014-IV', invoiceKind: '二聯', customerPhone: 'abc' }) }).ok === false);
+ck('發票種類亂填擋下', X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100015-IV', invoiceKind: '四聯', customerPhone: '0912345678' }) }).ok === false);
+r = X.posSetInvoice_({ receiptNo: 'P20261217-100009-CS', kind: '二聯', phone: '(02)2345-6789 #12' });
+ck('結帳後補記二聯＋市話', r.ok && (rr => rr[19] === '二聯' && rr[20] === '(02)2345-6789 #12')(sh._rows.find(x => x[0] === 'P20261217-100009-CS')), r);
+ck('補記找不到單號', X.posSetInvoice_({ receiptNo: 'NOPE-0001', kind: '二聯', phone: '0912345678' }).notFound === true);
+sh._rows = sh._rows.filter(x => x[0] !== 'P20261217-100012-IV');
 ck('鼎新合計是負數擋下', X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100010-CS', cosmosTotal: -5 }) }).ok === false);
 X.posVoid_({ receiptNo: 'P20261217-100009-CS', by: '測試' });
 sh._rows = sh._rows.filter(x => x[0] !== 'P20261217-100009-CS');
