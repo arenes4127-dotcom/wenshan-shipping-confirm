@@ -337,13 +337,6 @@
   <div class="pays" style="grid-template-columns:1fr 1fr;" id="invKind">
     <button type="button" data-k="two" class="on">二聯式（一般消費者）</button><button type="button" data-k="three">三聯式（打統一編號）</button>
   </div>
-  <div id="invBuyerBox" style="display:none;">
-    <div class="row" style="gap:8px;flex-wrap:wrap;">
-      <div class="field" style="flex:2;min-width:200px;"><label>買受人（公司名稱）</label><input id="invBuyer" autocomplete="off"></div>
-      <div class="field" style="flex:1;min-width:140px;"><label>統一編號</label><input id="invTaxId" inputmode="numeric" maxlength="8" autocomplete="off"></div>
-    </div>
-    <div class="field"><label>地址（可空白）</label><input id="invAddr" autocomplete="off"></div>
-  </div>
   <div style="margin-top:10px;">
     <label class="hint" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="invDetail"> 列出詳細品名（不勾＝只寫商品大類）</label>
     <div id="invCats" style="margin-top:6px;"></div>
@@ -1103,16 +1096,6 @@ function cnBoxes(n){
   }
   return out;
 }
-// 統一編號：權重 1,2,1,2,1,2,4,1，各乘積的十位＋個位相加，總和能被 5 整除即正確；
-// 第 7 碼是 7 時，乘積 28 可以算 10 或 1，兩種有一種能整除就正確（財政部 2023 起由「被 10 整除」改為「被 5 整除」）
-function validTaxId(id){
-  if(!/^\d{8}$/.test(id)) return false;
-  const w = [1, 2, 1, 2, 1, 2, 4, 1];
-  let sum = 0;
-  for(let i = 0; i < 8; i++){ const p = Number(id[i]) * w[i]; sum += Math.floor(p / 10) + (p % 10); }
-  if(sum % 5 === 0) return true;
-  return id[6] === '7' && (sum + 1) % 5 === 0;
-}
 function rocDate(d){
   d = d || new Date();
   return {y: d.getFullYear() - 1911, m: d.getMonth() + 1, d: d.getDate()};
@@ -1185,17 +1168,16 @@ function invoiceHtml(){
   const r = invoiceRows(invSrc, invKind);
   const dt = rocDate(invSrc.date);
   const three = invKind === 'three';
-  const buyer = $('invBuyer').value.trim(), taxId = $('invTaxId').value.trim(), addr = $('invAddr').value.trim();
   const boxes = cnBoxes(r.total);
   const maxRows = INV_ROWS[invKind];
   const fill = function(v){ return '<span class="iv">' + esc(v) + '</span>'; };
   let h = '<div class="inv"><div class="inv-t">' + (three ? '統一發票（三聯式）' : '統一發票（二聯式）') + '　填寫範例</div>' +
     '<div class="inv-date">中華民國 ' + fill(dt.y) + ' 年 ' + fill(dt.m) + ' 月 ' + fill(dt.d) + ' 日</div>';
   if(three){
-    h += '<table class="inv-head"><tr><th>買受人</th><td>' + (buyer ? fill(buyer) : '<span class="iv-miss">（請填公司名稱）</span>') + '</td></tr>' +
-      '<tr><th>統一編號</th><td>' + (taxId ? '<span class="iv-id">' + taxId.split('').map(function(d){ return '<b>' + esc(d) + '</b>'; }).join('') + '</span>' +
-        (validTaxId(taxId) ? '' : '<span class="iv-bad">　⚠ 統一編號檢查不通過，請再確認</span>') : '<span class="iv-miss">（請填 8 碼統一編號）</span>') + '</td></tr>' +
-      '<tr><th>地址</th><td>' + (addr ? fill(addr) : '<span class="hint">（可空白）</span>') + '</td></tr></table>';
+    // 買受人、統一編號、地址：照客人提供的直接手寫，這裡只標出位置
+    h += '<table class="inv-head"><tr><th>買受人</th><td class="hint">（照客人提供的公司名稱填寫）</td></tr>' +
+      '<tr><th>統一編號</th><td class="hint">（照客人提供的 8 碼統一編號填寫）</td></tr>' +
+      '<tr><th>地址</th><td class="hint">（可空白）</td></tr></table>';
   }
   h += '<table class="inv-body"><tr><th>品名' + (invDetail ? '' : '<small>（商品大類）</small>') + '</th><th>數量</th><th>單價' + (three ? '<small>（未稅）</small>' : '') + '</th><th>金額' + (three ? '<small>（未稅）</small>' : '') + '</th><th>備註</th></tr>' +
     r.rows.map(function(x){
@@ -1238,7 +1220,6 @@ function renderCatEditor(){
 }
 function renderInvoice(){
   Array.prototype.forEach.call($('invKind').children, function(b){ b.classList.toggle('on', b.getAttribute('data-k') === invKind); });
-  $('invBuyerBox').style.display = invKind === 'three' ? '' : 'none';
   if(!document.activeElement || !document.activeElement.closest || !document.activeElement.closest('#invCats')) renderCatEditor();
   $('invView').innerHTML = invoiceHtml();
 }
@@ -1255,7 +1236,6 @@ $('invCats').addEventListener('change', function(){ renderCatEditor(); $('invVie
 $('invDetail').addEventListener('change', function(){ invDetail = this.checked; renderInvoice(); });
 $('btnInvoice').addEventListener('click', function(){ openInvoice(invoiceSource()); });
 $('invKind').addEventListener('click', function(e){ const k = e.target.getAttribute('data-k'); if(k){ invKind = k; renderInvoice(); } });
-['invBuyer', 'invTaxId', 'invAddr'].forEach(function(id){ $(id).addEventListener('input', renderInvoice); });
 $('invClose').addEventListener('click', function(){ $('invMask').classList.remove('show'); focusScan(); });
 $('invPrint').addEventListener('click', function(){
   document.documentElement.style.setProperty('--paper', 'A4');
