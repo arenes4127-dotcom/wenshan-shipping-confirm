@@ -29,30 +29,30 @@
 ⚠️ 蝦皮價格的新舊＝「貨號對應選項」最後一次更新的時間（出貨系統每週「蝦皮資料更新」匯入）。
 畫面上會顯示「蝦皮價格資料更新於 …」。蝦皮後台改了價、但還沒重新匯入的話，這裡看到的還是舊價。
 
-## 第一次安裝（約 10 分鐘，在自己的電腦上）
+## 雲端硬碟位置
 
-需要 Node.js 和 clasp（出貨系統已經裝過的話就有了）。
+| 名稱 | ID | 說明 |
+|---|---|---|
+| 文山前台POS及顧客查價系統（資料夾） | `12DcibNhljTFJc0Z6oFm9KhdoRWM89cun` | 這套系統在雲端硬碟的資料夾（程式儲存庫底下） |
+| 文山前台POS-後端（試算表） | `1hWulPjcLf2W9IXhjOYwK_RRFEBAurmOt5GYTeSv-FNU` | POS 的 Apps Script 綁在這份上；「POS結帳紀錄」分頁也在這裡 |
 
-```powershell
-cd pos
-clasp create --type sheets --title "文山前台POS-後端"
-```
+## 第一次安裝（不用裝任何工具，瀏覽器就能做，約 10 分鐘）
 
-這一步會在 Google 雲端硬碟建一份新的試算表、綁一個新的 Apps Script 專案，並在 `pos` 資料夾產生 `.clasp.json`。
+1. 打開試算表「文山前台POS-後端」：
+   https://docs.google.com/spreadsheets/d/1hWulPjcLf2W9IXhjOYwK_RRFEBAurmOt5GYTeSv-FNU/edit
+2. 上方選單「擴充功能」→「Apps Script」。會開一個新的 Apps Script 專案，**它就綁在這份試算表上**。
+3. 把編輯器裡預設的 `function myFunction() {}` 全部刪掉，貼上 `pos/Code.gs` 的完整內容
+  （原始檔：https://raw.githubusercontent.com/arenes4127-dotcom/wenshan-shipping-confirm/master/pos/Code.gs ），按儲存。
+   專案名稱可以改成「文山前台POS-後端」。
+4. 上方函式下拉選 `setupCheck` → 執行。第一次會要求授權（讀試算表、讀雲端硬碟檔案的修改時間），允許。
+   「執行紀錄」應該列出 ERP、蝦皮價格表、出貨後端各有幾列，試算表裡會多一個「POS結帳紀錄」分頁。
+5. 右上「部署」→「新增部署作業」→ 齒輪選「網頁應用程式」→ 執行身分「我」、存取權「所有人」→ 部署。
+6. 複製網址（`https://script.google.com/macros/s/…/exec`），填進 `pos/config.js` 的 `POS_API_URL`，
+   commit 後合併到 master，兩個頁面就接上了。
 
-```powershell
-clasp push -f
-clasp open
-```
-
-在打開的 Apps Script 編輯器：
-
-1. 上方選函式 `setupCheck` → 執行 → 第一次會要求授權（讀試算表、讀雲端硬碟檔案的修改時間），允許。
-   執行紀錄應該列出 ERP、蝦皮價格表、出貨後端各有幾列，並建好「POS結帳紀錄」分頁。
-2. 右上「部署」→「新增部署作業」→ 類型「網頁應用程式」→ 執行身分「我」、存取權「所有人」→ 部署。
-3. 複製網址（`https://script.google.com/macros/s/…/exec`），貼到 `pos/config.js` 的 `POS_API_URL`。
-
-把 `config.js` commit、push、合併到 master，GitHub Pages 就會更新兩個頁面。
+想用 clasp 的話：在 `pos` 資料夾執行
+`clasp create --type sheets --title "文山前台POS-後端" --parentId 1hWulPjcLf2W9IXhjOYwK_RRFEBAurmOt5GYTeSv-FNU`
+（`--parentId` 讓專案綁在上面這份既有的試算表，不另外建新的），再 `clasp push -f`。
 
 ## 之後改後端
 
@@ -62,6 +62,9 @@ clasp push -f
 clasp deployments                       # 找出剛剛那個部署的 ID
 clasp deploy -i <部署ID> -d "改了什麼"     # 用同一個 ID 更新，網址才不會變
 ```
+
+沒用 clasp 的話：在 Apps Script 編輯器貼上新的 `Code.gs` → 儲存 →「部署」→「管理部署作業」→ 編輯（鉛筆）→
+版本選「新版本」→ 部署。**不要用「新增部署作業」**，那會產生新網址，頁面就連不上了。
 
 記得把 `Code.gs` 開頭的 `POS_BACKEND_VERSION` 改掉，POS「設定 → 測試連線」看得到版本號。
 
