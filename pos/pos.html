@@ -1170,15 +1170,21 @@ const CAT_DEFAULT = '戶外用品';
 const CAT_PRESETS = ['戶外用品', '登山用品', '露營用品', '服飾', '鞋類', '背包', '配件', '寢具'];
 function catCode(sku){ const m = String(sku || '').match(/^(\d{4})/); return m ? m[1] : '其他'; }
 function catName(code){ return (settings.catNames && settings.catNames[code]) || settings.catDefault || CAT_DEFAULT; }
-// 依大類合併：一個大類一行（數量合計、金額合計、單價留空）
+// 依大類合併：同一個大類、同一個單價合成一行（數量合計），每一行都有單價、數量 × 單價 ＝ 金額。
+// 2026-12-17 使用者：只寫大類時「單價都沒金額」——原本一個大類一行、單價留空。
 function groupByCategory(lines){
   const order = [], by = {};
   lines.forEach(function(l){
     const name = catName(catCode(l.sku));
-    if(!by[name]){ by[name] = {name: name, qty: 0, amt: 0}; order.push(name); }
-    by[name].qty += l.qty; by[name].amt = r2(by[name].amt + l.qty * l.unitPrice);
+    const key = name + '\u0001' + l.unitPrice;
+    if(!by[key]){ by[key] = {name: name, qty: 0, unit: l.unitPrice}; order.push(key); }
+    by[key].qty += l.qty;
   });
-  return order.map(function(n){ return {name: n, qty: by[n].qty, unit: '', amt: by[n].amt}; });
+  // 同一個大類的排在一起（照第一次出現的順序），同大類裡單價高的在前
+  const firstSeen = {};
+  order.forEach(function(k, i){ const n = by[k].name; if(firstSeen[n] === undefined) firstSeen[n] = i; });
+  order.sort(function(a, b){ return (firstSeen[by[a].name] - firstSeen[by[b].name]) || (by[b].unit - by[a].unit); });
+  return order.map(function(k){ const g = by[k]; return {name: g.name, qty: g.qty, unit: g.unit, amt: r2(g.qty * g.unit)}; });
 }
 let invDetail = false;   // 勾「列出詳細品名」才一項一行
 // 算出每一格
@@ -1186,25 +1192,28 @@ function invoiceRows(src, kind){
   const rows = invDetail
     ? src.lines.map(function(l){ return {name: l.name + (l.spec ? ' ' + l.spec : ''), qty: l.qty, unit: l.unitPrice, amt: r2(l.qty * l.unitPrice)}; })
     : groupByCategory(src.lines);
-  if(src.reduce) rows.push({name: '折讓', qty: '', unit: '', amt: -src.reduce});
+  if(src.reduce) rows.push({name: '折讓', qty: 1, unit: -src.reduce, amt: -src.reduce});
   const total = Math.round(src.total);
   if(kind === 'two') return {rows: rows, total: total};
-  // 三聯式：未稅
+  // 三聯式：先把單價換成未稅（四捨五入到元），金額＝未稅單價 × 數量，每一行都算得起來
   const sales = Math.round(total / (1 + TAX_RATE));
   const tax = total - sales;
   let acc = 0;
-  const out = rows.map(function(r, i){
-    const amt = Math.round(r.amt / (1 + TAX_RATE));
-    const unit = r.unit === '' ? '' : Math.round(r.unit / (1 + TAX_RATE));
+  const out = rows.map(function(r){
+    const unit = Math.round(r.unit / (1 + TAX_RATE));
+    const amt = unit * r.qty;
     acc += amt;
     return {name: r.name, qty: r.qty, unit: unit, amt: amt};
   });
-  // 尾差：各項四捨五入加起來跟銷售額差幾元，調整在最後一項（單價跟著改成金額÷數量）
+  // 尾差：各行加起來跟銷售額差幾元，優先調整在數量 1 的那一行（例如折讓），單價就不會變小數；
+  // 沒有數量 1 的才調在最後一行（單價改成金額÷數量，取到小數兩位）
   const gap = sales - acc;
   if(gap && out.length){
-    const last = out[out.length - 1];
-    last.amt += gap; last.adjusted = gap;
-    if(last.qty && last.unit !== '') last.unit = r2(last.amt / last.qty);   // 大類那行本來就不寫單價
+    let k = -1;
+    for(let i = out.length - 1; i >= 0; i--) if(out[i].qty === 1){ k = i; break; }
+    const row = out[k >= 0 ? k : out.length - 1];
+    row.amt += gap; row.adjusted = gap;
+    row.unit = row.qty === 1 ? row.amt : r2(row.amt / row.qty);
   }
   return {rows: out, sales: sales, tax: tax, total: total};
 }
