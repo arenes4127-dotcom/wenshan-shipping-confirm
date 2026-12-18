@@ -417,8 +417,7 @@ function show(sku){
     '<div class="sec"><h3>各平台價格</h3><table><tr><th>平台／賣場</th><th class="n">售價</th></tr>' +
       x.shops.map(function(s){ return '<tr' + (s.price === low ? ' class="low"' : '') + '><td>蝦皮・' + esc(s.shop) + (s.price === low ? '　<span class="tag">最低</span>' : '') + '</td><td class="n">' + money(s.price) + '</td></tr>'; }).join('') +
       (x.shops.length ? '' : '<tr><td colspan="2" class="hint">蝦皮沒有上架</td></tr>') +
-      '<tr><td>ERP／COSMOS 定價</td><td class="n">' + (x.list !== '' && x.list != null ? money(x.list) : '—') + '</td></tr>' +
-      '<tr><td>ERP／COSMOS 特惠價</td><td class="n">' + (x.special !== '' && x.special != null ? money(x.special) : '—') + '</td></tr></table></div>' +
+      '<tr><td>ERP／COSMOS' + (erpListNote(x) ? '<span class="hint">　' + esc(erpListNote(x)) + '</span>' : '') + '</td><td class="n"><b>' + (x.erp != null ? money(x.erp) : '—') + '</b></td></tr></table></div>' +
     '<div class="sec"><h3>條碼（品號）</h3><div class="bcmini">' + barcodeSvg(x.sku, 2, 56) + '<button class="btn sm pri" type="button" id="dScan">📟 放大給鼎新 POS 掃</button></div>' +
       (codes.length ? '<div class="codes" style="margin-top:6px;">國際條碼：' + codes.map(esc).join('　') + '</div>' : '') + '</div>' +
     '<div class="acts"><button class="btn" id="dCopy" type="button">📋 複製商品資訊</button>' +
@@ -488,12 +487,18 @@ function scanMove(d){
   scanIdx = Math.max(0, Math.min(scanItems.length - 1, scanIdx + d)); renderScan();
 }
 
+// ERP／COSMOS 合成一行：結帳看的是特惠價（比定價低才算），定價附在旁邊當參考
+// 2026-12-18 使用者：「定價跟特惠價寫一起就好，結帳主要是特惠價」
+function erpListNote(x){
+  const L = Number(x.list);
+  return x.erp != null && x.list !== '' && x.list != null && L > 0 && L !== x.erp ? '特惠價，定價 ' + money(L) : '';
+}
 function itemText(x){
   const L = [x.sku + '　' + x.name + (x.spec ? ' / ' + x.spec : '')];
   L.push('售價 NT$' + (x.price === null ? '—' : money(x.price)) + (x.from ? '（' + x.from + '）' : ''));
   const p = x.shops.map(function(s){ return s.shop + ' ' + money(s.price); });
   L.push('蝦皮：' + (p.length ? p.join('｜') : '沒上架'));
-  L.push('ERP：定價 ' + (x.list !== '' && x.list != null ? money(x.list) : '—') + '／特惠 ' + (x.special !== '' && x.special != null ? money(x.special) : '—'));
+  L.push('ERP／COSMOS：' + (x.erp != null ? money(x.erp) : '—') + (erpListNote(x) ? '（' + erpListNote(x) + '）' : ''));
   if(!catalog.stockLocked){
     if(x.stock){
       const has = x.stock.filter(function(s){ return s.qty; }).map(function(s){ return s.name + ' ' + money(s.qty); });
