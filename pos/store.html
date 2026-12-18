@@ -48,6 +48,9 @@
   .it mark{background:#fff1a8;padding:0;}
   .mine{display:inline-block;border-radius:6px;padding:1px 6px;font-size:12px;font-weight:700;background:#e3f5ea;color:var(--ok);}
   .mine.zero{background:#f2f4f7;color:var(--muted);}
+  .whs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:2px;}
+  .whq{display:inline-block;border-radius:6px;padding:1px 6px;font-size:12px;background:#eef4ff;color:#1d4fa8;}
+  .whq b{font-weight:800;}
   .dt h2{font-size:19px;margin:0 0 2px;}
   .dt .sku{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--muted);font-size:14px;}
   .dt .hd{display:flex;gap:12px;}
@@ -413,10 +416,15 @@ function hl(text, q){
   if(!w.length) return s;
   return w.reduce(function(acc, x){ return acc.replace(new RegExp('(' + esc(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<mark>$1</mark>'); }, s);
 }
+// 清單上直接列出有貨的倉和數量（2026-12-18 使用者：「顯示有貨的各倉/庫存」），本店放最前面，其他照數量多到少
 function mineTag(x){
+  if(!x.stock) return x.total != null ? '<span class="mine zero">總 ' + money(x.total) + '</span>' : '';
   const m = myQty(x);
-  if(m === null) return x.total != null ? '<span class="mine zero">總 ' + money(x.total) + '</span>' : '';
-  return '<span class="mine' + (m > 0 ? '' : ' zero') + '">本店 ' + money(m) + '</span>' + (x.total != null ? ' <span class="hint">總 ' + money(x.total) + '</span>' : '');
+  const others = x.stock.filter(function(s){ return s.qty > 0 && s.name !== settings.store; }).sort(function(a, b){ return b.qty - a.qty; });
+  return '<div class="whs">' + (m === null ? '' : '<span class="mine' + (m > 0 ? '' : ' zero') + '">本店 ' + money(m) + '</span>') +
+    others.map(function(s){ return '<span class="whq">' + esc(s.name) + ' <b>' + money(s.qty) + '</b></span>'; }).join('') +
+    (others.length || m > 0 ? '' : '<span class="hint">各倉都沒貨</span>') +
+    (x.total != null ? '<span class="hint">總 ' + money(x.total) + '</span>' : '') + '</div>';
 }
 function renderResults(q){
   const box = $('results');
