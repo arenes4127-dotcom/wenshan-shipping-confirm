@@ -147,7 +147,7 @@ erp('00123', '純數字品號', '', '1,280', '');
 BOOKS['1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4'] = book({'山物地圖(快取)': makeSheet('山物地圖(快取)', erpRows, true),
   ' 文山倉儲位': makeSheet(' 文山倉儲位', [['品號', '品名', '儲位', '更新'], ['SKU-A', '頭巾', 'A-03-2', ''], ['SKU-B', '水壺', 'C-11-1', '']], true)});
 // 山物倉地圖：儲位分頁名稱不固定，表頭在第 2 列、品號在第 2 欄
-BOOKS['1rVAAGPeTc3p4m0xpKLnByteYELW1imuhLPhJhTmbI_8'] = book({'庫存表': makeSheet('庫存表', [['品號']], true),
+BOOKS['1rVAAGPeTc3p4m0xpKLnByteYELW1imuhLPhJhTmbI_8'] = book({'庫存表': makeSheet('庫存表', [head.slice()], true),
   '儲位異動紀錄': makeSheet('儲位異動紀錄', [['時間', '品號', '儲位'], ['x', 'SKU-A', '不該被讀到']], true),
   '舊儲位備份': makeSheet('舊儲位備份', [['品號', '儲位'], ['SKU-A', '舊的不該用']], true),
   '儲位編號表': makeSheet('儲位編號表', [['山物倉儲位表'], ['序', '商品編號', '品名', '目前儲位'], ['1', 'SKU-A', '頭巾', 'SW-B2-05'], ['2', 'SKU-C', '登山杖', 'SW-A1-01']], true)});
@@ -396,7 +396,7 @@ ck('條碼各種寫法都展開了', codeCnt >= 6, codeCnt);
 console.log('\n【庫存、儲位（鏡射）】');
 let sy = X.syncCatalog_();
 ck('庫存欄照表頭抓（規格之後、總計之前）', JSON.stringify(sy.stockNames) === JSON.stringify(['ODM士林倉', '三相之力', '山物獵人網購倉', '中華門市倉', '門外漢門市倉', '網購庫存倉', '總倉', '商品在途倉']), sy.stockNames);
-ck('同步結果附上 ERP 表頭', Array.isArray(sy.erpHead) && sy.erpHead[0] === '品號', sy.erpHead);
+ck('同步結果附上表頭、欄名來自山物倉地圖「庫存表」', Array.isArray(sy.erpHead) && sy.erpHead[0] === '品號' && /庫存表/.test(sy.stockHeaderFrom), [sy.erpHead && sy.erpHead[0], sy.stockHeaderFrom]);
 ck('文山倉儲位讀到 2 筆', sy.wsLoc === 2, sy.wsLoc);
 ck('山物倉儲位：優先用「儲位編號表」（表頭「商品編號」也認得），跳過別的儲位分頁和異動紀錄', sy.swLoc === 2 && sy.swLocTab === '儲位編號表', [sy.swLoc, sy.swLocTab]);
 X.resetMemo();
@@ -420,14 +420,25 @@ const pub = X.publicPriceLookup_({ session: SESS, code: 'SKU-A' });
 ck('顧客查價永遠沒有庫存儲位', pub.ok && pub.item && pub.item.stock === undefined && pub.item.wsLoc === undefined, pub.item);
 
 (() => {
+  // 正式環境實際的樣子：快取第 2 列是資料、沒有表頭 → 欄名一樣從「庫存表」來，而且第 2 列那筆不能漏
   const erpSh = BOOKS['1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4'].getSheetByName('山物地圖(快取)');
-  const saved = erpSh._rows[1][11]; erpSh._rows[1][11] = '';   // 拿掉「總計」表頭（正式環境實際的樣子）
+  const savedRow = erpSh._rows[1];
+  const r2 = new Array(16).fill(''); r2[0] = 'SKU-ROW2'; r2[1] = '第二列商品'; r2[7] = 1; r2[11] = 1; r2[14] = 11620; r2[15] = 6391;
+  erpSh._rows[1] = r2;
+  const s0 = X.syncCatalog_(); X.resetMemo();
+  ck('快取第 2 列是資料：照樣從「庫存表」抓到 8 個倉', s0.stockNames.length === 8 && /庫存表/.test(s0.stockHeaderFrom), [s0.stockNames, s0.stockHeaderFrom]);
+  const r2it = X.posLookup_({ codes: ['SKU-ROW2'], posKey: POSKEY }).items[0];
+  ck('第 2 列那筆商品沒有漏掉（門外漢門市倉 1）', r2it.ok && r2it.stock.find(s => s.name === '門外漢門市倉').qty === 1 && r2it.stockTotal === 1, r2it);
+  erpSh._rows[1] = savedRow;
+  const stockSh = BOOKS['1rVAAGPeTc3p4m0xpKLnByteYELW1imuhLPhJhTmbI_8'].getSheetByName('庫存表');
+  const savedHead = stockSh._rows[0]; stockSh._rows[0] = ['亂掉的表頭'];   // 來源表頭讀不到 → 退回快取自己的表頭
+  const saved = erpSh._rows[1][11]; erpSh._rows[1][11] = '';   // 再拿掉「總計」
   const s2 = X.syncCatalog_();
   ck('表頭沒有「總計」：改用欄名認出 8 個倉', s2.stockNames.length === 8 && s2.stockNames[0] === 'ODM士林倉' && s2.stockNames[7] === '商品在途倉', s2.stockNames);
   X.resetMemo();
   const it = X.posLookup_({ codes: ['SKU-A'], posKey: POSKEY }).items[0];
   ck('沒有總計欄時自己加總（2+5=7）', it.stockTotal === 7 && it.stock.find(s => s.name === '網購庫存倉').qty === 5, [it.stockTotal, it.stock]);
-  erpSh._rows[1][11] = saved; X.syncCatalog_(); X.resetMemo();
+  erpSh._rows[1][11] = saved; stockSh._rows[0] = savedHead; X.syncCatalog_(); X.resetMemo();
 })();
 
 console.log('\n【收銀人員：鏡射出貨系統人員】');
