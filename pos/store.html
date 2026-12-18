@@ -99,12 +99,46 @@
   .tl .h{display:flex;gap:8px;align-items:center;}
   .tl .h .nm{flex:1;min-width:0;font-weight:600;}
   .tl .h .rm{border:0;background:transparent;color:var(--danger);font-size:20px;}
-  .tl .sb{font-size:13px;color:var(--muted);}
+  .tl .sb{font-size:13px;color:var(--muted);overflow-wrap:anywhere;}
+  .tl .h .nm{overflow-wrap:anywhere;}
+  .sheet{overflow-x:hidden;}
+  /* 各倉調撥總表（給運送人員）*/
+  #sumMask{position:fixed;inset:0;background:#fff;display:none;z-index:58;flex-direction:column;}
+  #sumMask.show{display:flex;}
+  .sm-top{display:flex;gap:8px;align-items:center;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--line);}
+  .sm-top b{font-size:18px;} .sm-top .sp{flex:1;}
+  .sm-top .x{border:0;background:#eef1f4;border-radius:999px;width:38px;height:38px;font-size:20px;}
+  .sm-body{flex:1;overflow:auto;padding:12px;}
+  .sm-head{margin-bottom:10px;line-height:1.7;}
+  .sm-head .big{font-size:20px;font-weight:800;}
+  .sm-wh{border:2px solid var(--brand);border-radius:12px;margin-bottom:14px;overflow:hidden;}
+  .sm-wh h3{margin:0;background:var(--brand);color:#fff;padding:8px 12px;font-size:17px;display:flex;justify-content:space-between;gap:8px;}
+  .sm-wh h3.undecided{background:var(--warn);}
+  .sm-wh table{font-size:15px;}
+  .sm-wh td{vertical-align:top;}
+  .sm-wh td.ck{width:34px;text-align:center;font-size:22px;cursor:pointer;user-select:none;}
+  .sm-wh td.no{width:26px;color:var(--muted);}
+  .sm-wh td.q{width:56px;text-align:right;font-size:22px;font-weight:800;}
+  .sm-wh .sku{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--muted);overflow-wrap:anywhere;}
+  .sm-wh .loc{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;color:var(--pri);font-size:13px;}
+  .sm-wh tr.got td:not(.ck){text-decoration:line-through;color:#9aa3ad;}
+  .sm-wh tr.got .loc{color:#9aa3ad;}
+  .sm-wh .sub{background:#f2f4f7;font-weight:700;}
+  .sm-tot{font-size:20px;font-weight:800;text-align:right;padding:6px 2px 14px;}
+  .sm-nav{display:flex;gap:10px;padding:10px;padding-bottom:max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line);}
+  .sm-nav button{flex:1;}
+  @media print{
+    body > *:not(#sumMask){display:none !important;}
+    #sumMask{position:static;display:block !important;}
+    .sm-top,.sm-nav{display:none !important;}
+    .sm-body{overflow:visible;padding:0;}
+    .sm-wh{break-inside:avoid;}
+  }
   .tl .ctl{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;}
   .tl .ctl select{padding:6px;border:1px solid var(--line);border-radius:8px;font-size:14px;max-width:60%;}
   .tl .ctl .qty button{width:32px;height:32px;font-size:16px;}
   .tl .ctl .qty input{width:52px;font-size:16px;padding:4px;}
-  pre.preview{white-space:pre-wrap;background:#f6f8f6;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px;font-family:inherit;margin:8px 0;max-height:34vh;overflow:auto;}
+  pre.preview{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8f6;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px;font-family:inherit;margin:8px 0;max-height:34vh;overflow:auto;}
   .toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);background:#18211b;color:#fff;border-radius:10px;padding:10px 16px;z-index:80;display:none;max-width:90vw;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.25);}
   .toast.show{display:block;} .toast.err{background:var(--danger);} .toast.ok{background:var(--ok);}
   .empty{text-align:center;color:var(--muted);padding:24px 8px;}
@@ -195,6 +229,7 @@
   <div class="hint">貼出去的內容：</div>
   <pre class="preview" id="tfPreview"></pre>
   <div class="row">
+    <button class="btn" id="tfSum" type="button" style="flex:1 1 100%;background:var(--brand);color:#fff;">🚚 各倉調撥總表（給運送人員看）</button>
     <button class="btn pri" id="tfScan" type="button" style="flex:1 1 100%;">📟 逐項顯示條碼（給鼎新 POS 掃入調撥單）</button>
     <button class="btn ok" id="tfCopy" type="button" style="flex:2;">📋 複製調撥單</button>
     <button class="btn pri" id="tfShare" type="button" style="flex:1;display:none;">分享</button>
@@ -202,6 +237,11 @@
   </div>
 </div></div>
 
+<div id="sumMask">
+  <div class="sm-top"><b>🚚 各倉調撥總表</b><span class="sp"></span><button class="x" id="smClose" type="button">×</button></div>
+  <div class="sm-body" id="smBody"></div>
+  <div class="sm-nav"><button class="btn" id="smPrint" type="button">🖨 列印</button><button class="btn ok" id="smCopy" type="button">📋 複製</button></div>
+</div>
 <div id="scanMask">
   <div class="sc-top"><span class="pos" id="scPos"></span>
     <div class="seg" id="scSym"><button type="button" data-sym="bar">條碼</button><button type="button" data-sym="qr">QR</button></div>
@@ -545,22 +585,64 @@ function addTransfer(){
   toast('ok', '已加入調撥清單（' + transfer.length + ' 項）');
 }
 function renderFab(){ $('fabN').textContent = transfer.length; $('fab').style.display = transfer.length ? '' : 'none'; }
+// 依調出倉分組：每一倉自己從 1 開始編號、有自己的件數小計（2026-12-18 使用者）。
+// 倉的順序照加入的先後，「未選調出倉」放最後；同一倉裡照儲位排，運送人員照順序撿貨比較順。
+const UNDECIDED = '（未選調出倉）';
+function transferGroups(){
+  const order = [], by = {};
+  transfer.forEach(function(t, i){
+    const k = t.from || UNDECIDED;
+    if(!by[k]){ by[k] = []; order.push(k); }
+    by[k].push(Object.assign({idx: i}, t));
+  });
+  order.sort(function(a, b){ return (a === UNDECIDED) - (b === UNDECIDED); });
+  const locKey = function(t){ return (t.wsLoc || t.swLoc || '\uffff') + ' ' + t.sku; };
+  return order.map(function(k){
+    const items = by[k].sort(function(a, b){ return locKey(a) < locKey(b) ? -1 : locKey(a) > locKey(b) ? 1 : 0; });
+    return {from: k, items: items, pcs: items.reduce(function(n, t){ return n + t.qty; }, 0)};
+  });
+}
+function whCount(gs){ return gs.filter(function(g){ return g.from !== UNDECIDED; }).length; }
+function locText(t){ return [t.wsLoc ? '文山 ' + t.wsLoc : '', t.swLoc ? '山物 ' + t.swLoc : ''].filter(Boolean).join('／'); }
 function transferText(){
   const L = ['【調撥申請】' + today(), '調入：' + (settings.store || '—') + (settings.person ? '　申請人：' + settings.person : '')];
-  const groups = {};
-  transfer.forEach(function(t){ const k = t.from || '（未選調出倉）'; (groups[k] = groups[k] || []).push(t); });
-  let n = 0, pcs = 0;
-  Object.keys(groups).forEach(function(from){
-    L.push(''); L.push(from === '（未選調出倉）' ? '▍調出倉未定（請幫忙找貨）' : '▍從 ' + from + ' 調出');
-    groups[from].forEach(function(t){
-      n++; pcs += t.qty;
-      const loc = [t.wsLoc ? '文山 ' + t.wsLoc : '', t.swLoc ? '山物 ' + t.swLoc : ''].filter(Boolean).join('／');
-      L.push(n + '. ' + t.sku + '　' + t.name + (t.spec ? ' / ' + t.spec : '') + '　×' + t.qty + (loc ? '（儲位 ' + loc + '）' : ''));
+  const gs = transferGroups();
+  let pcs = 0;
+  gs.forEach(function(g){
+    pcs += g.pcs;
+    L.push('');
+    L.push((g.from === UNDECIDED ? '▍調出倉未定（請幫忙找貨）' : '▍從 ' + g.from + ' 調出') + '　' + g.items.length + ' 項 ' + g.pcs + ' 件');
+    g.items.forEach(function(t, i){
+      const loc = locText(t);
+      L.push((i + 1) + '. ' + t.sku + '　' + t.name + (t.spec ? ' / ' + t.spec : '') + '　×' + t.qty + (loc ? '（儲位 ' + loc + '）' : ''));
     });
   });
-  L.push(''); L.push('共 ' + n + ' 項 ' + pcs + ' 件');
+  L.push(''); L.push('合計 ' + whCount(gs) + ' 個倉，' + transfer.length + ' 項 ' + pcs + ' 件');
   const note = $('tfNote').value.trim(); if(note) L.push('備註：' + note);
   return L.join('\n');
+}
+// 各倉調撥總表：給運送人員看／列印，一倉一區塊，點左邊方框打勾＝已取貨（存在這台）
+function renderSummary(){
+  const gs = transferGroups();
+  let pcs = 0; gs.forEach(function(g){ pcs += g.pcs; });
+  const note = $('tfNote').value.trim();
+  $('smBody').innerHTML = '<div class="sm-head"><div class="big">調入：' + esc(settings.store || '—') + '</div>' +
+    '<div>' + today() + (settings.person ? '　申請人：' + esc(settings.person) : '') + '</div>' +
+    '<div>共 <b>' + whCount(gs) + '</b> 個倉、<b>' + transfer.length + '</b> 項、<b>' + pcs + '</b> 件</div>' +
+    (note ? '<div>備註：' + esc(note) + '</div>' : '') + '</div>' +
+    gs.map(function(g){
+      const got = g.items.filter(function(t){ return t.got; }).length;
+      return '<div class="sm-wh"><h3 class="' + (g.from === UNDECIDED ? 'undecided' : '') + '"><span>' + esc(g.from === UNDECIDED ? '調出倉未定（請幫忙找貨）' : g.from) + '</span>' +
+        '<span>' + g.items.length + ' 項 ' + g.pcs + ' 件' + (got ? '・已取 ' + got : '') + '</span></h3><table>' +
+        g.items.map(function(t, i){
+          const loc = locText(t);
+          return '<tr class="' + (t.got ? 'got' : '') + '"><td class="ck" data-got="' + t.idx + '">' + (t.got ? '☑' : '☐') + '</td><td class="no">' + (i + 1) + '.</td>' +
+            '<td><div>' + esc(t.name) + (t.spec ? ' / ' + esc(t.spec) : '') + '</div><div class="sku">' + esc(t.sku) + '</div>' +
+            (loc ? '<div class="loc">' + esc(loc) + '</div>' : '') + '</td><td class="q">×' + t.qty + '</td></tr>';
+        }).join('') +
+        '<tr class="sub"><td colspan="3">小計</td><td class="q" style="font-size:18px;">' + g.pcs + ' 件</td></tr></table></div>';
+    }).join('') +
+    '<div class="sm-tot">合計 ' + transfer.length + ' 項 ' + pcs + ' 件</div>';
 }
 function renderTransfer(){
   const box = $('tfList');
@@ -681,9 +763,21 @@ $('tfList').addEventListener('change', function(e){
   const qi = e.target.closest('[data-tqi]');
   if(qi){ transfer[Number(qi.dataset.tqi)].qty = Math.max(1, Math.floor(Number(qi.value) || 1)); save(K.tf, transfer); renderTransfer(); }
 });
+$('tfSum').addEventListener('click', function(){ if(!transfer.length) return; renderSummary(); $('sumMask').classList.add('show'); });
+$('smClose').addEventListener('click', function(){ $('sumMask').classList.remove('show'); });
+$('smPrint').addEventListener('click', function(){ window.print(); });
+$('smCopy').addEventListener('click', function(){ copyText(transferText(), '已複製調撥單'); });
+$('smBody').addEventListener('click', function(e){
+  const c = e.target.closest('[data-got]'); if(!c) return;
+  const t = transfer[Number(c.dataset.got)]; if(!t) return;
+  t.got = !t.got; save(K.tf, transfer); renderSummary();
+});
 $('tfScan').addEventListener('click', function(){
   if(!transfer.length) return;
-  openScan(transfer.map(function(t){ return {sku: t.sku, name: t.name, spec: t.spec, qty: t.qty}; }), 0);
+  // 跟調撥單同一個順序（依調出倉分組、倉內照儲位）
+  const list = [];
+  transferGroups().forEach(function(g){ g.items.forEach(function(t){ list.push({sku: t.sku, name: t.name, spec: t.spec, qty: t.qty}); }); });
+  openScan(list, 0);
 });
 $('scClose').addEventListener('click', closeScan);
 $('scPrev').addEventListener('click', function(){ scanMove(-1); });
@@ -712,7 +806,7 @@ document.addEventListener('keydown', function(e){
     if(e.key === 'Escape'){ closeScan(); return; }
   }
   if(e.key !== 'Escape') return;
-  const open = Array.from(document.querySelectorAll('.mask.show, #imgMask.show'));
+  const open = Array.from(document.querySelectorAll('.mask.show, #sumMask.show, #imgMask.show'));
   if(open.length) open[open.length - 1].classList.remove('show');
 });
 
