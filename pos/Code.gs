@@ -28,7 +28,7 @@
 //   3. 蝦皮最低價比 ERP 價還貴 → 用 ERP 價（2026-12-17 使用者：「不用加收，以最低價結帳」）。
 //      最後成交價一律是「蝦皮最低價」和「ERP 價」裡低的那個，所以不會比鼎新貴、不會要在鼎新加收。
 
-const POS_BACKEND_VERSION = '2026-12-18.4';
+const POS_BACKEND_VERSION = '2026-12-18.5';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -460,7 +460,12 @@ function posLookup_(body){
 function posKeyOk_(body){
   const k = String((body && body.posKey) || '').trim().toUpperCase();
   if(!k) return false;
-  try{ return k === String(settings_()['收銀台金鑰'] || '').trim().toUpperCase(); }catch(e){ return false; }
+  // 2026-12-18：其他門市用「門市商品查詢」（store.html）也看得到庫存儲位，給另一組「門市查詢金鑰」——
+  // 分開兩組，門市那組外流只要換門市那組，收銀台不受影響
+  try{
+    const st = settings_();
+    return ['收銀台金鑰', '門市查詢金鑰'].some(function(n){ const v = String(st[n] || '').trim().toUpperCase(); return v && k === v; });
+  }catch(e){ return false; }
 }
 
 // 顧客自助查價（公開頁面）：只回品名、規格、售價、圖。沒有庫存、儲位、成本、賣場資訊。
@@ -1435,6 +1440,7 @@ const DEFAULT_SETTINGS = [
   ['查價有效時數', '2', '顧客掃 QR 之後可以查價幾小時（不會超過當天打烊時間）'],
   ['QR螢幕金鑰', '', '櫃台 QR 螢幕（qr.html）第一次打開要輸入這組。外流了就清空這格，系統會換一組新的'],
   ['收銀台金鑰', '', '收銀台看各倉庫存、儲位要輸入這組（POS「設定」填一次）。沒有金鑰照樣能查價結帳，只是看不到庫存儲位。外流了就清空這格換一組'],
+  ['門市查詢金鑰', '', '其他門市用「門市商品查詢」（store.html）第一次打開要輸入這組，才看得到價格以外的庫存、儲位。外流了就清空這格換一組（收銀台金鑰不受影響）'],
 ];
 
 function settings_(){
@@ -1456,7 +1462,7 @@ function settings_(){
   DEFAULT_SETTINGS.forEach(function(d){
     if(out[d[0]] !== undefined && out[d[0]] !== '') return;
     let val = d[1];
-    if(d[0] === 'QR螢幕金鑰' || d[0] === '收銀台金鑰') val = Utilities.getUuid().replace(/-/g, '').slice(0, 8).toUpperCase();
+    if(d[0] === 'QR螢幕金鑰' || d[0] === '收銀台金鑰' || d[0] === '門市查詢金鑰') val = Utilities.getUuid().replace(/-/g, '').slice(0, 8).toUpperCase();
     const row = vals.findIndex(function(v){ return String(v[0] || '').trim() === d[0]; });
     if(row >= 0) sh.getRange(row + 2, 2).setNumberFormat('@').setValue(val);
     else sh.appendRow([d[0], "'" + val, d[2]]);
