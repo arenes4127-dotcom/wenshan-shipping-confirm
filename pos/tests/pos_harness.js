@@ -54,7 +54,7 @@ function makeSheet(name, rows, foreign){
   };
   return sh;
 }
-function book(sheets){ return {getSheetByName: n => sheets[n] || null}; }
+function book(sheets){ return {getSheetByName: n => sheets[n] || null, getSheets: () => Object.keys(sheets).map(k => sheets[k])}; }
 
 const CACHE = {};
 const scriptCache = {
@@ -123,7 +123,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 const src = fs.readFileSync(process.argv[2], 'utf8')
   + "\n;globalThis.__x = {posLookup_, publicPriceLookup_, posCheckout_, posVoid_, posDaySummary_, sellPrice_, doPost, doGet, shopeeImport_, shopeeStatus_, syncCatalog_, setupCatalog, catalogDownload_, catalogInfo_, bucketOf_,"
-  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, publicSearch_, staffList_, posSetInvoice_, selfUpdate_, setupAutoUpdate, backendInfo_, autoUpdateTrigger, POS_BACKEND_VERSION,"
+  + " resetMemo: () => { _bucketMemo_ = {}; }, qrEntry_, publicEnter_, settings_, publicSearch_, staffList_, posSetInvoice_, posLookup_, selfUpdate_, setupAutoUpdate, backendInfo_, autoUpdateTrigger, POS_BACKEND_VERSION,"
   + " ERP_SOURCE_ID, SHIP_BACKEND_ID, SHEET_SALES};\n";
 vm.runInContext(src, sandbox, { filename: 'Code.gs' });
 const X = sandbox.__x;
@@ -133,15 +133,23 @@ const ck = (id, cond, extra) => { if(!cond){ console.log('  FAIL', id, extra ===
 
 // ---------- ERP：第 2 列表頭、第 3 列起資料；這裡故意把定價／特惠價放在非預設欄，測表頭偵測 ----------
 const head = new Array(16).fill(''); head[0] = '品號'; head[1] = '品名'; head[2] = '規格'; head[14] = '定價'; head[15] = '特惠價';
+// 各倉庫存（跟真的庫存表一樣的欄位順序），「總計」之後才是價格
+['ODM士林倉', '三相之力', '山物獵人網購倉', '中華門市倉', '門外漢門市倉', '網購庫存倉', '總倉', '商品在途倉'].forEach((n, i) => { head[3 + i] = n; });
+head[11] = '總計';
 const erpRows = [new Array(16).fill('過期表頭'), head];
-function erp(sku, name, spec, list, special){ const r = new Array(16).fill(''); r[0] = sku; r[1] = name; r[2] = spec; r[8] = 5; r[14] = list; r[15] = special; erpRows.push(r); }
+function erp(sku, name, spec, list, special){ const r = new Array(16).fill(''); r[0] = sku; r[1] = name; r[2] = spec; r[6] = 2; r[8] = 5; r[11] = 7; r[14] = list; r[15] = special; erpRows.push(r); }
 erp('SKU-A', '冰絲魔術頭巾', '深林之木', 350, 299);
 erp('SKU-B', '大寬嘴水壺', '灰藍', 990, '');
 erp('SKU-C', '登山杖', '', 1200, 1500);
 erp('SKU-D', '只有特惠價', '', '', '88');
 erp('SKU-E', '沒價格', '', '', '');
 erp('00123', '純數字品號', '', '1,280', '');
-BOOKS['1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4'] = book({'山物地圖(快取)': makeSheet('山物地圖(快取)', erpRows, true)});
+BOOKS['1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4'] = book({'山物地圖(快取)': makeSheet('山物地圖(快取)', erpRows, true),
+  ' 文山倉儲位': makeSheet(' 文山倉儲位', [['品號', '品名', '儲位', '更新'], ['SKU-A', '頭巾', 'A-03-2', ''], ['SKU-B', '水壺', 'C-11-1', '']], true)});
+// 山物倉地圖：儲位分頁名稱不固定，表頭在第 2 列、品號在第 2 欄
+BOOKS['1rVAAGPeTc3p4m0xpKLnByteYELW1imuhLPhJhTmbI_8'] = book({'庫存表': makeSheet('庫存表', [['品號']], true),
+  '儲位異動紀錄': makeSheet('儲位異動紀錄', [['時間', '品號', '儲位'], ['x', 'SKU-A', '不該被讀到']], true),
+  '山物倉儲位': makeSheet('山物倉儲位', [['山物倉儲位表'], ['序', '品號', '品名', '目前儲位'], ['1', 'SKU-A', '頭巾', 'SW-B2-05'], ['2', 'SKU-C', '登山杖', 'SW-A1-01']], true)});
 // 蝦皮價格表：SKU-A 掛兩個賣場（秀山莊 279、ODM 259）→ 取最低 259；
 // SKU-C 只在 ODM／XLAND → 取最低；SKU-F 蝦皮有、ERP 沒有；SKU-B、SKU-D 沒上架 → ERP 價
 const SH = ['賣場ID','賣場名稱','商品ID','商品名稱','商品選項ID','商品規格名稱','選項序號','選項名稱','選項圖片','第二階規格','商品選項貨號','價格','對應方式'];
@@ -379,6 +387,31 @@ ck('收銀台查價附縮圖網址', /imgSpec$/.test(X.posLookup_({ codes: ['471
 let cnt = 0, codeCnt = 0; dl.buckets.forEach(b => { const o = JSON.parse(b); cnt += Object.keys(o.i).length; codeCnt += Object.keys(o.c).length; });
 ck('下載內容的貨號數＝主檔貨號數', cnt === X.catalogInfo_().count && cnt >= 10, [cnt, X.catalogInfo_().count]);
 ck('條碼各種寫法都展開了', codeCnt >= 6, codeCnt);
+console.log('\n【庫存、儲位（鏡射）】');
+let sy = X.syncCatalog_();
+ck('庫存欄照表頭抓（規格之後、總計之前）', JSON.stringify(sy.stockNames) === JSON.stringify(['ODM士林倉', '三相之力', '山物獵人網購倉', '中華門市倉', '門外漢門市倉', '網購庫存倉', '總倉', '商品在途倉']), sy.stockNames);
+ck('文山倉儲位讀到 2 筆', sy.wsLoc === 2, sy.wsLoc);
+ck('山物倉儲位：自己找到分頁、跳過異動紀錄', sy.swLoc === 2 && sy.swLocTab === '山物倉儲位', [sy.swLoc, sy.swLocTab]);
+X.resetMemo();
+const POSKEY = X.settings_()['收銀台金鑰'];
+ck('系統設定自動產生收銀台金鑰', /^[0-9A-F]{8}$/.test(POSKEY), POSKEY);
+let pl = X.posLookup_({ codes: ['SKU-A'] });
+ck('沒金鑰：查價照常、但沒有庫存儲位', pl.ok && pl.items[0].price > 0 && pl.stockLocked === true && pl.items[0].stock === undefined && pl.items[0].wsLoc === undefined, pl.items[0]);
+pl = X.posLookup_({ codes: ['SKU-A'], posKey: POSKEY.toLowerCase() });
+const it0 = pl.items[0];
+ck('有金鑰：各倉庫存（名稱＋數量）', !pl.stockLocked && it0.stock.length === 8 && it0.stock.find(s => s.name === '中華門市倉').qty === 2 && it0.stock.find(s => s.name === '山物獵人網購倉').qty === 0 && it0.stock.find(s => s.name === '網購庫存倉').qty === 5 && it0.stockTotal === 7, it0.stock);
+ck('有金鑰：文山儲位、山物儲位', it0.wsLoc === 'A-03-2' && it0.swLoc === 'SW-B2-05', [it0.wsLoc, it0.swLoc]);
+let cd = X.catalogDownload_({});
+const recNo = JSON.parse(cd.buckets[X.bucketOf_('SKU-A')]).i['SKU-A'];
+ck('沒金鑰下載主檔：拿掉庫存儲位', cd.stockLocked === true && recNo.length === 6, recNo.length);
+cd = X.catalogDownload_({ posKey: POSKEY });
+const recYes = JSON.parse(cd.buckets[X.bucketOf_('SKU-A')]).i['SKU-A'];
+ck('有金鑰下載主檔：有庫存儲位', cd.stockLocked === false && recYes[7] === 'A-03-2' && recYes[8] === 'SW-B2-05' && recYes[6][5] === 5, recYes);
+ck('主檔下載帶倉庫名稱', JSON.stringify(cd.stockNames) === JSON.stringify(sy.stockNames));
+ck('金鑰錯誤當沒金鑰', X.posLookup_({ codes: ['SKU-A'], posKey: 'WRONG' }).stockLocked === true);
+const pub = X.publicPriceLookup_({ session: SESS, code: 'SKU-A' });
+ck('顧客查價永遠沒有庫存儲位', pub.ok && pub.item && pub.item.stock === undefined && pub.item.wsLoc === undefined, pub.item);
+
 console.log('\n【收銀人員：鏡射出貨系統人員】');
 ck('同步後有「人員(鏡射)」分頁', !!MINE['人員(鏡射)'] && MINE['人員(鏡射)'].getLastRow() === 4, MINE['人員(鏡射)'] && MINE['人員(鏡射)']._rows);
 let sl = X.staffList_();

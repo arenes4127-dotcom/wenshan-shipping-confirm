@@ -113,6 +113,18 @@
   .lk tr.low td{background:#e3f5ea;}
   .lk .codes{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;}
   .lkres{border:0;margin:0;max-height:60vh;}
+  .lkstock{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:10px;}
+  .lkstock.locked{background:#f8fafc;}
+  .lkstock .locs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;}
+  .lkstock .locs div{background:#eef4ff;border-radius:8px;padding:6px 10px;}
+  .lkstock .locs span{display:block;font-size:12px;}
+  .lkstock .locs b{font-size:20px;font-family:ui-monospace,Menlo,Consolas,monospace;}
+  .lkstock .stk{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px;}
+  .lkstock .stk div{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);border-radius:8px;padding:5px 9px;color:#9aa3ad;font-size:14px;}
+  .lkstock .stk div.on{color:var(--ink);background:#e3f5ea;border-color:#b9e3c9;}
+  .lkstock .stk div.neg{color:var(--danger);background:#fdecec;}
+  .lkstock .stk div.tot{color:var(--ink);background:#f2f4f7;font-weight:700;}
+  .lkstock .stk b{font-size:16px;}
   .lkhist{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
   .lkhist button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 10px;font-size:13px;}
   .catrow{display:flex;align-items:center;gap:8px;margin:4px 0;flex-wrap:wrap;}
@@ -342,6 +354,8 @@
       <button class="btn" type="button" id="btnCatReload">重新下載到這台</button></div>
   </div>
   <div class="card">
+    <div class="field"><label>收銀台金鑰（看各倉庫存、儲位用；在「文山前台POS-後端」試算表的「系統設定」分頁）</label>
+      <input id="setPosKey" autocomplete="off" style="text-transform:uppercase;letter-spacing:2px;"></div>
     <div class="field"><label>收據抬頭（店名）</label><input id="setTitle"></div>
     <div class="field"><label>收據第二行（地址／電話，可空白）</label><input id="setSub"></div>
     <div class="field"><label>收據紙寬</label>
@@ -495,7 +509,10 @@ function toast(kind, title, sub, ms){
 }
 
 // ---------- 後端 ----------
+// 庫存、儲位這類內部資料要帶收銀台金鑰（後端網址是公開的）
+const KEYED_ACTIONS = {catalog: 1, posLookup: 1, posKeyCheck: 1};
 async function api(action, payload, timeoutMs){
+  if(KEYED_ACTIONS[action] && settings.posKey) payload = Object.assign({posKey: settings.posKey}, payload || {});
   const ctl = new AbortController();
   const url = settings.api || DEFAULT_API;
   if(!url) throw Object.assign(new Error('還沒設定後端網址（設定 → 後端網址，或改 config.js）'), {business: true});
@@ -610,7 +627,8 @@ function buildCatalog(data){
     Object.assign(items, o.i); Object.assign(codes, o.c);
   });
   return {version: data.version, builtAt: data.builtAt || '', count: Object.keys(items).length, items: items, codes: codes,
-          shops: data.shops || {}, priority: data.priority || [], shopeeAt: data.shopeeAt || '', imagePrefix: data.imagePrefix || ''};
+          shops: data.shops || {}, priority: data.priority || [], shopeeAt: data.shopeeAt || '', imagePrefix: data.imagePrefix || '',
+          stockNames: data.stockNames || [], stockLocked: data.stockLocked !== false};
 }
 function renderCatalogStatus(text){
   const t = text || (catalog ? '商品主檔：' + money(catalog.count) + ' 項，同步於 ' + catalog.builtAt +
@@ -632,7 +650,8 @@ async function checkCatalog(force){
     if(!info || !info.ok || !info.version){ if(!catalog) renderCatalogStatus('後端還沒建立商品主檔（要在 Apps Script 執行 setupCatalog），先問後端查價'); return; }
     // 版本一樣、而且這台的項數跟後端一樣才算是最新的。2026-12-17 有一台下載到寫到一半的主檔
     //（55,081／63,076 項），版本號卻一樣，不比對項數的話永遠不會再下載。
-    if(!force && catalog && catalog.version === info.version && (!info.count || catalog.count >= info.count)){
+    // 這台剛填了收銀台金鑰、手上卻是沒有庫存儲位的那份：也要重新下載
+    if(!force && catalog && catalog.version === info.version && (!info.count || catalog.count >= info.count) && !(settings.posKey && catalog.stockLocked)){
       catalog.builtAt = info.builtAt; catalog.shopeeAt = info.shopeeAt; renderCatalogStatus(); return;
     }
     renderCatalogStatus('下載商品主檔中…（約 ' + money(info.count) + ' 項，第一次比較久）');
@@ -1545,11 +1564,25 @@ function fillSettings(){
   $('setTitle').value = settings.title || ''; $('setSub').value = settings.sub || '';
   $('setPaper').value = settings.paper || '58mm'; $('setAutoPrint').value = settings.autoPrint || '0';
   $('setDevice').value = settings.device || ''; $('setApi').value = settings.api || '';
+  $('setPosKey').value = settings.posKey || '';
+}
+// 填了收銀台金鑰：先問後端對不對，對就重新下載有庫存儲位的主檔
+async function setPosKey(v){
+  v = String(v || '').trim().toUpperCase();
+  if(!v){ settings.posKey = ''; save(K.set, settings); return true; }
+  let r;
+  try{ r = await api('posKeyCheck', {posKey: v}, 20000); }catch(err){ toast('err', '連不上後端，金鑰還沒確認', err.message, 3000); return false; }
+  if(!r || !r.valid){ toast('err', '收銀台金鑰不對', '請到試算表「系統設定」分頁確認', 3000); return false; }
+  settings.posKey = v; save(K.set, settings);
+  toast('ok', '金鑰正確，重新下載有庫存儲位的主檔…', '', 2500);
+  await checkCatalog(true);
+  return true;
 }
 $('btnSaveSet').addEventListener('click', function(){
   settings.title = $('setTitle').value.trim(); settings.sub = $('setSub').value.trim();
   settings.paper = $('setPaper').value; settings.autoPrint = $('setAutoPrint').value;
   settings.device = $('setDevice').value.trim(); settings.api = $('setApi').value.trim();
+  if(($('setPosKey').value.trim().toUpperCase()) !== (settings.posKey || '')) setPosKey($('setPosKey').value);
   save(K.set, settings);
   $('setHint').textContent = '已儲存';
 });
@@ -1782,12 +1815,16 @@ function lookInfoFromCatalog(sku){
   return {sku: sku, name: rec[0], spec: rec[1], list: rec[2], special: rec[3],
           image: rec[4] ? (catalog.imagePrefix || IMAGE_PREFIX) + rec[4] : '',
           shops: (rec[5] || []).map(function(x){ return {shop: catalog.shops[x[0]] || x[0], price: x[1], src: x[2] === 'p' ? 'POS 匯入' : '每週表'}; }),
-          price: f.ok ? f.price : null, priceSource: f.priceSource || '', shop: f.shop || '', erpPrice: f.erpPrice, codes: barcodesOf(sku)};
+          price: f.ok ? f.price : null, priceSource: f.priceSource || '', shop: f.shop || '', erpPrice: f.erpPrice, codes: barcodesOf(sku),
+          locked: !!catalog.stockLocked,
+          stock: rec[6] ? rec[6].map(function(q, i){ return {name: catalog.stockNames[i] || ('倉' + (i + 1)), qty: q}; }) : null,
+          stockTotal: rec[9] === undefined ? '' : rec[9], wsLoc: rec[7] || '', swLoc: rec[8] || ''};
 }
 function lookInfoFromServer(x){
   return {sku: x.sku, name: x.name, spec: x.spec, list: x.listPrice, special: x.specialPrice, image: x.image || '',
           shops: (x.shopee || []).map(function(s){ return {shop: s.shop, price: s.price, src: s.from === 'pos' ? 'POS 匯入' : '每週表'}; }),
-          price: x.ok ? x.price : null, priceSource: x.priceSource || '', shop: x.shop || '', erpPrice: x.erpPrice, codes: []};
+          price: x.ok ? x.price : null, priceSource: x.priceSource || '', shop: x.shop || '', erpPrice: x.erpPrice, codes: [],
+          locked: !x.stock, stock: x.stock || null, stockTotal: x.stockTotal === undefined ? '' : x.stockTotal, wsLoc: x.wsLoc || '', swLoc: x.swLoc || ''};
 }
 function renderLook(info){
   $('lookList').innerHTML = '';
@@ -1813,12 +1850,29 @@ function renderLook(info){
       '<tr><td>定價</td><td class="n">' + (info.list !== '' && info.list != null ? money(info.list) : '—') + '</td></tr>' +
       '<tr><td>特惠價</td><td class="n">' + (info.special !== '' && info.special != null ? money(info.special) : '—') + '</td></tr>' +
       '<tr><td>COSMOS 會收</td><td class="n">' + (info.erpPrice != null ? money(info.erpPrice) : '—') + '</td></tr></table>' +
+    stockHtml(info) +
     (info.codes.length ? '<div style="margin-top:10px;"><span class="hint">條碼</span><div class="codes">' + info.codes.map(esc).join('　') + '</div></div>' : '') +
     '<div class="acts"><button class="btn ok" type="button" id="lookAdd"' + (info.price === null ? ' disabled' : '') + '>加入購物清單</button></div>' +
     '</div></div></div>';
   lookHist = [{sku: info.sku, name: info.name}].concat(lookHist.filter(function(h){ return h.sku !== info.sku; })).slice(0, 10);
   renderLookHist();
   $('lookAdd').onclick = function(){ addCode(info.sku); toast('ok', '已加入購物清單', info.name, 1400); };
+}
+// 儲位＋各倉庫存（要收銀台金鑰；沒有就在這裡讓人直接填）
+function stockHtml(info){
+  if(info.locked || !info.stock){
+    return '<div class="lkstock locked"><b>儲位、各倉庫存</b><div class="hint" style="margin:4px 0 6px;">要輸入收銀台金鑰才看得到（在「文山前台POS-後端」試算表的「系統設定」分頁）</div>' +
+      '<div class="row" style="gap:6px;"><input id="lookKey" placeholder="收銀台金鑰" autocomplete="off" style="text-transform:uppercase;letter-spacing:2px;flex:1;padding:8px;border:1px solid var(--line);border-radius:8px;">' +
+      '<button class="btn sm pri" type="button" id="lookKeyOk">確認</button></div></div>';
+  }
+  const has = info.stock.filter(function(x){ return x.qty; });
+  return '<div class="lkstock">' +
+    '<div class="locs"><div><span class="hint">文山倉儲位</span><b>' + (info.wsLoc ? esc(info.wsLoc) : '<span class="hint">—</span>') + '</b></div>' +
+      '<div><span class="hint">山物倉儲位</span><b>' + (info.swLoc ? esc(info.swLoc) : '<span class="hint">—</span>') + '</b></div></div>' +
+    '<div class="stk">' + info.stock.map(function(x){
+      return '<div class="' + (x.qty > 0 ? 'on' : x.qty < 0 ? 'neg' : '') + '"><span>' + esc(x.name) + '</span><b>' + money(x.qty) + '</b></div>'; }).join('') +
+      (info.stockTotal !== '' ? '<div class="tot"><span>總計</span><b>' + money(info.stockTotal) + '</b></div>' : '') + '</div>' +
+    (has.length ? '' : '<div class="hint" style="margin-top:4px;">各倉都沒有庫存</div>') + '</div>';
 }
 function renderLookHist(){
   const box = $('lookHistBox');
@@ -1896,6 +1950,12 @@ $('lookDetail').addEventListener('click', function(e){
   const big = e.target.closest('.big[data-img]');
   if(big){ $('imgBig').src = big.getAttribute('data-img'); $('imgCap').textContent = ''; $('imgMask').classList.add('show'); }
 });
+$('lookDetail').addEventListener('click', async function(e){
+  if(e.target.id !== 'lookKeyOk') return;
+  const v = $('lookKey').value, cur = lookHist[0];
+  if(await setPosKey(v) && cur) lookShow(cur.sku);
+});
+$('lookDetail').addEventListener('keydown', function(e){ if(e.target.id === 'lookKey' && e.key === 'Enter'){ e.preventDefault(); $('lookKeyOk').click(); } });
 $('lookHistBox').addEventListener('click', function(e){ const s = e.target.getAttribute('data-sku'); if(s) lookShow(s); });
 $('lookCam').addEventListener('click', function(){ CamScan.open(function(code){ lookShow(code); }); });
 
