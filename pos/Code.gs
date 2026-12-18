@@ -28,7 +28,7 @@
 //   3. 蝦皮最低價比 ERP 價還貴 → 用 ERP 價（2026-12-17 使用者：「不用加收，以最低價結帳」）。
 //      最後成交價一律是「蝦皮最低價」和「ERP 價」裡低的那個，所以不會比鼎新貴、不會要在鼎新加收。
 
-const POS_BACKEND_VERSION = '2026-12-18.2';
+const POS_BACKEND_VERSION = '2026-12-18.3';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -825,22 +825,31 @@ function readExternalCatalog_(){
   const ec = erpColumns_(erp);
   // 各倉／門市庫存：表頭「規格」之後、「總計」之前的每一欄（ODM士林倉、三相之力、山物獵人網購倉、中華門市倉、
   // 門外漢門市倉、網購庫存倉、總倉、商品在途倉…），照表頭抓，以後多一個倉也會自動帶進來。總計另外記。
-  const eh = erp.getRange(ERP_HEADER_ROW, 1, 1, erp.getLastColumn()).getValues()[0].map(function(x){ return String(x || '').trim(); });
+  const eh = erp.getRange(ERP_HEADER_ROW, 1, 1, erp.getLastColumn()).getValues()[0].map(function(x){ return String(x || '').replace(/\s/g, ''); });
+  stat.erpHead = eh.slice(0, 20);   // 同步結果附上表頭，對不上時一看就知道實際欄名
   const iTotal = eh.indexOf('總計');
-  const stockCols = [];
+  let stockCols = [];
   if(iTotal > ec.spec){ for(let c = ec.spec; c < iTotal; c++) if(eh[c]) stockCols.push({col: c + 1, name: eh[c]}); }
+  // 2026-12-18 正式環境實測：表頭裡沒有「總計」，一欄都沒抓到 → 改用欄名認：規格之後、名稱有「倉」「門市」或是「三相之力」的欄
+  if(!stockCols.length){
+    eh.forEach(function(n, i){
+      if(i >= ec.spec && n && n !== '定價' && n !== '特惠價' && (/倉|門市/.test(n) || n === '三相之力')) stockCols.push({col: i + 1, name: n});
+    });
+  }
   stat.stockNames = stockCols.map(function(x){ return x.name; });
   const num = function(v){ const n = Number(String(v == null ? '' : v).replace(/[,\s]/g, '')); return isFinite(n) ? n : 0; };
   const elast = erp.getLastRow();
   if(elast >= ERP_FIRST_ROW){
-    const w = Math.max(ec.sku, ec.name, ec.spec, ec.list, ec.special, iTotal + 1);
+    const w = Math.max(ec.sku, ec.name, ec.spec, ec.list, ec.special, iTotal + 1,
+                       stockCols.length ? stockCols[stockCols.length - 1].col : 0);
     erp.getRange(ERP_FIRST_ROW, 1, elast - ERP_FIRST_ROW + 1, w).getValues().forEach(function(v){
       const sku = String(v[ec.sku - 1] || '').trim();
       if(!sku || items[sku]) return;
       // [品名, 規格, 定價, 特惠價, 圖片ID, 蝦皮[], 各倉庫存[], 文山儲位, 山物儲位, 總計]
       items[sku] = [String(v[ec.name - 1] || '').trim(), String(v[ec.spec - 1] || '').trim(),
                     normPrice_(v[ec.list - 1]), normPrice_(v[ec.special - 1]), '', [],
-                    stockCols.map(function(x){ return num(v[x.col - 1]); }), '', '', iTotal >= 0 ? num(v[iTotal]) : ''];
+                    stockCols.map(function(x){ return num(v[x.col - 1]); }), '', '',
+                    iTotal >= 0 ? num(v[iTotal]) : stockCols.reduce(function(a, x){ return a + num(v[x.col - 1]); }, 0)];   // 沒有總計欄就自己加
     });
   }
   stat.erp = Object.keys(items).length;
@@ -1074,7 +1083,7 @@ function syncCatalog_(){
     return {ok: true, version: w.version, changed: w.changed, count: count, codes: ext.stat.codes, searchChunks: searchChunks,
             erp: ext.stat.erp, weekly: ext.stat.weekly || 0, posShopee: posRows,
             stockNames: ext.stat.stockNames || [], wsLoc: ext.stat.wsLoc, swLoc: ext.stat.swLoc, swLocTab: ext.stat.swLocTab || '',
-            swLocHead: ext.stat.swLocHead || null,
+            swLocHead: ext.stat.swLocHead || null, erpHead: ext.stat.erpHead || null,
             bytes: strs.reduce(function(a, s){ return a + s.length; }, 0), ms: Date.now() - t0};
   });
 }
