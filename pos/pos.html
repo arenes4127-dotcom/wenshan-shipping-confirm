@@ -385,10 +385,16 @@
   <h2>結帳金額</h2>
   <div class="big" id="payTotal">NT$ 0</div>
   <div id="payDiff"></div>
+  <div class="field"><label>付款方式</label>
+    <div class="pays" id="payMethod" style="grid-template-columns:repeat(3,1fr);">
+      <button type="button" data-pm="現金" class="on">💵 現金</button><button type="button" data-pm="信用卡">💳 信用卡</button><button type="button" data-pm="LINE Pay">LINE Pay</button>
+    </div>
+  </div>
   <div class="field"><label>發票</label>
     <div class="pays" id="payInv" style="grid-template-columns:repeat(3,1fr);">
-      <button type="button" data-inv="" class="on">不開手開</button><button type="button" data-inv="二聯">二聯</button><button type="button" data-inv="三聯">三聯</button>
+      <button type="button" data-inv="" class="on">COSMOS 開立</button><button type="button" data-inv="二聯">手開二聯</button><button type="button" data-inv="三聯">手開三聯</button>
     </div>
+    <div class="hint" style="margin-top:4px;">一般照 COSMOS 開發票；要手寫發票才選手開二聯／三聯（要記客人電話）</div>
   </div>
   <div id="payPhoneBox" style="display:none;">
     <div class="invphone">
@@ -1069,12 +1075,24 @@ function openPay(){
   else $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">還沒填鼎新 POS 合計（可以空白）</p>';
   $('payNote').value = '';
   // 發票：之前在填寫範例記過就帶入，不然預設「不開手開」
+  payMethodSel = '現金'; renderPayMethod();
   payInvKind = cart.invoice ? cart.invoice.kind : '';
   $('payPhone').value = cart.invoice ? cart.invoice.phone : '';
   renderPayInvoice();
   $('payMask').classList.add('show');
 }
-// ---- 結帳時選發票：不開手開／二聯／三聯；選了二聯三聯就要填客人電話，填好按 Enter 直接完成 ----
+// ---- 付款方式：現金／信用卡／LINE Pay（預設現金，點一下就換）----
+const PAY_METHODS = ['現金', '信用卡', 'LINE Pay'];
+let payMethodSel = '現金';
+function renderPayMethod(){
+  Array.prototype.forEach.call($('payMethod').children, function(b){ b.classList.toggle('on', b.getAttribute('data-pm') === payMethodSel); });
+}
+$('payMethod').addEventListener('click', function(e){
+  const b = e.target.closest('button[data-pm]');
+  if(!b) return;
+  payMethodSel = b.getAttribute('data-pm'); renderPayMethod();
+});
+// ---- 結帳時選發票：COSMOS 開立／手開二聯／手開三聯；手開就要填客人電話，填好按 Enter 直接完成 ----
 let payInvKind = '';
 function payInvoiceOk(){ return !payInvKind || phoneOk($('payPhone').value); }
 function renderPayInvoice(){
@@ -1093,7 +1111,7 @@ $('payInv').addEventListener('click', function(e){
   if(!b) return;
   payInvKind = b.getAttribute('data-inv');
   renderPayInvoice();
-  if(payInvKind) setTimeout(function(){ $('payPhone').focus(); }, 30);
+  if(payInvKind) $('payPhone').focus();   // 馬上把游標放進電話框，點完直接打
 });
 $('payPhone').addEventListener('input', renderPayInvoice);
 $('payPhone').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); if(payInvoiceOk()) $('payOk').click(); } });
@@ -1111,7 +1129,7 @@ $('payOk').addEventListener('click', function(){
   const sale = {
     receiptNo: newReceiptNo(), cashier: settings.cashier, device: settings.device || settings.devId,
     discount: c.disc, note: $('payNote').value.trim(), cosmosTotal: cosmosValue() === null ? '' : cosmosValue(),
-    invoiceKind: payInvKind, customerPhone: payInvKind ? $('payPhone').value.trim() : '',
+    invoiceKind: payInvKind, customerPhone: payInvKind ? $('payPhone').value.trim() : '', payMethod: payMethodSel,
     items: cart.lines.map(function(l){ return {sku: l.sku, name: l.name, spec: l.spec, qty: l.qty,
       priceSource: l.priceSource, shopeePrice: l.shopeePrice, erpPrice: l.erpPrice, unitPrice: l.unitPrice, edited: !!l.edited}; }),
     // 以下只給本機明細用，後端會自己重算
@@ -1441,6 +1459,7 @@ function receiptHtml(s){
     '<div class="lr"><span>小計</span><span>' + money(s.subtotal) + '</span></div>' +
     (s.discount ? '<div class="lr"><span>折扣</span><span>-' + money(s.discount) + '</span></div>' : '') +
     (s.cosmosExtra ? '<div class="lr"><span>依鼎新合計</span><span>-' + money(s.cosmosExtra) + '</span></div>' : '') +
+    (s.payMethod ? '<div class="lr"><span>付款方式</span><span>' + esc(s.payMethod) + '</span></div>' : '') +
     '<div class="lr tot"><span>合計</span><span>NT$ ' + money(s.total) + '</span></div>' +
     (s.note ? '<div>備註：' + esc(s.note) + '</div>' : '') +
     '<div class="hr"></div><div class="c">依蝦皮售價計算，非統一發票</div><div class="c">謝謝光臨</div></div>';
@@ -1491,7 +1510,7 @@ async function loadDay(){
     dayData = res;
     $('dayHint').textContent = '';
   }catch(err){
-    dayData = {date: day, count: 0, voidCount: 0, total: 0, qty: 0, receipts: [], offline: true};
+    dayData = {date: day, count: 0, voidCount: 0, total: 0, qty: 0, byPay: {}, receipts: [], offline: true};
     $('dayHint').textContent = '讀不到後端：' + err.message + '（下面只列這台還沒上傳的）';
   }
   renderDay();
@@ -1503,12 +1522,15 @@ function renderDay(){
   const pendTotal = pend.filter(function(s){ return s.status !== 'failed'; }).reduce(function(a, s){ return a + s.total; }, 0);
   let html = '<div class="stat"><div class="k">' + esc(d.date) + ' 結帳金額合計</div><div class="v">NT$ ' + money(d.total) + '</div></div>' +
     '<div class="stat"><div class="k">單數／件數</div><div class="v">' + d.count + '／' + d.qty + '</div></div>';
+  Object.keys(d.byPay || {}).forEach(function(k){
+    html += '<div class="stat"><div class="k">' + esc(k) + '</div><div class="v">' + money(d.byPay[k]) + '</div></div>';
+  });
   if(d.voidCount) html += '<div class="stat"><div class="k">作廢</div><div class="v">' + d.voidCount + ' 張</div></div>';
   if(pend.length) html += '<div class="stat" style="background:#fff3d6;"><div class="k">這台還沒上傳</div><div class="v">' + pend.length + ' 張／' + money(pendTotal) + '</div></div>';
   $('dayStats').innerHTML = html;
 
   const rows = pend.map(function(s){ return {receiptNo: s.receiptNo, time: s.time, cashier: s.cashier,
-      invoiceKind: s.invoiceKind || '', phone: s.customerPhone || '',
+      invoiceKind: s.invoiceKind || '', phone: s.customerPhone || '', payMethod: s.payMethod || '',
       total: s.total, qty: s.items.reduce(function(a, x){ return a + x.qty; }, 0), items: s.items,
       local: true, failed: s.status === 'failed', error: s.error}; })
     .concat(d.receipts || []);
@@ -1517,12 +1539,13 @@ function renderDay(){
       const cls = r.voided ? 'void' : r.failed ? 'fail' : r.local ? 'pend' : '';
       const tag = r.voided ? '<span class="tag">作廢</span>' : r.failed ? '<span class="tag danger" title="' + esc(r.error) + '">被拒收</span>'
                 : r.local ? '<span class="tag warn">待上傳</span>' : '';
+      const payTag = r.payMethod ? '<span class="tag">' + esc(r.payMethod) + '</span> ' : '';
       const invTag = r.invoiceKind ? '<div><span class="tag ok">手開' + esc(r.invoiceKind) + '</span> ' + esc(r.phone || '') + '</div>' : '';
       const content = invTag + r.items.slice(0, 3).map(function(x){ return esc(x.name || x.sku) + '×' + x.qty; }).join('、') +
                       (r.items.length > 3 ? ' …共 ' + r.items.length + ' 項' : '');
       return '<tr class="' + cls + '"><td>' + esc(String(r.time).slice(11, 16)) + '</td><td>' + esc(r.receiptNo) + ' ' + tag + '</td>' +
         '<td>' + esc(r.cashier) + '</td><td>' + content + (r.failed ? '<div class="hint" style="color:var(--danger);">' + esc(r.error) + '</div>' : '') + '</td>' +
-        '<td class="n">' + money(r.total) + '</td>' +
+        '<td class="n">' + money(r.total) + '<div>' + payTag + '</div></td>' +
         '<td style="white-space:nowrap;">' +
           (localReceipt(r.receiptNo) ? '<button class="btn sm" type="button" data-print="' + esc(r.receiptNo) + '">補印</button> ' : '') +
           (r.voided ? '' : '<button class="btn sm danger" type="button" data-void="' + esc(r.receiptNo) + '">作廢</button>') +

@@ -149,7 +149,8 @@ BOOKS['1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4'] = book({'山物地圖(快�
 // 山物倉地圖：儲位分頁名稱不固定，表頭在第 2 列、品號在第 2 欄
 BOOKS['1rVAAGPeTc3p4m0xpKLnByteYELW1imuhLPhJhTmbI_8'] = book({'庫存表': makeSheet('庫存表', [['品號']], true),
   '儲位異動紀錄': makeSheet('儲位異動紀錄', [['時間', '品號', '儲位'], ['x', 'SKU-A', '不該被讀到']], true),
-  '山物倉儲位': makeSheet('山物倉儲位', [['山物倉儲位表'], ['序', '品號', '品名', '目前儲位'], ['1', 'SKU-A', '頭巾', 'SW-B2-05'], ['2', 'SKU-C', '登山杖', 'SW-A1-01']], true)});
+  '舊儲位備份': makeSheet('舊儲位備份', [['品號', '儲位'], ['SKU-A', '舊的不該用']], true),
+  '儲位編號表': makeSheet('儲位編號表', [['山物倉儲位表'], ['序', '商品編號', '品名', '目前儲位'], ['1', 'SKU-A', '頭巾', 'SW-B2-05'], ['2', 'SKU-C', '登山杖', 'SW-A1-01']], true)});
 // 蝦皮價格表：SKU-A 掛兩個賣場（秀山莊 279、ODM 259）→ 取最低 259；
 // SKU-C 只在 ODM／XLAND → 取最低；SKU-F 蝦皮有、ERP 沒有；SKU-B、SKU-D 沒上架 → ERP 價
 const SH = ['賣場ID','賣場名稱','商品ID','商品名稱','商品選項ID','商品規格名稱','選項序號','選項名稱','選項圖片','第二階規格','商品選項貨號','價格','對應方式'];
@@ -267,6 +268,11 @@ r = X.posSetInvoice_({ receiptNo: 'P20261217-100009-CS', kind: '二聯', phone: 
 ck('結帳後補記二聯＋市話', r.ok && (rr => rr[19] === '二聯' && rr[20] === '(02)2345-6789 #12')(sh._rows.find(x => x[0] === 'P20261217-100009-CS')), r);
 ck('補記找不到單號', X.posSetInvoice_({ receiptNo: 'NOPE-0001', kind: '二聯', phone: '0912345678' }).notFound === true);
 sh._rows = sh._rows.filter(x => x[0] !== 'P20261217-100012-IV');
+r = X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100016-PM', payMethod: 'LINE Pay' }) });
+ck('記付款方式', r.ok && sh._rows.find(x => x[0] === 'P20261217-100016-PM')[21] === 'LINE Pay', sh._rows.find(x => x[0] === 'P20261217-100016-PM'));
+ck('付款方式亂填擋下', X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100017-PM', payMethod: '比特幣' }) }).ok === false);
+(d => ck('當日合計依付款方式分（LINE Pay 有、沒記的算未記錄）', d.byPay && d.byPay['LINE Pay'] > 0 && d.byPay['未記錄'] > 0, d.byPay))(X.posDaySummary_({}));
+sh._rows = sh._rows.filter(x => x[0] !== 'P20261217-100016-PM');
 ck('鼎新合計是負數擋下', X.posCheckout_({ sale: Object.assign({}, sale, { receiptNo: 'P20261217-100010-CS', cosmosTotal: -5 }) }).ok === false);
 X.posVoid_({ receiptNo: 'P20261217-100009-CS', by: '測試' });
 sh._rows = sh._rows.filter(x => x[0] !== 'P20261217-100009-CS');
@@ -391,7 +397,7 @@ console.log('\n【庫存、儲位（鏡射）】');
 let sy = X.syncCatalog_();
 ck('庫存欄照表頭抓（規格之後、總計之前）', JSON.stringify(sy.stockNames) === JSON.stringify(['ODM士林倉', '三相之力', '山物獵人網購倉', '中華門市倉', '門外漢門市倉', '網購庫存倉', '總倉', '商品在途倉']), sy.stockNames);
 ck('文山倉儲位讀到 2 筆', sy.wsLoc === 2, sy.wsLoc);
-ck('山物倉儲位：自己找到分頁、跳過異動紀錄', sy.swLoc === 2 && sy.swLocTab === '山物倉儲位', [sy.swLoc, sy.swLocTab]);
+ck('山物倉儲位：優先用「儲位編號表」（表頭「商品編號」也認得），跳過別的儲位分頁和異動紀錄', sy.swLoc === 2 && sy.swLocTab === '儲位編號表', [sy.swLoc, sy.swLocTab]);
 X.resetMemo();
 const POSKEY = X.settings_()['收銀台金鑰'];
 ck('系統設定自動產生收銀台金鑰', /^[0-9A-F]{8}$/.test(POSKEY), POSKEY);

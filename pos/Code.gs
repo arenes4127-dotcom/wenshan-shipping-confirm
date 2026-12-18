@@ -28,7 +28,7 @@
 //   3. 蝦皮最低價比 ERP 價還貴 → 用 ERP 價（2026-12-17 使用者：「不用加收，以最低價結帳」）。
 //      最後成交價一律是「蝦皮最低價」和「ERP 價」裡低的那個，所以不會比鼎新貴、不會要在鼎新加收。
 
-const POS_BACKEND_VERSION = '2026-12-18.1';
+const POS_BACKEND_VERSION = '2026-12-18.2';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -65,11 +65,14 @@ const IMAGE_PREFIX = 'https://s-cf-tw.shopeesz.com/file/';
 // 山物倉儲位在「山物倉地圖」裡，分頁名稱不固定，同步時自己找：名稱有「儲位」、表頭有「品號」和「儲位」的那一頁。
 const WS_LOC_TAB = '文山倉儲位';
 const SHANWU_MAP_ID = '1rVAAGPeTc3p4m0xpKLnByteYELW1imuhLPhJhTmbI_8';   // 山物倉地圖
+const SW_LOC_TAB = '儲位編號表';
 
 // ---- 自己的資料 ----
 const SHEET_SALES = 'POS結帳紀錄';
 const SALES_HEADER = ['單號','時間','收銀人員','品號','品名','規格','數量','價格來源','蝦皮價','ERP價','成交單價','小計',
-                      '整單折扣','整單應收','狀態','備註','裝置','鼎新合計','價差','手開發票','客人電話'];
+                      '整單折扣','整單應收','狀態','備註','裝置','鼎新合計','價差','手開發票','客人電話','付款方式'];
+// 付款方式：門市實際用的三種（2026-12-18 使用者）。收款仍在 COSMOS，這裡記下來方便每天對帳。
+const PAY_METHODS = ['現金', '信用卡', 'LINE Pay'];
 // 手開發票／客人電話：開二聯或三聯手開發票時要記客人聯絡電話（2026-12-17 使用者），寫在第一列。
 // 鼎新合計：收銀人員在鼎新 COSMOS POS 刷完後看到的合計（手動填，可空白）；價差＝整單應收－鼎新合計
 //（正數＝鼎新要加收、負數＝鼎新要折讓）。2026-12-17 使用者要求，最後兩欄是後來加的，舊紀錄空白。
@@ -544,6 +547,8 @@ function posCheckout_(body){
   const diff = cosmos === '' ? '' : round2_(total - cosmos);
   const inv = cleanInvoice_(s.invoiceKind, s.customerPhone);
   if(inv.error) return {ok: false, error: inv.error};
+  const pay = String(s.payMethod || '').trim();
+  if(pay && PAY_METHODS.indexOf(pay) < 0) return {ok: false, error: '付款方式不對：' + pay};
   // 以最低價結帳：鼎新合計比這邊低，就照鼎新收。少收的部分算進整單折扣，整單應收記實際收的錢
   //（2026-12-17 使用者：「不用加收，以最低價結帳」）。價差欄照樣記原本的差，方便對帳。
   const cosmosExtra = (cosmos !== '' && cosmos < total) ? round2_(total - cosmos) : 0;
@@ -555,7 +560,7 @@ function posCheckout_(body){
     const first = i === 0;
     return [receiptNo, now, cashier, l.sku, l.name, l.spec, l.qty, l.source, l.shopee, l.erp, l.unit, l.lineTotal,
             first ? finalDiscount : '', first ? finalTotal : '', '正常', first ? finalNote : '', device,
-            first ? cosmos : '', first ? diff : '', first ? inv.kind : '', first ? inv.phone : ''];
+            first ? cosmos : '', first ? diff : '', first ? inv.kind : '', first ? inv.phone : '', first ? pay : ''];
   });
   const start = sh.getLastRow() + 1;
   sh.getRange(start, COL['品號'], rows.length, 1).setNumberFormat('@');   // 純數字品號不能被吃掉前導零
@@ -638,7 +643,7 @@ function posDaySummary_(body){
       let r = receipts[no];
       if(!r){
         r = receipts[no] = {receiptNo: no, time: t, cashier: String(g(v, '收銀人員') || ''),
-                            total: 0, discount: 0, invoiceKind: '', phone: '',
+                            total: 0, discount: 0, invoiceKind: '', phone: '', payMethod: '',
                             qty: 0, voided: false, items: []};
         order.push(no);
       }
@@ -647,18 +652,22 @@ function posDaySummary_(body){
       if(String(g(v, '狀態')) === '作廢') r.voided = true;
       if(g(v, '手開發票')) r.invoiceKind = String(g(v, '手開發票'));
       if(g(v, '客人電話')) r.phone = String(g(v, '客人電話'));
+      if(g(v, '付款方式')) r.payMethod = String(g(v, '付款方式'));
       r.qty += Number(g(v, '數量')) || 0;
       r.items.push({sku: String(g(v, '品號') || ''), name: String(g(v, '品名') || ''),
                     qty: Number(g(v, '數量')) || 0, unitPrice: Number(g(v, '成交單價')) || 0});
     });
   }
   let total = 0, count = 0, voidCount = 0, qty = 0;
+  const byPay = {};
   order.forEach(function(no){
     const r = receipts[no];
     if(r.voided){ voidCount++; return; }
     count++; total += r.total; qty += r.qty;
+    const k = r.payMethod || '未記錄';
+    byPay[k] = round2_((byPay[k] || 0) + r.total);
   });
-  return {ok: true, date: day, count: count, voidCount: voidCount, qty: qty, total: round2_(total),
+  return {ok: true, date: day, count: count, voidCount: voidCount, qty: qty, total: round2_(total), byPay: byPay,
           receipts: order.map(function(no){ return receipts[no]; }).reverse()};
 }
 
@@ -890,16 +899,23 @@ function readExternalCatalog_(){
   try{
     const sw = openById_(SHANWU_MAP_ID);
     let found = null;
-    sw.getSheets().some(function(sh){
+    // 使用者說山物的儲位在「儲位編號表」（2026-12-18），先看它，再看其他名稱有「儲位」的分頁
+    const sheets = sw.getSheets().slice().sort(function(a, b){
+      return (b.getName().trim() === SW_LOC_TAB ? 1 : 0) - (a.getName().trim() === SW_LOC_TAB ? 1 : 0);
+    });
+    const SKU_HEADS = ['品號', '貨號', '商品編號', '料號', '商品品號'];
+    sheets.some(function(sh){
       const nm = sh.getName();
       if(nm.indexOf('儲位') < 0 || /紀錄|異動|log/i.test(nm) || sh.getLastRow() < 2) return false;
       const head = sh.getRange(1, 1, Math.min(3, sh.getLastRow()), Math.min(sh.getLastColumn(), 30)).getValues();
       for(let r = 0; r < head.length; r++){
         const row = head[r].map(function(x){ return String(x || '').trim(); });
-        const iSku = row.findIndex(function(x){ return x === '品號' || x === '貨號'; });
-        const iLoc = row.findIndex(function(x){ return x.indexOf('儲位') >= 0; });
+        const iSku = row.findIndex(function(x){ return SKU_HEADS.indexOf(x) >= 0; });
+        const iLoc = row.findIndex(function(x, i){ return i !== iSku && x.indexOf('儲位') >= 0; });
         if(iSku >= 0 && iLoc >= 0){ found = {sh: sh, row: r + 1, iSku: iSku, iLoc: iLoc}; return true; }
       }
+      // 對不上的話，把「儲位編號表」前 3 列表頭記下來，同步結果看得到它實際長什麼樣
+      if(nm.trim() === SW_LOC_TAB) stat.swLocHead = head.map(function(rw){ return rw.map(function(x){ return String(x || '').trim(); }).filter(Boolean).slice(0, 12).join('｜'); });
       return false;
     });
     if(found){
@@ -1058,6 +1074,7 @@ function syncCatalog_(){
     return {ok: true, version: w.version, changed: w.changed, count: count, codes: ext.stat.codes, searchChunks: searchChunks,
             erp: ext.stat.erp, weekly: ext.stat.weekly || 0, posShopee: posRows,
             stockNames: ext.stat.stockNames || [], wsLoc: ext.stat.wsLoc, swLoc: ext.stat.swLoc, swLocTab: ext.stat.swLocTab || '',
+            swLocHead: ext.stat.swLocHead || null,
             bytes: strs.reduce(function(a, s){ return a + s.length; }, 0), ms: Date.now() - t0};
   });
 }
