@@ -112,6 +112,29 @@
   .hist button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 10px;font-size:13px;}
   #imgMask{position:fixed;inset:0;background:rgba(0,0,0,.88);display:none;align-items:center;justify-content:center;z-index:65;padding:16px;cursor:zoom-out;}
   #imgMask.show{display:flex;} #imgMask img{max-width:100%;max-height:86vh;border-radius:10px;background:#fff;}
+  /* 條碼給鼎新 POS 掃：白底全螢幕、一次一項 */
+  #scanMask{position:fixed;inset:0;background:#fff;display:none;z-index:60;flex-direction:column;}
+  #scanMask.show{display:flex;}
+  .sc-top{display:flex;gap:6px;align-items:center;padding:10px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--line);flex-wrap:wrap;}
+  .sc-top .pos{font-weight:800;font-size:18px;}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;}
+  .seg button{border:0;background:#fff;padding:7px 10px;font-size:14px;}
+  .seg button.on{background:var(--brand);color:#fff;font-weight:700;}
+  .sc-top .x{margin-left:auto;border:0;background:#eef1f4;border-radius:999px;width:38px;height:38px;font-size:20px;}
+  .sc-body{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px 14px;text-align:center;overflow:auto;}
+  .sc-name{font-size:18px;font-weight:700;} .sc-spec{color:var(--muted);}
+  .sc-code{width:100%;max-width:640px;margin:14px 0 4px;display:flex;justify-content:center;}
+  .sc-code svg{width:100%;height:auto;max-height:42vh;}
+  .sc-code.qr svg{width:min(78vw,46vh);height:auto;}
+  .sc-text{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:22px;letter-spacing:2px;font-weight:700;}
+  .sc-qty{margin-top:10px;font-size:30px;font-weight:800;color:var(--danger);}
+  .sc-note{margin-top:6px;color:var(--warn);font-size:13px;min-height:1em;}
+  .sc-nav{display:flex;gap:10px;padding:10px;padding-bottom:max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line);}
+  .sc-nav button{flex:1;border:0;border-radius:12px;padding:16px;font-size:18px;font-weight:700;background:#e3e8ee;}
+  .sc-nav button.go{background:var(--ok);color:#fff;}
+  .sc-nav button:disabled{opacity:.35;}
+  .bcmini{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+  .bcmini svg{height:56px;width:auto;max-width:100%;}
   #camMask{position:fixed;inset:0;background:#000;display:none;z-index:70;flex-direction:column;}
   #camMask.show{display:flex;}
   #camVideo{flex:1;width:100%;object-fit:cover;}
@@ -172,12 +195,23 @@
   <div class="hint">貼出去的內容：</div>
   <pre class="preview" id="tfPreview"></pre>
   <div class="row">
+    <button class="btn pri" id="tfScan" type="button" style="flex:1 1 100%;">📟 逐項顯示條碼（給鼎新 POS 掃入調撥單）</button>
     <button class="btn ok" id="tfCopy" type="button" style="flex:2;">📋 複製調撥單</button>
     <button class="btn pri" id="tfShare" type="button" style="flex:1;display:none;">分享</button>
     <button class="btn" id="tfClear" type="button">清空</button>
   </div>
 </div></div>
 
+<div id="scanMask">
+  <div class="sc-top"><span class="pos" id="scPos"></span>
+    <div class="seg" id="scSym"><button type="button" data-sym="bar">條碼</button><button type="button" data-sym="qr">QR</button></div>
+    <div class="seg" id="scCm"><button type="button" data-cm="sku">品號</button><button type="button" data-cm="ean">國際條碼</button></div>
+    <button class="x" id="scClose" type="button">×</button></div>
+  <div class="sc-body"><div class="sc-name" id="scName"></div><div class="sc-spec" id="scSpec"></div>
+    <div class="sc-code" id="scCode"></div><div class="sc-text" id="scText"></div>
+    <div class="sc-qty" id="scQty"></div><div class="sc-note" id="scNote"></div></div>
+  <div class="sc-nav"><button type="button" id="scPrev">◀ 上一項</button><button type="button" class="go" id="scNext">下一項 ▶</button></div>
+</div>
 <div id="imgMask"><img id="imgBig" alt=""></div>
 <div id="camMask"><video id="camVideo" playsinline muted autoplay></video><div id="camStatus"></div>
   <button id="camClose" type="button">關閉</button></div>
@@ -185,6 +219,8 @@
 
 <script src="config.js?v=2026-12-17b"></script>
 <script src="camscan.js?v=2026-12-17"></script>
+<script src="jsbarcode.js?v=3.11.6"></script>
+<script src="qrcode.js"></script>
 <script>
 'use strict';
 const API = window.POS_API_URL || '';
@@ -201,7 +237,7 @@ function money(n){ return Number(n || 0).toLocaleString('zh-TW', {maximumFractio
 function pad(n){ return (n < 10 ? '0' : '') + n; }
 function today(){ const d = new Date(); return d.getFullYear() + '/' + pad(d.getMonth() + 1) + '/' + pad(d.getDate()); }
 
-let settings = Object.assign({posKey: '', store: '', person: ''}, load(K.set, {}));
+let settings = Object.assign({posKey: '', store: '', person: '', sym: 'bar', cm: 'sku'}, load(K.set, {}));
 let transfer = load(K.tf, []);        // [{sku, name, spec, from, qty, wsLoc, swLoc}]
 let hist = load(K.hist, []);          // [{sku, name}]
 let catalog = null, catalogLoading = false, searchIndex = [], infoNames = [];
@@ -383,15 +419,75 @@ function show(sku){
       (x.shops.length ? '' : '<tr><td colspan="2" class="hint">蝦皮沒有上架</td></tr>') +
       '<tr><td>ERP／COSMOS 定價</td><td class="n">' + (x.list !== '' && x.list != null ? money(x.list) : '—') + '</td></tr>' +
       '<tr><td>ERP／COSMOS 特惠價</td><td class="n">' + (x.special !== '' && x.special != null ? money(x.special) : '—') + '</td></tr></table></div>' +
-    (codes.length ? '<div class="sec"><h3>條碼</h3><div class="codes">' + codes.map(esc).join('　') + '</div></div>' : '') +
+    '<div class="sec"><h3>條碼（品號）</h3><div class="bcmini">' + barcodeSvg(x.sku, 2, 56) + '<button class="btn sm pri" type="button" id="dScan">📟 放大給鼎新 POS 掃</button></div>' +
+      (codes.length ? '<div class="codes" style="margin-top:6px;">國際條碼：' + codes.map(esc).join('　') + '</div>' : '') + '</div>' +
     '<div class="acts"><button class="btn" id="dCopy" type="button">📋 複製商品資訊</button>' +
       '<button class="btn ok" id="dAdd" type="button"' + (catalog.stockLocked ? ' disabled' : '') + '>＋ 加入調撥</button></div></div>';
   $('dCopy').onclick = function(){ copyText(itemText(x), '已複製商品資訊'); };
   $('dAdd').onclick = function(){ openAdd(x); };
+  $('dScan').onclick = function(){ openScan([{sku: x.sku, name: x.name, spec: x.spec, qty: null}], 0); };
   hist = [{sku: x.sku, name: x.name}].concat(hist.filter(function(h){ return h.sku !== x.sku; })).slice(0, 12);
   save(K.hist, hist); renderHist();
   window.scrollTo({top: 0});
 }
+// ---------- 條碼／QR（給鼎新新零售 POS 掃入調撥單）----------
+// 2026-12-18 使用者：「顯示商品條碼或QR讓鼎新的新零售pos掃入商品條碼key調撥單」
+// 預設編「品號」（鼎新 ERP 的料號，COSMOS 一定認得）；可切「國際條碼」（EAN-13 等）。
+// 手機螢幕要用影像式（2D）掃描槍才讀得到；雷射槍讀不了螢幕。QR 也只有 2D 槍能掃。
+function eanOf(sku){
+  const cs = barcodesOf(sku).filter(function(c){ return /^\d+$/.test(c); });
+  return cs.find(function(c){ return c.length === 13; }) || cs.find(function(c){ return c.length === 12 || c.length === 8; }) || cs[0] || '';
+}
+function barcodeSvg(code, w, h){
+  if(!window.JsBarcode) return '<span class="hint">條碼元件沒載入</span>';
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const opts = {width: w || 2, height: h || 100, displayValue: false, margin: 12, background: '#ffffff'};
+  let ok = false;
+  if(/^\d{13}$/.test(code)){ try{ JsBarcode(svg, code, Object.assign({format: 'EAN13', flat: true}, opts)); ok = true; }catch(e){} }
+  if(!ok){ try{ JsBarcode(svg, code, Object.assign({format: 'CODE128'}, opts)); ok = true; }catch(e){} }
+  if(!ok) return '<span class="hint">這個號碼畫不出條碼</span>';
+  // 加 viewBox，CSS 縮放才會等比例（條碼粗細一起放大，掃描槍比較好讀）
+  svg.setAttribute('viewBox', '0 0 ' + svg.getAttribute('width').replace('px', '') + ' ' + svg.getAttribute('height').replace('px', ''));
+  svg.removeAttribute('width'); svg.removeAttribute('height');
+  return svg.outerHTML;
+}
+function qrSvg(code){
+  if(!window.qrcode) return '<span class="hint">QR 元件沒載入</span>';
+  const q = qrcode(0, 'M'); q.addData(code); q.make();
+  return q.createSvgTag(8, 4).replace(/ width="\d+px" height="\d+px"/, '');
+}
+let scanItems = [], scanIdx = 0, wakeLock = null;
+function openScan(items, start){
+  scanItems = items; scanIdx = start || 0;
+  $('scanMask').classList.add('show'); renderScan();
+  try{ if(navigator.wakeLock) navigator.wakeLock.request('screen').then(function(l){ wakeLock = l; }).catch(function(){}); }catch(e){}
+}
+function closeScan(){
+  $('scanMask').classList.remove('show');
+  try{ if(wakeLock) wakeLock.release(); }catch(e){} wakeLock = null;
+}
+function renderScan(){
+  const it = scanItems[scanIdx]; if(!it) return;
+  let code = it.sku, note = '';
+  if(settings.cm === 'ean'){ const e = eanOf(it.sku); if(e) code = e; else note = '這個商品沒有國際條碼，改顯示品號'; }
+  $('scPos').textContent = scanItems.length > 1 ? (scanIdx + 1) + ' / ' + scanItems.length : '';
+  $('scName').textContent = it.name || it.sku; $('scSpec').textContent = it.spec || '';
+  const box = $('scCode');
+  box.className = 'sc-code' + (settings.sym === 'qr' ? ' qr' : '');
+  box.innerHTML = settings.sym === 'qr' ? qrSvg(code) : barcodeSvg(code, 4, 150);
+  $('scText').textContent = code;
+  $('scQty').textContent = it.qty ? '數量 × ' + it.qty : '';
+  $('scNote').textContent = note || (settings.sym === 'qr' ? 'QR 要用 2D 掃描槍；掃不到請切回「條碼」' : '掃不到：把螢幕亮度調高、手機離槍 10～20 公分');
+  $('scPrev').disabled = scanIdx === 0;
+  $('scNext').textContent = scanIdx >= scanItems.length - 1 ? '完成 ✓' : '下一項 ▶';
+  $('scSym').querySelectorAll('button').forEach(function(b){ b.classList.toggle('on', b.dataset.sym === settings.sym); });
+  $('scCm').querySelectorAll('button').forEach(function(b){ b.classList.toggle('on', b.dataset.cm === settings.cm); });
+}
+function scanMove(d){
+  if(d > 0 && scanIdx >= scanItems.length - 1){ closeScan(); if(scanItems.length > 1) toast('ok', '全部 ' + scanItems.length + ' 項都顯示過了'); return; }
+  scanIdx = Math.max(0, Math.min(scanItems.length - 1, scanIdx + d)); renderScan();
+}
+
 function itemText(x){
   const L = [x.sku + '　' + x.name + (x.spec ? ' / ' + x.spec : '')];
   L.push('售價 NT$' + (x.price === null ? '—' : money(x.price)) + (x.from ? '（' + x.from + '）' : ''));
@@ -580,6 +676,19 @@ $('tfList').addEventListener('change', function(e){
   const qi = e.target.closest('[data-tqi]');
   if(qi){ transfer[Number(qi.dataset.tqi)].qty = Math.max(1, Math.floor(Number(qi.value) || 1)); save(K.tf, transfer); renderTransfer(); }
 });
+$('tfScan').addEventListener('click', function(){
+  if(!transfer.length) return;
+  openScan(transfer.map(function(t){ return {sku: t.sku, name: t.name, spec: t.spec, qty: t.qty}; }), 0);
+});
+$('scClose').addEventListener('click', closeScan);
+$('scPrev').addEventListener('click', function(){ scanMove(-1); });
+$('scNext').addEventListener('click', function(){ scanMove(1); });
+$('scSym').addEventListener('click', function(e){ const b = e.target.closest('[data-sym]'); if(!b) return; settings.sym = b.dataset.sym; save(K.set, settings); renderScan(); });
+$('scCm').addEventListener('click', function(e){ const b = e.target.closest('[data-cm]'); if(!b) return; settings.cm = b.dataset.cm; save(K.set, settings); renderScan(); });
+document.addEventListener('visibilitychange', function(){
+  // 切出去再回來，螢幕常亮要重新要一次
+  if(document.visibilityState === 'visible' && $('scanMask').classList.contains('show') && navigator.wakeLock && (!wakeLock || wakeLock.released)){ navigator.wakeLock.request('screen').then(function(l){ wakeLock = l; }).catch(function(){}); }
+});
 $('tfNote').addEventListener('input', function(){ $('tfPreview').textContent = transferText(); });
 $('tfCopy').addEventListener('click', function(){
   if(transfer.some(function(t){ return !t.from; }) && !confirm('有商品還沒選「從哪裡調」，照樣複製嗎？')) return;
@@ -592,6 +701,11 @@ $('tfClear').addEventListener('click', function(){
   transfer = []; save(K.tf, transfer); $('tfNote').value = ''; renderFab(); $('tfMask').classList.remove('show');
 });
 document.addEventListener('keydown', function(e){
+  if($('scanMask').classList.contains('show')){
+    if(e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown'){ e.preventDefault(); scanMove(1); return; }
+    if(e.key === 'ArrowLeft' || e.key === 'PageUp'){ e.preventDefault(); scanMove(-1); return; }
+    if(e.key === 'Escape'){ closeScan(); return; }
+  }
   if(e.key !== 'Escape') return;
   const open = Array.from(document.querySelectorAll('.mask.show, #imgMask.show'));
   if(open.length) open[open.length - 1].classList.remove('show');
