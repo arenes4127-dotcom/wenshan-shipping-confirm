@@ -429,7 +429,8 @@
   </div>
   <div class="hint" id="invSaved" style="margin-top:4px;"></div>
   <div style="margin-top:10px;">
-    <label class="hint" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="invDetail"> 列出詳細品名（不勾＝只寫商品大類）</label>
+    <div class="hint" style="margin-bottom:4px;">品項怎麼寫</div>
+    <div class="pays" id="invMode"><button type="button" data-m="one">合成一筆（總和）</button><button type="button" data-m="cat">依商品大類</button><button type="button" data-m="detail">詳細品名</button></div>
     <div id="invCats" style="margin-top:6px;"></div>
     <datalist id="catPresets"></datalist>
   </div>
@@ -1321,14 +1322,27 @@ function groupByCategory(lines){
   order.sort(function(a, b){ return (firstSeen[by[a].name] - firstSeen[by[b].name]) || (by[b].unit - by[a].unit); });
   return order.map(function(k){ const g = by[k]; return {name: g.name, qty: g.qty, unit: g.unit, amt: r2(g.qty * g.unit)}; });
 }
-let invDetail = false;   // 勾「列出詳細品名」才一項一行
+// 品項寫法：one＝合成一筆總和（預設）、cat＝依商品大類分行、detail＝一項一行詳細品名
+// 2026-12-18 使用者：「可顯示為總和一筆，不用折讓」——分行寫的時候折扣要另寫一行「折讓」，
+// 合成一筆就直接寫實收的總和，數量 1、單價＝金額，不會有負數那一行。
+let invMode = settings.invMode || 'one';
+// 合成一筆的品名：大類名稱（只有一種就寫那個；兩種寫「A、B」；更多寫「A等」）
+function oneLineName(lines){
+  const names = [];
+  lines.forEach(function(l){ const n = catName(catCode(l.sku)); if(names.indexOf(n) < 0) names.push(n); });
+  return names.length <= 2 ? names.join('、') : names[0] + '等';
+}
 // 算出每一格
 function invoiceRows(src, kind){
-  const rows = invDetail
-    ? src.lines.map(function(l){ return {name: l.name + (l.spec ? ' ' + l.spec : ''), qty: l.qty, unit: l.unitPrice, amt: r2(l.qty * l.unitPrice)}; })
-    : groupByCategory(src.lines);
-  if(src.reduce) rows.push({name: '折讓', qty: 1, unit: -src.reduce, amt: -src.reduce});
   const total = Math.round(src.total);
+  let rows;
+  if(invMode === 'one') rows = [{name: oneLineName(src.lines), qty: 1, unit: total, amt: total}];
+  else{
+    rows = invMode === 'detail'
+      ? src.lines.map(function(l){ return {name: l.name + (l.spec ? ' ' + l.spec : ''), qty: l.qty, unit: l.unitPrice, amt: r2(l.qty * l.unitPrice)}; })
+      : groupByCategory(src.lines);
+    if(src.reduce) rows.push({name: '折讓', qty: 1, unit: -src.reduce, amt: -src.reduce});
+  }
   if(kind === 'two') return {rows: rows, total: total};
   // 三聯式：先把單價換成未稅（四捨五入到元），金額＝未稅單價 × 數量，每一行都算得起來
   const sales = Math.round(total / (1 + TAX_RATE));
@@ -1378,7 +1392,7 @@ function invoiceHtml(){
       '<tr><th>統一編號</th><td class="hint">（照客人提供的 8 碼統一編號填寫）</td></tr>' +
       '<tr><th>地址</th><td class="hint">（可空白）</td></tr></table>';
   }
-  h += '<table class="inv-body"><tr><th>品名' + (invDetail ? '' : '<small>（商品大類）</small>') + '</th><th>數量</th><th>單價' + (three ? '<small>（未稅）</small>' : '') + '</th><th>金額' + (three ? '<small>（未稅）</small>' : '') + '</th><th>備註</th></tr>' +
+  h += '<table class="inv-body"><tr><th>品名' + (invMode === 'detail' ? '' : '<small>（商品大類）</small>') + '</th><th>數量</th><th>單價' + (three ? '<small>（未稅）</small>' : '') + '</th><th>金額' + (three ? '<small>（未稅）</small>' : '') + '</th><th>備註</th></tr>' +
     r.rows.map(function(x){
       return '<tr><td>' + fill(x.name) + '</td><td class="n">' + fill(x.qty) + '</td><td class="n">' + (x.unit === '' ? '' : fill(money(x.unit))) +
         '</td><td class="n">' + fill(money(x.amt)) + '</td><td class="hint">' + (x.adjusted ? '含尾差 ' + (x.adjusted > 0 ? '+' : '') + x.adjusted : '') + '</td></tr>';
@@ -1395,6 +1409,7 @@ function invoiceHtml(){
       '<div class="inv-words">' + fill(cnCapital(r.total)) + '</div></div>';
   const notes = [];
   if(r.rows.length > maxRows) notes.push('品項 ' + r.rows.length + ' 行，一張發票大約只寫得下 ' + maxRows + ' 行：可以合併寫成「商品一批」並另附明細，或分開開兩張。');
+  if(invMode === 'one') notes.push('合成一筆：數量寫 1，單價＝金額＝' + (three ? '未稅銷售額' : '實收總和') + '；折扣已經算在裡面，不用另寫折讓。');
   if(three) notes.push('三聯式：單價、金額寫未稅；銷售額合計＋營業稅＝總計。第二聯（扣抵聯）、第三聯（收執聯）交給買方，第一聯（存根聯）留存。');
   else notes.push('二聯式：單價、金額寫含稅。第二聯（收執聯）給客人，第一聯（存根聯）留存。');
   notes.push('前面沒用到的大寫格子可畫 ⊗ 或依公司習慣處理；寫錯不可塗改，要作廢重開。');
@@ -1403,8 +1418,8 @@ function invoiceHtml(){
 }
 function renderCatEditor(){
   const box = $('invCats');
-  $('invDetail').checked = invDetail;
-  if(invDetail){ box.innerHTML = ''; return; }
+  Array.prototype.forEach.call($('invMode').children, function(b){ b.classList.toggle('on', b.getAttribute('data-m') === invMode); });
+  if(invMode === 'detail'){ box.innerHTML = ''; return; }
   const codes = [], info = {};
   invSrc.lines.forEach(function(l){
     const c = catCode(l.sku);
@@ -1433,7 +1448,11 @@ $('invCats').addEventListener('input', function(e){
   $('invView').innerHTML = invoiceHtml();
 });
 $('invCats').addEventListener('change', function(){ renderCatEditor(); $('invView').innerHTML = invoiceHtml(); });
-$('invDetail').addEventListener('change', function(){ invDetail = this.checked; renderInvoice(); });
+$('invMode').addEventListener('click', function(e){
+  const b = e.target.closest('[data-m]'); if(!b) return;
+  invMode = b.getAttribute('data-m'); settings.invMode = invMode; save(K.set, settings);
+  renderCatEditor(); renderInvoice();
+});
 $('btnInvoice').addEventListener('click', function(){ openInvoice(invoiceSource()); });
 $('invSave').addEventListener('click', saveInvoiceRec);
 $('invPhone').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); saveInvoiceRec(); } });
