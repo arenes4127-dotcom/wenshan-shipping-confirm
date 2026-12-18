@@ -396,6 +396,7 @@ ck('條碼各種寫法都展開了', codeCnt >= 6, codeCnt);
 console.log('\n【庫存、儲位（鏡射）】');
 let sy = X.syncCatalog_();
 ck('庫存欄照表頭抓（規格之後、總計之前）', JSON.stringify(sy.stockNames) === JSON.stringify(['ODM士林倉', '三相之力', '山物獵人網購倉', '中華門市倉', '門外漢門市倉', '網購庫存倉', '總倉', '商品在途倉']), sy.stockNames);
+ck('同步結果附上 ERP 表頭', Array.isArray(sy.erpHead) && sy.erpHead[0] === '品號', sy.erpHead);
 ck('文山倉儲位讀到 2 筆', sy.wsLoc === 2, sy.wsLoc);
 ck('山物倉儲位：優先用「儲位編號表」（表頭「商品編號」也認得），跳過別的儲位分頁和異動紀錄', sy.swLoc === 2 && sy.swLocTab === '儲位編號表', [sy.swLoc, sy.swLocTab]);
 X.resetMemo();
@@ -417,6 +418,17 @@ ck('主檔下載帶倉庫名稱', JSON.stringify(cd.stockNames) === JSON.stringi
 ck('金鑰錯誤當沒金鑰', X.posLookup_({ codes: ['SKU-A'], posKey: 'WRONG' }).stockLocked === true);
 const pub = X.publicPriceLookup_({ session: SESS, code: 'SKU-A' });
 ck('顧客查價永遠沒有庫存儲位', pub.ok && pub.item && pub.item.stock === undefined && pub.item.wsLoc === undefined, pub.item);
+
+(() => {
+  const erpSh = BOOKS['1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4'].getSheetByName('山物地圖(快取)');
+  const saved = erpSh._rows[1][11]; erpSh._rows[1][11] = '';   // 拿掉「總計」表頭（正式環境實際的樣子）
+  const s2 = X.syncCatalog_();
+  ck('表頭沒有「總計」：改用欄名認出 8 個倉', s2.stockNames.length === 8 && s2.stockNames[0] === 'ODM士林倉' && s2.stockNames[7] === '商品在途倉', s2.stockNames);
+  X.resetMemo();
+  const it = X.posLookup_({ codes: ['SKU-A'], posKey: POSKEY }).items[0];
+  ck('沒有總計欄時自己加總（2+5=7）', it.stockTotal === 7 && it.stock.find(s => s.name === '網購庫存倉').qty === 5, [it.stockTotal, it.stock]);
+  erpSh._rows[1][11] = saved; X.syncCatalog_(); X.resetMemo();
+})();
 
 console.log('\n【收銀人員：鏡射出貨系統人員】');
 ck('同步後有「人員(鏡射)」分頁', !!MINE['人員(鏡射)'] && MINE['人員(鏡射)'].getLastRow() === 4, MINE['人員(鏡射)'] && MINE['人員(鏡射)']._rows);
