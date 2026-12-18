@@ -28,7 +28,7 @@
 //   3. 蝦皮最低價比 ERP 價還貴 → 用 ERP 價（2026-12-17 使用者：「不用加收，以最低價結帳」）。
 //      最後成交價一律是「蝦皮最低價」和「ERP 價」裡低的那個，所以不會比鼎新貴、不會要在鼎新加收。
 
-const POS_BACKEND_VERSION = '2026-12-17.14';
+const POS_BACKEND_VERSION = '2026-12-18.2';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -61,11 +61,18 @@ const TAB_IMAGE = '商品主圖';        // A 貨號 B 圖片ID C 規格圖ID
 const TAB_STAFF = '人員';            // A 工號 B 姓名（出貨系統 APP 存人員名單時整份覆蓋）
 const SHEET_STAFF_MIRROR = '人員(鏡射)';
 const IMAGE_PREFIX = 'https://s-cf-tw.shopeesz.com/file/';
+// 儲位（只讀）：文山倉儲位在 ERP 同一份「文山地圖」的「 文山倉儲位」分頁（A 品號 C 儲位，名稱前面有空白）；
+// 山物倉儲位在「山物倉地圖」裡，分頁名稱不固定，同步時自己找：名稱有「儲位」、表頭有「品號」和「儲位」的那一頁。
+const WS_LOC_TAB = '文山倉儲位';
+const SHANWU_MAP_ID = '1rVAAGPeTc3p4m0xpKLnByteYELW1imuhLPhJhTmbI_8';   // 山物倉地圖
+const SW_LOC_TAB = '儲位編號表';
 
 // ---- 自己的資料 ----
 const SHEET_SALES = 'POS結帳紀錄';
 const SALES_HEADER = ['單號','時間','收銀人員','品號','品名','規格','數量','價格來源','蝦皮價','ERP價','成交單價','小計',
-                      '整單折扣','整單應收','狀態','備註','裝置','鼎新合計','價差','手開發票','客人電話'];
+                      '整單折扣','整單應收','狀態','備註','裝置','鼎新合計','價差','手開發票','客人電話','付款方式'];
+// 付款方式：門市實際用的三種（2026-12-18 使用者）。收款仍在 COSMOS，這裡記下來方便每天對帳。
+const PAY_METHODS = ['現金', '信用卡', 'LINE Pay'];
 // 手開發票／客人電話：開二聯或三聯手開發票時要記客人聯絡電話（2026-12-17 使用者），寫在第一列。
 // 鼎新合計：收銀人員在鼎新 COSMOS POS 刷完後看到的合計（手動填，可空白）；價差＝整單應收－鼎新合計
 //（正數＝鼎新要加收、負數＝鼎新要折讓）。2026-12-17 使用者要求，最後兩欄是後來加的，舊紀錄空白。
@@ -105,7 +112,8 @@ function doPost(e){
         case 'shopeeStatus': return shopeeStatus_(body);
         case 'staffList': return staffList_();
         case 'catalogInfo': return catalogInfo_();
-        case 'catalog': return catalogDownload_();
+        case 'catalog': return catalogDownload_(body);
+        case 'posKeyCheck': return {ok: true, valid: posKeyOk_(body)};
         case 'syncCatalog': return syncCatalog_();
         case 'selfUpdate': return selfUpdate_({by: 'POS 按鈕'});
         case 'backendInfo': return backendInfo_();
@@ -439,7 +447,19 @@ function lookupCore_(codes, withImage){
 
 // 收銀台：蝦皮價（各賣場）＋ERP 價都給，畫面上標出跟 COSMOS 不一樣、要改價的品項；附規格縮圖。
 function posLookup_(body){
-  return lookupCore_((body && body.codes) || [], true);
+  const r = lookupCore_((body && body.codes) || [], true);
+  // 庫存、儲位是內部資料：要帶正確的收銀台金鑰才給（後端網址是公開的）
+  if(r && r.ok && !posKeyOk_(body)){
+    r.stockLocked = true;
+    (r.items || []).forEach(function(x){ delete x.stock; delete x.stockTotal; delete x.wsLoc; delete x.swLoc; });
+  }
+  return r;
+}
+// 收銀台金鑰（系統設定分頁）：各倉庫存、儲位這類內部資料要有它才給
+function posKeyOk_(body){
+  const k = String((body && body.posKey) || '').trim().toUpperCase();
+  if(!k) return false;
+  try{ return k === String(settings_()['收銀台金鑰'] || '').trim().toUpperCase(); }catch(e){ return false; }
 }
 
 // 顧客自助查價（公開頁面）：只回品名、規格、售價、圖。沒有庫存、儲位、成本、賣場資訊。
@@ -527,6 +547,8 @@ function posCheckout_(body){
   const diff = cosmos === '' ? '' : round2_(total - cosmos);
   const inv = cleanInvoice_(s.invoiceKind, s.customerPhone);
   if(inv.error) return {ok: false, error: inv.error};
+  const pay = String(s.payMethod || '').trim();
+  if(pay && PAY_METHODS.indexOf(pay) < 0) return {ok: false, error: '付款方式不對：' + pay};
   // 以最低價結帳：鼎新合計比這邊低，就照鼎新收。少收的部分算進整單折扣，整單應收記實際收的錢
   //（2026-12-17 使用者：「不用加收，以最低價結帳」）。價差欄照樣記原本的差，方便對帳。
   const cosmosExtra = (cosmos !== '' && cosmos < total) ? round2_(total - cosmos) : 0;
@@ -538,7 +560,7 @@ function posCheckout_(body){
     const first = i === 0;
     return [receiptNo, now, cashier, l.sku, l.name, l.spec, l.qty, l.source, l.shopee, l.erp, l.unit, l.lineTotal,
             first ? finalDiscount : '', first ? finalTotal : '', '正常', first ? finalNote : '', device,
-            first ? cosmos : '', first ? diff : '', first ? inv.kind : '', first ? inv.phone : ''];
+            first ? cosmos : '', first ? diff : '', first ? inv.kind : '', first ? inv.phone : '', first ? pay : ''];
   });
   const start = sh.getLastRow() + 1;
   sh.getRange(start, COL['品號'], rows.length, 1).setNumberFormat('@');   // 純數字品號不能被吃掉前導零
@@ -621,7 +643,7 @@ function posDaySummary_(body){
       let r = receipts[no];
       if(!r){
         r = receipts[no] = {receiptNo: no, time: t, cashier: String(g(v, '收銀人員') || ''),
-                            total: 0, discount: 0, invoiceKind: '', phone: '',
+                            total: 0, discount: 0, invoiceKind: '', phone: '', payMethod: '',
                             qty: 0, voided: false, items: []};
         order.push(no);
       }
@@ -630,18 +652,22 @@ function posDaySummary_(body){
       if(String(g(v, '狀態')) === '作廢') r.voided = true;
       if(g(v, '手開發票')) r.invoiceKind = String(g(v, '手開發票'));
       if(g(v, '客人電話')) r.phone = String(g(v, '客人電話'));
+      if(g(v, '付款方式')) r.payMethod = String(g(v, '付款方式'));
       r.qty += Number(g(v, '數量')) || 0;
       r.items.push({sku: String(g(v, '品號') || ''), name: String(g(v, '品名') || ''),
                     qty: Number(g(v, '數量')) || 0, unitPrice: Number(g(v, '成交單價')) || 0});
     });
   }
   let total = 0, count = 0, voidCount = 0, qty = 0;
+  const byPay = {};
   order.forEach(function(no){
     const r = receipts[no];
     if(r.voided){ voidCount++; return; }
     count++; total += r.total; qty += r.qty;
+    const k = r.payMethod || '未記錄';
+    byPay[k] = round2_((byPay[k] || 0) + r.total);
   });
-  return {ok: true, date: day, count: count, voidCount: voidCount, qty: qty, total: round2_(total),
+  return {ok: true, date: day, count: count, voidCount: voidCount, qty: qty, total: round2_(total), byPay: byPay,
           receipts: order.map(function(no){ return receipts[no]; }).reverse()};
 }
 
@@ -797,14 +823,24 @@ function readExternalCatalog_(){
   const erp = openById_(ERP_SOURCE_ID).getSheetByName(ERP_TAB);
   if(!erp) throw new Error('找不到 ERP「' + ERP_TAB + '」分頁');
   const ec = erpColumns_(erp);
+  // 各倉／門市庫存：表頭「規格」之後、「總計」之前的每一欄（ODM士林倉、三相之力、山物獵人網購倉、中華門市倉、
+  // 門外漢門市倉、網購庫存倉、總倉、商品在途倉…），照表頭抓，以後多一個倉也會自動帶進來。總計另外記。
+  const eh = erp.getRange(ERP_HEADER_ROW, 1, 1, erp.getLastColumn()).getValues()[0].map(function(x){ return String(x || '').trim(); });
+  const iTotal = eh.indexOf('總計');
+  const stockCols = [];
+  if(iTotal > ec.spec){ for(let c = ec.spec; c < iTotal; c++) if(eh[c]) stockCols.push({col: c + 1, name: eh[c]}); }
+  stat.stockNames = stockCols.map(function(x){ return x.name; });
+  const num = function(v){ const n = Number(String(v == null ? '' : v).replace(/[,\s]/g, '')); return isFinite(n) ? n : 0; };
   const elast = erp.getLastRow();
   if(elast >= ERP_FIRST_ROW){
-    const w = Math.max(ec.sku, ec.name, ec.spec, ec.list, ec.special);
+    const w = Math.max(ec.sku, ec.name, ec.spec, ec.list, ec.special, iTotal + 1);
     erp.getRange(ERP_FIRST_ROW, 1, elast - ERP_FIRST_ROW + 1, w).getValues().forEach(function(v){
       const sku = String(v[ec.sku - 1] || '').trim();
       if(!sku || items[sku]) return;
+      // [品名, 規格, 定價, 特惠價, 圖片ID, 蝦皮[], 各倉庫存[], 文山儲位, 山物儲位, 總計]
       items[sku] = [String(v[ec.name - 1] || '').trim(), String(v[ec.spec - 1] || '').trim(),
-                    normPrice_(v[ec.list - 1]), normPrice_(v[ec.special - 1]), '', []];
+                    normPrice_(v[ec.list - 1]), normPrice_(v[ec.special - 1]), '', [],
+                    stockCols.map(function(x){ return num(v[x.col - 1]); }), '', '', iTotal >= 0 ? num(v[iTotal]) : ''];
     });
   }
   stat.erp = Object.keys(items).length;
@@ -846,6 +882,52 @@ function readExternalCatalog_(){
       if(it && !it[4]) it[4] = String(v[2] || '').trim() || String(v[1] || '').trim();
     });
   }
+  // 文山倉儲位：「文山地圖」的「 文山倉儲位」（名稱前面有空白，去空白比對）A 品號 C 儲位
+  try{
+    const wsBook = openById_(ERP_SOURCE_ID);
+    const ws = wsBook.getSheets().find(function(x){ return x.getName().trim() === WS_LOC_TAB; });
+    if(ws && ws.getLastRow() >= 2){
+      let n = 0;
+      ws.getRange(2, 1, ws.getLastRow() - 1, 3).getValues().forEach(function(v){
+        const it = items[String(v[0] || '').trim()], loc = String(v[2] || '').trim();
+        if(it && loc && !it[7]){ it[7] = loc; n++; }
+      });
+      stat.wsLoc = n;
+    }else stat.wsLoc = '找不到「' + WS_LOC_TAB + '」分頁';
+  }catch(err){ stat.wsLoc = '讀不到：' + err; }
+  // 山物倉儲位：「山物倉地圖」裡名稱有「儲位」的分頁，表頭（前 3 列內）要有「品號」和含「儲位」的欄
+  try{
+    const sw = openById_(SHANWU_MAP_ID);
+    let found = null;
+    // 使用者說山物的儲位在「儲位編號表」（2026-12-18），先看它，再看其他名稱有「儲位」的分頁
+    const sheets = sw.getSheets().slice().sort(function(a, b){
+      return (b.getName().trim() === SW_LOC_TAB ? 1 : 0) - (a.getName().trim() === SW_LOC_TAB ? 1 : 0);
+    });
+    const SKU_HEADS = ['品號', '貨號', '商品編號', '料號', '商品品號'];
+    sheets.some(function(sh){
+      const nm = sh.getName();
+      if(nm.indexOf('儲位') < 0 || /紀錄|異動|log/i.test(nm) || sh.getLastRow() < 2) return false;
+      const head = sh.getRange(1, 1, Math.min(3, sh.getLastRow()), Math.min(sh.getLastColumn(), 30)).getValues();
+      for(let r = 0; r < head.length; r++){
+        const row = head[r].map(function(x){ return String(x || '').trim(); });
+        const iSku = row.findIndex(function(x){ return SKU_HEADS.indexOf(x) >= 0; });
+        const iLoc = row.findIndex(function(x, i){ return i !== iSku && x.indexOf('儲位') >= 0; });
+        if(iSku >= 0 && iLoc >= 0){ found = {sh: sh, row: r + 1, iSku: iSku, iLoc: iLoc}; return true; }
+      }
+      // 對不上的話，把「儲位編號表」前 3 列表頭記下來，同步結果看得到它實際長什麼樣
+      if(nm.trim() === SW_LOC_TAB) stat.swLocHead = head.map(function(rw){ return rw.map(function(x){ return String(x || '').trim(); }).filter(Boolean).slice(0, 12).join('｜'); });
+      return false;
+    });
+    if(found){
+      let n = 0;
+      const first = found.row + 1, cnt = found.sh.getLastRow() - found.row;
+      if(cnt > 0) found.sh.getRange(first, 1, cnt, Math.max(found.iSku, found.iLoc) + 1).getValues().forEach(function(v){
+        const it = items[String(v[found.iSku] || '').trim()], loc = String(v[found.iLoc] || '').trim();
+        if(it && loc && !it[8]){ it[8] = loc; n++; }
+      });
+      stat.swLoc = n; stat.swLocTab = found.sh.getName();
+    }else stat.swLoc = '山物倉地圖裡找不到儲位分頁（名稱要有「儲位」、表頭要有「品號」和「儲位」）';
+  }catch(err){ stat.swLoc = '讀不到山物倉地圖：' + err; }
   // 條碼：條碼轉品號（B 品號 C 條碼）優先，條碼補充（A 條碼 B 品號）補沒有的
   const addCode = function(code, sku){
     barcodeVariants_(code).forEach(function(v){ if(v !== sku && !codes[v]) codes[v] = sku; });
@@ -984,12 +1066,15 @@ function syncCatalog_(){
     const posRows = mergePosShopee_(ext.items);
     const strs = bucketize_(ext.items, ext.codes);
     const count = Object.keys(ext.items).length;
+    try{ PropertiesService.getScriptProperties().setProperty('stockNames', JSON.stringify(ext.stat.stockNames || [])); }catch(e){}
     const w = writeCatalog_(strs, {count: count});
     // 顧客搜尋索引：主檔有變、或還沒建過才重做
     let searchChunks = Number(PropertiesService.getScriptProperties().getProperty('searchChunks')) || 0;
     if(w.changed || !searchChunks) searchChunks = writeSearchIndex_(buildSearchText_(ext.items));
     return {ok: true, version: w.version, changed: w.changed, count: count, codes: ext.stat.codes, searchChunks: searchChunks,
             erp: ext.stat.erp, weekly: ext.stat.weekly || 0, posShopee: posRows,
+            stockNames: ext.stat.stockNames || [], wsLoc: ext.stat.wsLoc, swLoc: ext.stat.swLoc, swLocTab: ext.stat.swLocTab || '',
+            swLocHead: ext.stat.swLocHead || null,
             bytes: strs.reduce(function(a, s){ return a + s.length; }, 0), ms: Date.now() - t0};
   });
 }
@@ -1010,7 +1095,8 @@ function setupCatalog(){
   const r = syncCatalog_();
   const msg = '商品主檔同步完成：' + r.count + ' 個貨號、' + r.codes + ' 個條碼寫法、每週蝦皮價 ' + r.weekly +
               ' 筆、POS 匯入蝦皮價 ' + r.posShopee + ' 筆，約 ' + Math.round(r.bytes / 1024) + ' KB，耗時 ' +
-              Math.round(r.ms / 1000) + ' 秒。已設定每小時（' + CATALOG_SYNC_HOURS[0] + ':00～' + CATALOG_SYNC_HOURS[1] + ':59）自動同步。';
+              Math.round(r.ms / 1000) + ' 秒。已設定每小時（' + CATALOG_SYNC_HOURS[0] + ':00～' + CATALOG_SYNC_HOURS[1] + ':59）自動同步。' +
+              '\n庫存欄：' + (r.stockNames || []).join('、') + '\n文山倉儲位：' + r.wsLoc + '　山物倉儲位：' + r.swLoc + (r.swLocTab ? '（分頁「' + r.swLocTab + '」）' : '');
   Logger.log(msg);
   return msg;
 }
@@ -1060,6 +1146,10 @@ function itemFromCatalog_(sku, rec, withImage){
   x.shopee = (rec[5] || []).map(function(s){ return {shopId: s[0], shop: SHOPEE_SHOPS[s[0]] || s[0], price: s[1], from: s[2] === 'p' ? 'pos' : 'weekly'}; });
   applyFinalPrice_(x);
   if(withImage) x.image = rec[4] ? IMAGE_PREFIX + rec[4] : '';
+  // 庫存、儲位：只給收銀台（顧客查價那兩支只挑品名／規格／價格／圖回傳，不會帶出去）
+  if(rec[6]){ const names = stockNames_(); x.stock = rec[6].map(function(q, i){ return {name: names[i] || ('倉' + (i + 1)), qty: q}; }); }
+  x.stockTotal = rec[9] === undefined ? '' : rec[9];
+  x.wsLoc = rec[7] || ''; x.swLoc = rec[8] || '';
   return x;
 }
 function catalogLookupCore_(list, withImage){
@@ -1099,13 +1189,25 @@ function catalogInfo_(){
   const p = PropertiesService.getScriptProperties();
   return {ok: true, version: p.getProperty('catalogVersion') || '', builtAt: p.getProperty('catalogBuiltAt') || '',
           count: Number(p.getProperty('catalogCount')) || 0, priority: SHOPEE_SHOP_PRIORITY, shops: SHOPEE_SHOPS,
-          shopeeAt: shopeeUpdatedAt_()};
+          shopeeAt: shopeeUpdatedAt_(), stockNames: stockNames_()};
 }
-function catalogDownload_(){
+function stockNames_(){
+  try{ return JSON.parse(PropertiesService.getScriptProperties().getProperty('stockNames') || '[]'); }catch(e){ return []; }
+}
+function catalogDownload_(body){
   const info = catalogInfo_();
   if(!info.version) return {ok: false, error: '商品主檔還沒建立（請在 Apps Script 執行一次 setupCatalog）'};
-  const strs = readCatalogStrs_();
+  let strs = readCatalogStrs_();
   if(!strs) return {ok: false, error: '商品主檔是空的'};
+  // 沒有收銀台金鑰：拿掉各倉庫存、儲位（第 7～10 格），價格、品名、圖照給
+  const keyOk = posKeyOk_(body);
+  if(!keyOk){
+    strs = strs.map(function(x){
+      if(!x) return x;
+      try{ const o = JSON.parse(x); Object.keys(o.i).forEach(function(k){ o.i[k] = o.i[k].slice(0, 6); }); return JSON.stringify(o); }catch(e){ return x; }
+    });
+  }
+  info.stockLocked = !keyOk;
   // 圖片代碼保留：收銀畫面要顯示商品規格縮圖（2026-12-17 使用者）
   // 讀完再看一次版本號：讀的途中剛好換版的話，回報給前端「這份不完整」，前端稍後重抓
   const after = PropertiesService.getScriptProperties().getProperty('catalogVersion') || '';
@@ -1300,6 +1402,7 @@ const DEFAULT_SETTINGS = [
   ['營業時間', '09:00-22:00', '顧客查價只在這段時間開放（台灣時間，格式 09:00-22:00）'],
   ['查價有效時數', '2', '顧客掃 QR 之後可以查價幾小時（不會超過當天打烊時間）'],
   ['QR螢幕金鑰', '', '櫃台 QR 螢幕（qr.html）第一次打開要輸入這組。外流了就清空這格，系統會換一組新的'],
+  ['收銀台金鑰', '', '收銀台看各倉庫存、儲位要輸入這組（POS「設定」填一次）。沒有金鑰照樣能查價結帳，只是看不到庫存儲位。外流了就清空這格換一組'],
 ];
 
 function settings_(){
@@ -1321,7 +1424,7 @@ function settings_(){
   DEFAULT_SETTINGS.forEach(function(d){
     if(out[d[0]] !== undefined && out[d[0]] !== '') return;
     let val = d[1];
-    if(d[0] === 'QR螢幕金鑰') val = Utilities.getUuid().replace(/-/g, '').slice(0, 8).toUpperCase();
+    if(d[0] === 'QR螢幕金鑰' || d[0] === '收銀台金鑰') val = Utilities.getUuid().replace(/-/g, '').slice(0, 8).toUpperCase();
     const row = vals.findIndex(function(v){ return String(v[0] || '').trim() === d[0]; });
     if(row >= 0) sh.getRange(row + 2, 2).setNumberFormat('@').setValue(val);
     else sh.appendRow([d[0], "'" + val, d[2]]);
