@@ -28,7 +28,7 @@
 //   3. 蝦皮最低價比 ERP 價還貴 → 用 ERP 價（2026-12-17 使用者：「不用加收，以最低價結帳」）。
 //      最後成交價一律是「蝦皮最低價」和「ERP 價」裡低的那個，所以不會比鼎新貴、不會要在鼎新加收。
 
-const POS_BACKEND_VERSION = '2026-12-18.3';
+const POS_BACKEND_VERSION = '2026-12-18.4';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -66,6 +66,7 @@ const IMAGE_PREFIX = 'https://s-cf-tw.shopeesz.com/file/';
 const WS_LOC_TAB = '文山倉儲位';
 const SHANWU_MAP_ID = '1rVAAGPeTc3p4m0xpKLnByteYELW1imuhLPhJhTmbI_8';   // 山物倉地圖
 const SW_LOC_TAB = '儲位編號表';
+const SW_STOCK_TAB = '庫存表';   // 山物地圖(快取) 的來源，用它的第 1 列當欄名
 
 // ---- 自己的資料 ----
 const SHEET_SALES = 'POS結帳紀錄';
@@ -825,7 +826,27 @@ function readExternalCatalog_(){
   const ec = erpColumns_(erp);
   // 各倉／門市庫存：表頭「規格」之後、「總計」之前的每一欄（ODM士林倉、三相之力、山物獵人網購倉、中華門市倉、
   // 門外漢門市倉、網購庫存倉、總倉、商品在途倉…），照表頭抓，以後多一個倉也會自動帶進來。總計另外記。
-  const eh = erp.getRange(ERP_HEADER_ROW, 1, 1, erp.getLastColumn()).getValues()[0].map(function(x){ return String(x || '').replace(/\s/g, ''); });
+  // 表頭從哪裡來：2026-12-18 正式環境實測，山物地圖(快取) 第 2 列已經是資料（不是表頭），第 1 列是過期的人工表頭。
+  // 快取是「山物倉地圖」→「庫存表」的 IMPORTRANGE，欄位位置一模一樣，所以欄名改讀來源「庫存表」第 1 列
+  //（要有「品號」和「總計」才採用）；讀不到才退回快取自己的第 1、2 列。
+  const clean = function(row){ return row.map(function(x){ return String(x || '').replace(/\s/g, ''); }); };
+  let eh = null;
+  try{
+    const src = openById_(SHANWU_MAP_ID).getSheetByName(SW_STOCK_TAB);
+    if(src){
+      const h = clean(src.getRange(1, 1, 1, src.getLastColumn()).getValues()[0]);
+      if(h[0] === '品號' && h.indexOf('總計') > 0){ eh = h; stat.stockHeaderFrom = '山物倉地圖「' + SW_STOCK_TAB + '」第 1 列'; }
+    }
+  }catch(err){}
+  if(!eh){
+    const two = erp.getRange(1, 1, 2, erp.getLastColumn()).getValues().map(clean);
+    // 有「總計」的那列優先，再來是像表頭的那列（品號／品名），都沒有就第 1 列
+    let k = [1, 0].find(function(i){ return two[i].indexOf('總計') >= 0; });
+    if(k === undefined) k = [1, 0].find(function(i){ return two[i][0] === '品號' || two[i].indexOf('品名') >= 0; });
+    if(k === undefined) k = 0;
+    eh = two[k];
+    stat.stockHeaderFrom = '山物地圖(快取)第 ' + (k + 1) + ' 列';
+  }
   stat.erpHead = eh.slice(0, 20);   // 同步結果附上表頭，對不上時一看就知道實際欄名
   const iTotal = eh.indexOf('總計');
   let stockCols = [];
@@ -839,12 +860,14 @@ function readExternalCatalog_(){
   stat.stockNames = stockCols.map(function(x){ return x.name; });
   const num = function(v){ const n = Number(String(v == null ? '' : v).replace(/[,\s]/g, '')); return isFinite(n) ? n : 0; };
   const elast = erp.getLastRow();
-  if(elast >= ERP_FIRST_ROW){
+  // 從第 2 列開始讀（第 2 列已經是資料）；碰到像表頭的列（品號欄寫「品號」）就跳過
+  const FIRST = 2;
+  if(elast >= FIRST){
     const w = Math.max(ec.sku, ec.name, ec.spec, ec.list, ec.special, iTotal + 1,
                        stockCols.length ? stockCols[stockCols.length - 1].col : 0);
-    erp.getRange(ERP_FIRST_ROW, 1, elast - ERP_FIRST_ROW + 1, w).getValues().forEach(function(v){
+    erp.getRange(FIRST, 1, elast - FIRST + 1, w).getValues().forEach(function(v){
       const sku = String(v[ec.sku - 1] || '').trim();
-      if(!sku || items[sku]) return;
+      if(!sku || items[sku] || sku === '品號') return;
       // [品名, 規格, 定價, 特惠價, 圖片ID, 蝦皮[], 各倉庫存[], 文山儲位, 山物儲位, 總計]
       items[sku] = [String(v[ec.name - 1] || '').trim(), String(v[ec.spec - 1] || '').trim(),
                     normPrice_(v[ec.list - 1]), normPrice_(v[ec.special - 1]), '', [],
@@ -1083,7 +1106,7 @@ function syncCatalog_(){
     return {ok: true, version: w.version, changed: w.changed, count: count, codes: ext.stat.codes, searchChunks: searchChunks,
             erp: ext.stat.erp, weekly: ext.stat.weekly || 0, posShopee: posRows,
             stockNames: ext.stat.stockNames || [], wsLoc: ext.stat.wsLoc, swLoc: ext.stat.swLoc, swLocTab: ext.stat.swLocTab || '',
-            swLocHead: ext.stat.swLocHead || null, erpHead: ext.stat.erpHead || null,
+            swLocHead: ext.stat.swLocHead || null, erpHead: ext.stat.erpHead || null, stockHeaderFrom: ext.stat.stockHeaderFrom || '',
             bytes: strs.reduce(function(a, s){ return a + s.length; }, 0), ms: Date.now() - t0};
   });
 }
