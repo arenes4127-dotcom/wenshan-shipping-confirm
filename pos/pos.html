@@ -648,17 +648,18 @@ async function loadCatalogLocal(){
     if(data && data.version){ catalog = buildCatalog(data); buildSearchIndex(); renderCatalogStatus(); }
   }catch(e){ /* 讀不到本機的就等下載 */ }
 }
+// 回傳 {ok, downloaded, count, error}：按鈕要知道結果（下載完成變綠、失敗變紅）
 async function checkCatalog(force){
-  if(catalogLoading) return;
+  if(catalogLoading) return {ok: false, busy: true, error: '已經在下載了'};
   catalogLoading = true;
   try{
     const info = await api('catalogInfo', {}, 30000);
-    if(!info || !info.ok || !info.version){ if(!catalog) renderCatalogStatus('後端還沒建立商品主檔（要在 Apps Script 執行 setupCatalog），先問後端查價'); return; }
+    if(!info || !info.ok || !info.version){ if(!catalog) renderCatalogStatus('後端還沒建立商品主檔（要在 Apps Script 執行 setupCatalog），先問後端查價'); return {ok: false, error: '後端還沒建立商品主檔'}; }
     // 版本一樣、而且這台的項數跟後端一樣才算是最新的。2026-12-17 有一台下載到寫到一半的主檔
     //（55,081／63,076 項），版本號卻一樣，不比對項數的話永遠不會再下載。
     // 這台剛填了收銀台金鑰、手上卻是沒有庫存儲位的那份：也要重新下載
     if(!force && catalog && catalog.version === info.version && (!info.count || catalog.count >= info.count) && !(settings.posKey && catalog.stockLocked)){
-      catalog.builtAt = info.builtAt; catalog.shopeeAt = info.shopeeAt; renderCatalogStatus(); return;
+      catalog.builtAt = info.builtAt; catalog.shopeeAt = info.shopeeAt; renderCatalogStatus(); return {ok: true, downloaded: false, count: catalog.count};
     }
     renderCatalogStatus('下載商品主檔中…（約 ' + money(info.count) + ' 項，第一次比較久）');
     const data = await api('catalog', {}, 300000);
@@ -668,15 +669,17 @@ async function checkCatalog(force){
     if(data.consistent === false || (info.count && fresh.count < info.count)){
       renderCatalogStatus('主檔剛好在更新，下載到的不完整（' + money(fresh.count) + '／' + money(info.count) + ' 項），30 秒後自動重抓');
       setTimeout(function(){ checkCatalog(true); }, 30000);
-      return;
+      return {ok: false, error: '主檔剛好在更新，30 秒後自動重抓'};
     }
     catalog = fresh;
     buildSearchIndex();
     try{ await idbPut('catalog', data); }catch(e){ /* 存不進本機就只在這次開著的時候用 */ }
     itemCache = {}; save(K.items, itemCache);
     renderCatalogStatus();
+    return {ok: true, downloaded: true, count: catalog.count};
   }catch(err){
     renderCatalogStatus(catalog ? '主檔更新失敗（' + err.message + '），先用這台上次下載的' : '主檔下載失敗（' + err.message + '），先問後端查價');
+    return {ok: false, error: err.message};
   }finally{ catalogLoading = false; }
 }
 // 跟後端 itemFromCatalog_／sellPrice_／pickShopee_ 同一套規則
@@ -1609,15 +1612,28 @@ $('btnSaveSet').addEventListener('click', function(){
   save(K.set, settings);
   $('setHint').textContent = '已儲存';
 });
+// 按鈕狀態：處理中（不能按）→ 完成變綠「✅ …」／失敗變紅「再按一次」（2026-12-18 使用者）
+function btnState(b, state, text){
+  if(!b.dataset.label) b.dataset.label = b.textContent;
+  b.classList.remove('ok', 'danger');
+  if(state === 'busy'){ b.disabled = true; b.textContent = text; return; }
+  b.disabled = false;
+  if(state === 'ok'){ b.classList.add('ok'); b.textContent = text; }
+  else if(state === 'err'){ b.classList.add('danger'); b.textContent = text; }
+  else b.textContent = b.dataset.label;
+}
+function hhmmNow(){ const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
 $('btnCatSync').addEventListener('click', async function(){
-  const b = this; b.disabled = true; renderCatalogStatus('後端同步主檔中…（約 1～2 分鐘，請不要關掉這一頁）');
+  const b = this; btnState(b, 'busy', '同步中…（約 1 分鐘）'); renderCatalogStatus('後端同步主檔中…（約 1～2 分鐘，請不要關掉這一頁）');
   try{
     const r = await api('syncCatalog', {}, 360000);
     if(!r || !r.ok) throw new Error((r && r.error) || '同步失敗');
+    btnState(b, 'busy', '同步完成，下載到這台中…');
+    const d = await checkCatalog(false);
+    if(!d.ok) throw new Error('同步好了，但下載到這台失敗：' + (d.error || ''));
+    btnState(b, 'ok', '✅ 已同步 ' + hhmmNow() + '（' + money(r.count) + ' 項）');
     toast('ok', '主檔同步完成', money(r.count) + ' 項，' + Math.round(r.ms / 1000) + ' 秒', 3000);
-    await checkCatalog(false);
-  }catch(err){ toast('err', '同步失敗', err.message, 3500); renderCatalogStatus(); }
-  finally{ b.disabled = false; }
+  }catch(err){ btnState(b, 'err', '同步失敗，再按一次'); toast('err', '同步失敗', err.message, 3500); renderCatalogStatus(); }
 });
 async function loadBackendInfo(){
   try{
@@ -1631,7 +1647,12 @@ async function loadBackendInfo(){
     $('beStatus').textContent = /版本太舊|unknown/.test(err.message) ? '後端還是舊版（沒有自動更新功能）：請照 README 貼一次最新的 Code.gs 並執行 setupAutoUpdate' : '讀不到後端資訊：' + err.message;
   }
 }
-$('btnCatReload').addEventListener('click', function(){ checkCatalog(true); });
+$('btnCatReload').addEventListener('click', async function(){
+  const b = this; btnState(b, 'busy', '下載中…');
+  const d = await checkCatalog(true);
+  if(d.ok) btnState(b, 'ok', '✅ 下載完成 ' + hhmmNow() + '（' + money(d.count) + ' 項）');
+  else btnState(b, 'err', '下載失敗，再按一次');
+});
 $('btnTestApi').addEventListener('click', async function(){
   $('setHint').textContent = '測試中…';
   try{
