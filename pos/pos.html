@@ -327,6 +327,19 @@
   <h2>結帳金額</h2>
   <div class="big" id="payTotal">NT$ 0</div>
   <div id="payDiff"></div>
+  <div class="field"><label>發票</label>
+    <div class="pays" id="payInv" style="grid-template-columns:repeat(3,1fr);">
+      <button type="button" data-inv="" class="on">不開手開</button><button type="button" data-inv="二聯">二聯</button><button type="button" data-inv="三聯">三聯</button>
+    </div>
+  </div>
+  <div id="payPhoneBox" style="display:none;">
+    <div class="invphone">
+      <div class="field" style="flex:1;min-width:180px;margin-top:8px;"><label>客人電話（開手開發票一定要填）</label>
+        <input id="payPhone" inputmode="tel" autocomplete="off"></div>
+      <button class="btn" type="button" id="payInvEx" style="margin-top:30px;">🧾 看填寫範例</button>
+    </div>
+    <div class="hint" id="payPhoneMsg" style="margin-top:2px;"></div>
+  </div>
   <div class="field"><label>備註（可空白）</label><input id="payNote"></div>
   <p class="hint">實際收款、開發票請在 COSMOS 完成。按「完成」只會存一份計算紀錄，並清空購物清單。</p>
   <div class="acts"><button class="btn" type="button" id="payCancel">返回</button>
@@ -988,22 +1001,54 @@ function openPay(){
       }).join('') + '</div>'
     : '<p class="hint" style="text-align:center;">所有品項的價格跟 COSMOS 一樣，不用改價</p>';
   if(c.disc) $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">另有整單折扣 −' + money(c.disc) + '</p>';
-  if(cart.invoice) $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">🧾 手開' + esc(cart.invoice.kind) + '，客人電話 ' + esc(cart.invoice.phone) + '</p>';
   const cd = cosmosDiffHtml(c.total);
   if(cd.cls) $('payDiff').innerHTML += '<div class="cdiff ' + cd.cls + '" style="margin-bottom:8px;">' + cd.html + '</div>';
   else $('payDiff').innerHTML += '<p class="hint" style="text-align:center;">還沒填鼎新 POS 合計（可以空白）</p>';
   $('payNote').value = '';
+  // 發票：之前在填寫範例記過就帶入，不然預設「不開手開」
+  payInvKind = cart.invoice ? cart.invoice.kind : '';
+  $('payPhone').value = cart.invoice ? cart.invoice.phone : '';
+  renderPayInvoice();
   $('payMask').classList.add('show');
 }
+// ---- 結帳時選發票：不開手開／二聯／三聯；選了二聯三聯就要填客人電話，填好按 Enter 直接完成 ----
+let payInvKind = '';
+function payInvoiceOk(){ return !payInvKind || phoneOk($('payPhone').value); }
+function renderPayInvoice(){
+  Array.prototype.forEach.call($('payInv').children, function(b){ b.classList.toggle('on', b.getAttribute('data-inv') === payInvKind); });
+  $('payPhoneBox').style.display = payInvKind ? '' : 'none';
+  const v = $('payPhone').value.trim();
+  const msg = $('payPhoneMsg');
+  if(!payInvKind) msg.innerHTML = '';
+  else if(!v) msg.innerHTML = '<span style="color:var(--danger);">請填客人電話</span>';
+  else if(!phoneOk(v)) msg.innerHTML = '<span style="color:var(--danger);">電話格式不對（手機 09 開頭 10 碼，市話含區碼）</span>';
+  else msg.innerHTML = '✅ 手開' + esc(payInvKind) + '，按「完成」或 Enter 一起存';
+  $('payOk').disabled = !payInvoiceOk();
+}
+$('payInv').addEventListener('click', function(e){
+  const b = e.target.closest('button[data-inv]');
+  if(!b) return;
+  payInvKind = b.getAttribute('data-inv');
+  renderPayInvoice();
+  if(payInvKind) setTimeout(function(){ $('payPhone').focus(); }, 30);
+});
+$('payPhone').addEventListener('input', renderPayInvoice);
+$('payPhone').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); if(payInvoiceOk()) $('payOk').click(); } });
+$('payInvEx').addEventListener('click', function(){
+  invKind = payInvKind === '三聯' ? 'three' : 'two';
+  if(phoneOk($('payPhone').value)){ cart.invoice = {kind: payInvKind, phone: $('payPhone').value.trim()}; save(K.cart, cart); }
+  openInvoice(invoiceSource());
+});
 $('btnPay').addEventListener('click', openPay);
 $('payNote').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('payOk').click(); });
 $('payCancel').addEventListener('click', function(){ $('payMask').classList.remove('show'); focusScan(); });
 $('payOk').addEventListener('click', function(){
+  if(!payInvoiceOk()){ renderPayInvoice(); $('payPhone').focus(); return; }
   const c = calc();
   const sale = {
     receiptNo: newReceiptNo(), cashier: settings.cashier, device: settings.device || settings.devId,
     discount: c.disc, note: $('payNote').value.trim(), cosmosTotal: cosmosValue() === null ? '' : cosmosValue(),
-    invoiceKind: cart.invoice ? cart.invoice.kind : '', customerPhone: cart.invoice ? cart.invoice.phone : '',
+    invoiceKind: payInvKind, customerPhone: payInvKind ? $('payPhone').value.trim() : '',
     items: cart.lines.map(function(l){ return {sku: l.sku, name: l.name, spec: l.spec, qty: l.qty,
       priceSource: l.priceSource, shopeePrice: l.shopeePrice, erpPrice: l.erpPrice, unitPrice: l.unitPrice, edited: !!l.edited}; }),
     // 以下只給本機明細用，後端會自己重算
@@ -1303,7 +1348,13 @@ $('btnInvoice').addEventListener('click', function(){ openInvoice(invoiceSource(
 $('invSave').addEventListener('click', saveInvoiceRec);
 $('invPhone').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); saveInvoiceRec(); } });
 $('invKind').addEventListener('click', function(e){ const k = e.target.getAttribute('data-k'); if(k){ invKind = k; renderInvoice(); } });
-$('invClose').addEventListener('click', function(){ $('invMask').classList.remove('show'); focusScan(); });
+$('invClose').addEventListener('click', function(){ $('invMask').classList.remove('show'); syncPayFromCartInvoice(); focusScan(); });
+// 從結帳金額視窗打開填寫範例、在範例裡改了發票種類或電話：關掉範例回到結帳時同步回來
+function syncPayFromCartInvoice(){
+  if(!$('payMask').classList.contains('show') || !cart.invoice) return;
+  payInvKind = cart.invoice.kind; $('payPhone').value = cart.invoice.phone;
+  renderPayInvoice();
+}
 $('invPrint').addEventListener('click', function(){
   document.documentElement.style.setProperty('--paper', 'A4');
   $('printArea').innerHTML = invoiceHtml();
@@ -1728,7 +1779,7 @@ document.addEventListener('keydown', function(e){
   if(e.key !== 'Escape') return;
   // 只關最上層那一個：從明細打開發票範例時，Esc 關掉範例、明細還在
   const top = ['imgMask', 'invMask', 'staffMask'].find(function(id){ return $(id).classList.contains('show'); });
-  if(top){ $(top).classList.remove('show'); if($('rcptMask').classList.contains('show') || $('payMask').classList.contains('show')) return; }
+  if(top){ $(top).classList.remove('show'); if(top === 'invMask') syncPayFromCartInvoice(); if($('rcptMask').classList.contains('show') || $('payMask').classList.contains('show')) return; }
   else ['payMask', 'discMask', 'rcptMask'].forEach(function(id){ $(id).classList.remove('show'); });
   focusScan();
 });
