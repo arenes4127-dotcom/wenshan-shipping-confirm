@@ -102,7 +102,7 @@
   .tl .sb{font-size:13px;color:var(--muted);overflow-wrap:anywhere;}
   .tl .h .nm{overflow-wrap:anywhere;}
   .sheet{overflow-x:hidden;}
-  /* 各倉調撥總表（給運送人員）*/
+  /* 各倉調撥總表（給驗收人員）*/
   #sumMask{position:fixed;inset:0;background:#fff;display:none;z-index:58;flex-direction:column;}
   #sumMask.show{display:flex;}
   .sm-top{display:flex;gap:8px;align-items:center;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--line);}
@@ -229,7 +229,7 @@
   <div class="hint">貼出去的內容：</div>
   <pre class="preview" id="tfPreview"></pre>
   <div class="row">
-    <button class="btn" id="tfSum" type="button" style="flex:1 1 100%;background:var(--brand);color:#fff;">🚚 各倉調撥總表（給運送人員看）</button>
+    <button class="btn" id="tfSum" type="button" style="flex:1 1 100%;background:var(--brand);color:#fff;">📋 各倉調撥總表（給驗收人員）</button>
     <button class="btn pri" id="tfScan" type="button" style="flex:1 1 100%;">📟 逐項顯示條碼（給鼎新 POS 掃入調撥單）</button>
     <button class="btn ok" id="tfCopy" type="button" style="flex:2;">📋 複製調撥單</button>
     <button class="btn pri" id="tfShare" type="button" style="flex:1;display:none;">分享</button>
@@ -238,7 +238,7 @@
 </div></div>
 
 <div id="sumMask">
-  <div class="sm-top"><b>🚚 各倉調撥總表</b><span class="sp"></span><button class="x" id="smClose" type="button">×</button></div>
+  <div class="sm-top"><b>📋 各倉調撥總表（驗收）</b><span class="sp"></span><button class="x" id="smClose" type="button">×</button></div>
   <div class="sm-body" id="smBody"></div>
   <div class="sm-nav"><button class="btn" id="smPrint" type="button">🖨 列印</button><button class="btn ok" id="smCopy" type="button">📋 複製</button></div>
 </div>
@@ -586,7 +586,7 @@ function addTransfer(){
 }
 function renderFab(){ $('fabN').textContent = transfer.length; $('fab').style.display = transfer.length ? '' : 'none'; }
 // 依調出倉分組：每一倉自己從 1 開始編號、有自己的件數小計（2026-12-18 使用者）。
-// 倉的順序照加入的先後，「未選調出倉」放最後；同一倉裡照儲位排，運送人員照順序撿貨比較順。
+// 倉的順序照加入的先後，「未選調出倉」放最後；同一倉裡照儲位排，驗收人員照順序點貨比較順。
 const UNDECIDED = '（未選調出倉）';
 function transferGroups(){
   const order = [], by = {};
@@ -621,7 +621,7 @@ function transferText(){
   const note = $('tfNote').value.trim(); if(note) L.push('備註：' + note);
   return L.join('\n');
 }
-// 各倉調撥總表：給運送人員看／列印，一倉一區塊，點左邊方框打勾＝已取貨（存在這台）
+// 各倉調撥總表：給驗收人員看／列印，一倉一區塊，點左邊方框打勾＝已驗收（存在這台）。2026-12-18 使用者：改成給驗收人員
 function renderSummary(){
   const gs = transferGroups();
   let pcs = 0; gs.forEach(function(g){ pcs += g.pcs; });
@@ -633,7 +633,7 @@ function renderSummary(){
     gs.map(function(g){
       const got = g.items.filter(function(t){ return t.got; }).length;
       return '<div class="sm-wh"><h3 class="' + (g.from === UNDECIDED ? 'undecided' : '') + '"><span>' + esc(g.from === UNDECIDED ? '調出倉未定（請幫忙找貨）' : g.from) + '</span>' +
-        '<span>' + g.items.length + ' 項 ' + g.pcs + ' 件' + (got ? '・已取 ' + got : '') + '</span></h3><table>' +
+        '<span>' + g.items.length + ' 項 ' + g.pcs + ' 件' + (got ? '・已驗收 ' + got : '') + '</span></h3><table>' +
         g.items.map(function(t, i){
           const loc = locText(t);
           return '<tr class="' + (t.got ? 'got' : '') + '"><td class="ck" data-got="' + t.idx + '">' + (t.got ? '☑' : '☐') + '</td><td class="no">' + (i + 1) + '.</td>' +
