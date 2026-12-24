@@ -2020,7 +2020,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-24.51';
+const FRONTEND_VERSION = '2026-12-24.52';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -11051,6 +11051,9 @@ async function scanPickOrder(code){
       errorBeep();
       if(o && o.status === 'shipped') flash('err', '此訂單已出貨', `「${code}」已經出貨了`, 1800);
       else if(o && isManuallyClosed(o)) flash('err', '此訂單已人工結案', `「${code}」已結案：${String(o.manualClose).trim()}`, 2200);
+      // 2026/12/24 現場：261223NCF1FWG3 被包貨的人在出貨掃描頁認領了（掃描中），揀貨頁掃它卻說「找不到此訂單」，
+      // 還附註「山物出的單不會匯入」——完全誤導。揀貨清單只收待出貨的單，掃描中的照舊不給開，但要講清楚是誰在處理。
+      else if(o && o.status === 'scanning') flash('err', '此訂單正在包貨掃描中', pickScanningMsg_(o), 4000);
       else flash('err', '找不到此訂單',
         `「${code}」不在待出貨清單中` + (code.length < 3 ? '（模糊查詢至少打 3 碼）' : '（山物出的單不由文山出，不會匯入）'), 2200);
       return;
@@ -11066,6 +11069,17 @@ async function scanPickOrder(code){
 }
 wireScanInput(document.getElementById('pickOrderInput'), scanPickOrder);
 // 訂單號模糊查：先比「結尾」（打後 4 碼），沒有才比「包含」。不分大小寫。
+// 「掃描中」的單：誰、幾點在出貨掃描頁認領的，怎麼放回來（後端認領逾時 30 分鐘自動放回待出貨，見 STALE_CLAIM_MINUTES）
+function pickScanningMsg_(o){
+  const sid = String(o.claimedBy || '');
+  const s = staff.find(function(x){ return x.id === sid; });
+  const who = s ? (s.name + '（' + sid + '）') : (sid || '有人');
+  let when = '';
+  const d = o.claimedAt ? new Date(o.claimedAt) : null;
+  if(d && !isNaN(d.getTime())) when = ' ' + d.toLocaleTimeString('zh-TW', {hour: '2-digit', minute: '2-digit', hour12: false});
+  return '「' + o.orderNo + '」' + who + when + ' 在出貨掃描頁開始包這張了，揀貨頁先不能開。'
+    + '請對方完成出貨，或在出貨掃描頁按返回放掉；沒有動作 30 分鐘後會自動放回待出貨。';
+}
 function pickFindOrders_(code){
   const q = String(code || '').trim().toUpperCase();
   if(q.length < 3) return [];

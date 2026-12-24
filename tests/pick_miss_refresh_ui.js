@@ -12,7 +12,7 @@ const _srv = http.createServer((q, r) => {
 
 (async () => {
   const b = await chromium.launch();
-  const ctx = await b.newContext({viewport: {width: 412, height: 900}});
+  const ctx = await b.newContext({viewport: {width: 412, height: 900}, timezoneId: 'Asia/Taipei'});
   await ctx.route(/script\.google\.com|script\.googleusercontent\.com|docs\.google\.com|shopeesz/, r => r.abort());
   const pg = await ctx.newPage();
   const errs = [];
@@ -72,6 +72,22 @@ const _srv = http.createServer((q, r) => {
   r = await scan('C0001');
   ck('不打開、不打後端', r.cur === '' && r.gets === 0, r);
   ck('訊息寫出結案原因', /人工結案/.test(await flashText()) && /取消訂單/.test(await flashText()), await flashText());
+
+  console.log('\n【包貨的人已經在出貨掃描頁認領（掃描中）：講清楚誰在處理，不說找不到】');
+  await pg.evaluate(() => {
+    pickCurrentOrder = ''; renderPickList();
+    staff = [{id: 'S03', name: '陳'}, {id: 'S06', name: '郭'}];
+    window.rawApiGet = async () => { SRV.gets++; return {ok: true, orders: JSON.parse(JSON.stringify(SRV.orders)), staff: [{id: 'S03', name: '陳'}, {id: 'S06', name: '郭'}], version: '2026-12-08.231'}; };
+    const o = {orderNo: '261223NCF1FWG3', status: 'scanning', claimedBy: 'S06', claimedAt: '2026-12-24T06:29:50.929Z',
+      store: '青森', shipMethod: '蝦皮店到店', routingStatus: '文山', items: [{sku: '2076212T15012DS', baseName: '襪', qty: 1}]};
+    SRV.orders[o.orderNo] = o; orders[o.orderNo] = JSON.parse(JSON.stringify(o));
+  });
+  r = await scan('261223NCF1FWG3');
+  const ft = await flashText();
+  ck('不打開這張（掃描中不能揀）', r.cur === '', r);
+  ck('不說「找不到此訂單」、也不提山物出', !/找不到/.test(ft) && !/山物出/.test(ft), ft);
+  ck('講出正在包貨掃描、是誰、幾點認領（台北時間 14:29）', /正在包貨掃描/.test(ft) && /郭（S06）/.test(ft) && /14:29/.test(ft), ft);
+  ck('講出怎麼放回來（返回放掉、30 分鐘自動放回）', /返回/.test(ft) && /30 分鐘/.test(ft), ft);
 
   ck('沒有頁面錯誤', errs.length === 0, errs);
   await b.close(); _srv.close();
