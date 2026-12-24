@@ -2020,7 +2020,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-10.50';
+const FRONTEND_VERSION = '2026-12-24.51';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -2471,8 +2471,33 @@ function normalizeDateField(v){
   return `${get('year')}/${get('month')}/${get('day')}`;
 }
 
+// 同時只讓一個刷新在路上（2026-12-24）。
+// 現場截圖：一分鐘內 6 次刷新同時在跑、每次 10～35 秒——切一次「首頁／訂單資料／揀貨」分頁就發一次，
+// 不管上一次回來了沒。每一次都是後端整張讀訂單表，幾台一起疊上去，後端更慢、揀貨送出也跟著排隊。
+// 改成同一時間只有一個在路上：
+//   share=true（背景輪詢、切分頁、開啟時）：路上已經有一個就搭同一班。
+//   其他（寫完要拉權威資料、本機查無補抓、按重新整理）：只搭「這次呼叫之後才發出」的那班，
+//     路上那個是之前發的（可能還沒包含剛剛寫進去的東西）就等它回來，再發新的。
+//   路上的是 lean、這次要連出貨紀錄：不能搭，等它回來再發。
+// 要看錯誤訊息的（silent=false，設定頁存檔）照舊自己發。
+let _refreshInflight = null;
+let _lastRefreshOkAt = 0;
+async function refreshFromBackend(silent, lean, share){
+  if(!silent || !hasBackend()) return refreshFromBackendNow_(silent, lean);
+  const callAt = Date.now();
+  for(;;){
+    const cur = _refreshInflight;
+    if(!cur) break;
+    if((share || cur.startedAt >= callAt) && (lean || !cur.lean)) return cur.p;
+    await cur.p.catch(function(){ return false; });
+  }
+  const rec = {lean: !!lean, startedAt: Date.now()};
+  rec.p = refreshFromBackendNow_(silent, lean).finally(function(){ if(_refreshInflight === rec) _refreshInflight = null; });
+  _refreshInflight = rec;
+  return rec.p;
+}
 // lean=true：只更新訂單，不抓出貨紀錄。每 20 秒的背景輪詢用這個。
-async function refreshFromBackend(silent, lean){
+async function refreshFromBackendNow_(silent, lean){
   if(!hasBackend()) { setConnStatus('', '單機模式'); return; }
   const _t0 = (performance && performance.now ? performance.now() : Date.now());
   try{
@@ -2503,6 +2528,7 @@ async function refreshFromBackend(silent, lean){
     // 記一筆：背景刷新如果跟掃描重疊，它就是那幾秒的來源。
     // 網路段（含後端 getState 執行時間與下載）跟本機段（JSON處理＋寫快取）分開記，
     // 才看得出該往後端調還是往前端調。
+    _lastRefreshOkAt = Date.now();
     recordRefreshPerf_(Math.round(_tNet - _t0),
                        Math.round((performance && performance.now ? performance.now() : Date.now()) - _tNet),
                        Object.keys(orders).length);
@@ -2540,7 +2566,7 @@ async function gotoView(name){
   // 離開掃描頁 → 立刻補一次刷新（掃描期間輪詢是停的，資料可能已經舊了）
   const prev = document.querySelector('.view.active');
   if(prev && prev.id === 'view-scan' && name !== 'scan' && hasBackend()){
-    refreshFromBackend(true).then(ok=>{ if(ok) renderDataViews(); });
+    refreshFromBackend(true, false, true).then(ok=>{ if(ok) renderDataViews(); });
   }
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
   document.getElementById('view-'+name).classList.add('active');
@@ -2575,7 +2601,7 @@ async function gotoView(name){
     renderLog();   // 先畫本機既有的，不要讓畫面空著等網路
     // 背景輪詢改成 lean（不抓出貨紀錄）之後，這一頁的資料只會在這裡更新。
     // 進來時補抓一次完整的，看到的才是最新的。
-    if(hasBackend()) refreshFromBackend(true).then(ok=>{ if(ok) renderLog(); });
+    if(hasBackend()) refreshFromBackend(true, false, true).then(ok=>{ if(ok) renderLog(); });
   }
   if(name==='count'){
     renderCountStaffSelect();
@@ -2586,10 +2612,11 @@ async function gotoView(name){
   }
   if(name==='settings') renderSettings();
   if(name==='scan') setTimeout(()=>inputOrder && inputOrder.focus(), 30);
-  if((name==='home' || name==='orders' || name==='pick') && hasBackend() && !current){
+  // 10 秒內剛刷新過就不再抓：來回切分頁時本機那份已經夠新，20 秒輪詢會再補
+  if((name==='home' || name==='orders' || name==='pick') && hasBackend() && !current && Date.now() - _lastRefreshOkAt > 10000){
     // 不含 log：那一頁上面已經自己補抓完整資料了，不要重複抓一次。
     // 這裡走 lean，切頁反應才不用等出貨紀錄一起搬過來。
-    const ok = await refreshFromBackend(true, true);
+    const ok = await refreshFromBackend(true, true, true);
     if(ok){ renderPending(); renderHome(); }
   }
 }
@@ -11101,7 +11128,7 @@ renderStaffList();
 renderStaffSelects();
 
 if(hasBackend()){
-  refreshFromBackend(true).then(ok=>{
+  refreshFromBackend(true, false, true).then(ok=>{
     if(ok){ renderPending(); renderLog(); renderHome(); renderStaffList(); renderStaffSelects(); }
   });
 } else {
@@ -11147,7 +11174,7 @@ document.addEventListener('visibilitychange', function(){
   if(document.hidden) return;
   if(!hasBackend() || isScanStationActive_() || pollInFlight) return;
   pollInFlight = true;
-  refreshFromBackend(true, true).then(function(ok){
+  refreshFromBackend(true, true, true).then(function(ok){
     if(ok) renderDataViews();
   }).finally(function(){ pollInFlight = false; });
 });
@@ -11158,7 +11185,7 @@ setInterval(()=>{
   if(pollInFlight) return;
   if(document.hidden) return;   // 背景分頁不輪詢，回到前景會馬上補一次
   pollInFlight = true;
-  refreshFromBackend(true, true).then(ok=>{   // 第二個 true = lean，不抓出貨紀錄
+  refreshFromBackend(true, true, true).then(ok=>{   // 第二個 true = lean，不抓出貨紀錄；第三個＝可以搭別人的班
     if(!ok) return;
     renderDataViews();   // 跟其他呼叫點統一；原本這裡 renderHome() 重複寫了兩次
   }).finally(()=>{ pollInFlight = false; });

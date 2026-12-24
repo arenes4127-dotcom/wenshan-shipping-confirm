@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-16.253';
+const BACKEND_VERSION = '2026-12-24.254';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -154,7 +154,9 @@ const NO_LOCK_ACTIONS = {
   shopeeImport: 1,   // 不拿全域鎖：自己用「進行中」標記（見 shopeeImportLocked_）
   // 改儲位只寫文山地圖（另一個檔）＋自己的異動紀錄，改拿文山地圖專用鎖（locWithLock_），不佔全域寫入鎖。
   // 2026-12-14～16：改儲位每次佔全域鎖 12～52 秒，揀貨、認領、出貨、調撥掃描在後面排隊 → 「系統忙碌」、連線失敗。
-  changeLocation: 1, changeLocationBatch: 1
+  changeLocation: 1, changeLocationBatch: 1,
+  // 連線失敗回報只排隊（見 logQueuePush_），不寫試算表。12/24 它在全域鎖裡排隊、一次佔 4～24 秒。
+  logNetFailures: 1
 };
 
 // ---------------- 寫入鎖 ----------------
@@ -1629,6 +1631,7 @@ function avg_(arr){
 // 儀表板只有「現在」的樣子，而這些要的是「今天整天發生了什麼」，
 // 而且出貨紀錄20:00就會被清空，錯過這個時間點就再也算不出來。
 function computeDailyKpi_(){
+  logQueueFlushScheduled_();   // 還在佇列裡的揀貨紀錄先寫進去，今天的統計才算得到
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const tz = ss.getSpreadsheetTimeZone();
   const today = Utilities.formatDate(new Date(), tz, 'yyyy/MM/dd');
@@ -2154,6 +2157,7 @@ function backupIncrementalSheetInto_(backupSs, sheetName, header){
 }
 
 function backupAuditSheets_(backupSs){
+  logQueueFlushScheduled_();   // 佇列裡的先寫進分頁再備份
   const results = {};
   [['人員', SHEET_STAFF, STAFF_HEADER],
    ['調撥單', SHEET_TRANSFER, TRANSFER_HEADER],
@@ -3408,9 +3412,6 @@ function appendSysLog_(event, orderNo, claimedBy, detail){
 // 整批一次寫入，不要每筆都各自 getRange 一次（那樣20筆就要來回20次，很慢）。
 function logNetFailures(entries){
   if(!entries.length) return {ok:true, 收到:0};
-  const sh = getSheet(SHEET_SYSLOG, SYSLOG_HEADER);
-  const startRow = sh.getLastRow() + 1;
-  sh.getRange(startRow, colOf(SYSLOG_HEADER,'logTime'), entries.length, 1).setNumberFormat('@');
   const rows = entries.map(e=>{
     const rowObj = {
       logTime: String(e.time||''),
@@ -3421,8 +3422,16 @@ function logNetFailures(entries){
     };
     return SYSLOG_HEADER.map(h=>rowObj[h]);
   });
-  sh.getRange(startRow, 1, rows.length, SYSLOG_HEADER.length).setValues(rows);
+  // 不拿全域鎖：先排隊，排程在鎖裡一次寫。排不進去（很少見）才當場拿鎖寫。
+  if(!logQueuePush_('net', rows)) withScriptLock_('logNetFailures', function(){ sysLogWriteRows_(rows); });
   return {ok:true, 收到: rows.length};
+}
+function sysLogWriteRows_(rows){
+  if(!rows.length) return;
+  const sh = getSheet(SHEET_SYSLOG, SYSLOG_HEADER);
+  const startRow = sh.getLastRow() + 1;
+  sh.getRange(startRow, colOf(SYSLOG_HEADER,'logTime'), rows.length, 1).setNumberFormat('@');
+  sh.getRange(startRow, 1, rows.length, SYSLOG_HEADER.length).setValues(rows);
 }
 
 // ---------------- 揀貨：批次記錄「已揀 / 取消揀」 ----------------
@@ -3498,12 +3507,8 @@ function markPickedBatch(ops){
   });
 
   const _tWrite = Date.now() - _tW0, _tL0 = Date.now();
-  if(logRows.length){
-    const logSh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
-    // 一件一列、各是一個事件：新的在最上面時，這一批裡最後揀的那件也要排最上面
-    const vals = logRows.map(o=> PICKLOG_HEADER.map(h=> o[h]));
-    logWriteRows_(logSh, logNewestTop_() ? vals.reverse() : vals, [colOf(PICKLOG_HEADER,'logTime')]);
-  }
+  // 揀貨紀錄先排隊，5 分鐘排程一次寫進分頁（見 pickLogAppend_）。12/24 早上這一步每次 4～19 秒。
+  if(logRows.length) pickLogAppend_(logRows.map(o=> PICKLOG_HEADER.map(h=> o[h])));
   // 慢的時候「鎖佔用過久」那一筆會帶上這段，下次看得出卡在哪（12/14 有一次佔了 100 秒，看不出是哪一段）
   _lockNote_ = '找單 ' + _tFind + 'ms（' + Object.keys(byOrderNo).length + ' 張）／寫訂單 ' + _tWrite + 'ms／寫揀貨紀錄 '
     + (Date.now() - _tL0) + 'ms（' + logRows.length + ' 筆，其餘是最後送出的時間）';
@@ -3816,6 +3821,7 @@ function legacyPickSyncScheduled_(){
   logNewestTopScheduled_();
   shopeeRemoveOldTabsOnce_();   // 舊的蝦皮貼上分頁刪一次（做過就直接回）
   locRecentFlushScheduled_();   // 「最近儲位異動」佇列寫進文山地圖
+  logQueueFlushScheduled_();    // 揀貨紀錄、連線失敗的佇列寫進分頁
   transferStageEnsureCheckbox_(null);   // 調撥單匯入的「確認匯入」勾選框不見了就補回來
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
   const h = Number(Utilities.formatDate(new Date(), tz, 'H'));
@@ -8878,8 +8884,22 @@ function buildPickDifference_(d){
 const PICKLOG_TEXTFINDER_MIN_ROWS = 5000;
 function countPickEvents_(orderNo){
   const want = String(orderNo||'').trim();
-  let cancel = 0, miss = 0;
   if(!want) return {cancelCount: 0, scanMiss: 0};
+  const r = countPickEventsInSheet_(want);
+  // 還在佇列、沒寫進分頁的也要算（揀貨紀錄 5 分鐘才寫一次）
+  try{
+    const oi = PICKLOG_HEADER.indexOf('orderNo'), ai = PICKLOG_HEADER.indexOf('action');
+    logQueueRead_('pick').rows.forEach(function(v){
+      if(String(v[oi] == null ? '' : v[oi]).trim() !== want) return;
+      const a = String(v[ai] || '');
+      if(a === '取消揀貨') r.cancelCount++;
+      else if(a === '掃描不符') r.scanMiss++;
+    });
+  }catch(err){}
+  return r;
+}
+function countPickEventsInSheet_(want){
+  let cancel = 0, miss = 0;
   const sh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
   const last = sh.getLastRow();
   if(last < 2) return {cancelCount: 0, scanMiss: 0};
@@ -8945,7 +8965,6 @@ function markPickDone(body){
   }
 
   // 揀貨紀錄留一筆，跟逐件的紀錄放同一張表，事後看得出整張單的完整過程
-  const logSh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
   const counts = countPickEvents_(orderNo);
   const detail = {
     unpicked: Number((body && body.unpicked) || 0),
@@ -8962,7 +8981,7 @@ function markPickDone(body){
     result: undo ? '' : classifyPickResult_(detail),
     differenceDetails: undo ? '' : buildPickDifference_(detail)
   };
-  logWriteRows_(logSh, [PICKLOG_HEADER.map(function(h){ return o[h]; })]);
+  pickLogAppend_([PICKLOG_HEADER.map(function(h){ return o[h]; })]);
   return {ok:true, orderNo: orderNo, pickDoneAt: time, pickDoneBy: who, holdCleared: holdCleared,
           揀貨結果: o.result, 差異明細: o.differenceDetails};
 }
@@ -8989,14 +9008,13 @@ function setPickHold(body){
   else delete picked[PICK_HOLD_KEY];
   sh.getRange(row._row, colOf(ORDERS_HEADER, 'pickedJson')).setValue(JSON.stringify(picked));
 
-  const logSh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
   const o = {
     logTime: time, orderNo: orderNo, sku: '', baseName: '（整張訂單）', location: '', qty: '',
     pickerId: String((body && body.pickerId) || ''), pickerName: String((body && body.pickerName) || ''),
     action: hold ? '緩揀' : '取消緩揀', kind: '整單', result: '',
     differenceDetails: hold ? reason : ''
   };
-  logWriteRows_(logSh, [PICKLOG_HEADER.map(function(h){ return o[h]; })]);
+  pickLogAppend_([PICKLOG_HEADER.map(function(h){ return o[h]; })]);
   return {ok:true, orderNo: orderNo, pickHold: hold ? picked[PICK_HOLD_KEY] : null};
 }
 
@@ -9006,7 +9024,6 @@ function setPickHold(body){
 function logPickScanMiss(body){
   const code = String((body && body.code) || '').trim();
   if(!code) return {ok:false, error:'missing code'};
-  const sh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
   const o = {
     logTime: String((body && body.time) || '') || nowStamp_(),
     orderNo: String((body && body.orderNo) || ''), sku: code,
@@ -9015,7 +9032,7 @@ function logPickScanMiss(body){
     pickerName: String((body && body.pickerName) || ''),
     action: '掃描不符', kind: '', result: '', differenceDetails: ''
   };
-  logWriteRows_(sh, [PICKLOG_HEADER.map(function(h){ return o[h]; })]);
+  pickLogAppend_([PICKLOG_HEADER.map(function(h){ return o[h]; })]);
   return {ok:true};
 }
 
@@ -9754,6 +9771,97 @@ function logWriteRows_(sh, rows, textCols){
   (textCols || []).forEach(function(c){ sh.getRange(start, c, n, 1).setNumberFormat('@'); });
   sh.getRange(start, 1, n, w).setValues(rows);
   return start;
+}
+
+// ---------------- 紀錄先排隊、排程一次寫（2026-12-24） ----------------
+// 12/24 早上 10:01～10:26：每一次「揀貨送出」「揀貨完成」都在全域鎖裡佔 8～33 秒，
+// 分段計時顯示大部分花在「寫揀貨紀錄」：1～12 筆要 4～19 秒（12/17～12/21 同樣的事約 1 秒）。
+// 揀貨紀錄 8,300 多列、每次插在第 2 列要整張往下推，儀表板「本日揀貨品質」又是整欄公式，
+// 寫一次就要重算一次。大家在鎖後面排隊 15～24 秒 → 前端「系統忙線」。
+// 揀貨紀錄是事後查帳用的，現場畫面不讀它（已揀狀態在訂單表），晚幾分鐘出現沒關係。
+// 所以：請求只把列丟進佇列，5 分鐘一次的排程一次寫完（一次插入，不是每批插一次）。
+// 佇列放 Script Properties（不會被清掉；快取可能被系統提早清掉，查帳用的紀錄不能掉）。
+// 每批用一個不重複的 key，不用讀-改-寫，所以不用鎖。一格上限 9KB，大批次切開。
+const LOGQ_PREFIX = 'logq_';
+let _logqSeq_ = 0;
+let _logqRun_ = '';   // 這次執行固定一個：同一毫秒排進去的幾批，靠後面的序號維持先後
+function logQueuePush_(kind, rows){
+  if(!rows || !rows.length) return true;
+  try{
+    const chunks = [];
+    let cur = [], size = 2;
+    rows.forEach(function(r){
+      const s = JSON.stringify(r).length + 1;
+      if(cur.length && size + s > 8000){ chunks.push(cur); cur = []; size = 2; }
+      cur.push(r); size += s;
+    });
+    if(cur.length) chunks.push(cur);
+    const stamp = String(Date.now());
+    if(!_logqRun_) _logqRun_ = Math.random().toString(36).slice(2, 8);
+    const rnd = _logqRun_;
+    const obj = {};
+    chunks.forEach(function(c){
+      obj[LOGQ_PREFIX + kind + '_' + stamp + '_' + rnd + '_' + ('00000' + (++_logqSeq_)).slice(-5)] = JSON.stringify(c);
+    });
+    PropertiesService.getScriptProperties().setProperties(obj);
+    return true;
+  }catch(err){ return false; }
+}
+// 照排進去的先後（key 開頭是毫秒時間）讀回來
+function logQueueRead_(kind, all){
+  all = all || PropertiesService.getScriptProperties().getProperties();
+  const pre = LOGQ_PREFIX + kind + '_';
+  const keys = Object.keys(all).filter(function(k){ return k.indexOf(pre) === 0; }).sort();
+  const rows = [];
+  keys.forEach(function(k){ try{ Array.prototype.push.apply(rows, JSON.parse(all[k])); }catch(e){} });
+  return {keys: keys, rows: rows};
+}
+// 揀貨紀錄：vals 照事件先後（舊→新），每列照 PICKLOG_HEADER。排不進佇列才當場寫（呼叫端都在寫入鎖裡）。
+function pickLogAppend_(vals){
+  if(!vals || !vals.length) return;
+  if(logQueuePush_('pick', vals)) return;
+  pickLogWriteRows_(vals);
+}
+function pickLogWriteRows_(vals){
+  const clean = vals.map(function(v){
+    return PICKLOG_HEADER.map(function(h, i){ return (v[i] === undefined || v[i] === null) ? '' : v[i]; });
+  });
+  // 新的在最上面時，最後發生的那筆要排最上面
+  logWriteRows_(getSheet(SHEET_PICKLOG, PICKLOG_HEADER), logNewestTop_() ? clean.reverse() : clean,
+                [colOf(PICKLOG_HEADER, 'logTime')]);
+}
+// 佇列寫進分頁。先把拿到的 key 刪掉（別的執行就不會重複寫），寫失敗再放回佇列。
+// 揀貨紀錄只有這裡會寫（請求都改排隊），不用跟揀貨出貨搶全域鎖；系統紀錄別的地方也在寫，要在鎖裡。
+function logQueueFlush_(){
+  const cache = CacheService.getScriptCache();
+  if(cache.get('logqFlushBusyV1')) return {busy: true};
+  cache.put('logqFlushBusyV1', '1', 300);
+  const out = {pick: 0, net: 0};
+  try{
+    const props = PropertiesService.getScriptProperties();
+    const all = props.getProperties();
+    const take = function(kind){
+      const q = logQueueRead_(kind, all);
+      q.keys.forEach(function(k){ try{ props.deleteProperty(k); }catch(e){} });
+      return q.rows;
+    };
+    const pick = take('pick');
+    if(pick.length){
+      try{ pickLogWriteRows_(pick); out.pick = pick.length; }
+      catch(err){ logQueuePush_('pick', pick); throw err; }
+    }
+    const net = take('net');
+    if(net.length){
+      try{ withScriptLock_('logQueueFlush_', function(){ sysLogWriteRows_(net); }, 20000); out.net = net.length; }
+      catch(err){ logQueuePush_('net', net); throw err; }
+    }
+  } finally {
+    cache.remove('logqFlushBusyV1');
+  }
+  return out;
+}
+function logQueueFlushScheduled_(){
+  try{ logQueueFlush_(); }catch(err){ /* 寫失敗：已放回佇列，下一輪再寫 */ }
 }
 
 // 依時間排成新到舊（2026-12-10 改：原本是單純倒過來，但實際的揀貨紀錄早就被人手動排序過一次——

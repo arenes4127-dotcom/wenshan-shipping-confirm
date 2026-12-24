@@ -866,6 +866,37 @@ Invoke-RestMethod -Uri $execUrl -Method Post -ContentType "application/json" `
 **沒處理、留意：** `backupAndClearShippingLog_` 20:12 拿鎖 301 秒（下班後，暫不影響）；
 S03 有 66 次 Failed to fetch，多半是卡頓時 `markPickedBatch` 連續重試，也可能是該裝置網路。
 
+### 8.7 2026-12-24 揀貨尖峰又忙線：揀貨紀錄改排隊（後端 .254、前端 .51）
+
+**現象：** 12/24 10:01–10:26 揀貨尖峰，「鎖佔用過久」一天 73 次（.253 之後平常 2–16 次）。
+靠 .253 加的分段計時直接看到：每次 `markPickedBatch` 佔鎖 8–30 秒，其中**寫揀貨紀錄 1–12 筆要 4–19 秒**
+（12/17–12/21 同樣的事約 1 秒），剩下的大多是最後 flush；`markPickDone` 也 8–33 秒。後面的人等 15–24 秒 → 忙線。
+同時前端截圖：同一支手機一分鐘內 6 次背景刷新**同時在跑**、每次 10–35 秒。
+
+**成因：** 揀貨紀錄 8,300 多列、從不清，每次插在第 2 列（新的在最上面）要整張往下推；
+儀表板「本日揀貨品質」5 個 SUMPRODUCT 是整欄＋`TODAY()`，寫一次重算一次。表越大越慢，尖峰時一批一批疊上去。
+前端每切一次首頁／訂單資料／揀貨就發一次 getState（整張讀訂單表），不管上一次回來沒有。
+
+**改法：**
+- 揀貨紀錄（揀貨送出、揀貨完成、緩揀、掃錯）改成 `pickLogAppend_` → `logQueuePush_('pick')`：
+  請求只把列放進 **Script Properties** 佇列（不用 CacheService：查帳紀錄不能被系統提早清掉），
+  每批一個不重複的 key（毫秒時間＋本次執行代碼＋序號），不用讀-改-寫、不用鎖；一格超過 8KB 自動切。
+- 5 分鐘排程 `logQueueFlushScheduled_` 一次寫進分頁（一次插入）。揀貨紀錄只剩它在寫，**不拿全域鎖**；
+  先刪 key 再寫，寫失敗放回佇列；CacheService `logqFlushBusyV1` 防兩個排程同時寫。
+- `countPickEvents_`（揀貨完成數取消／掃錯次數）會把佇列裡的也算進去；`computeDailyKpi_`、`backupAuditSheets_` 開頭先 flush。
+- `logNetFailures` 進 `NO_LOCK_ACTIONS`、改排隊；排程在全域鎖裡一次寫進系統紀錄（系統紀錄別處也在寫）。
+- 佇列寫不進去（Properties 出錯／滿了）就照舊當場寫，紀錄不會掉。
+- 前端 `refreshFromBackend(silent, lean, share)`：同一時間只有一個在路上。
+  `share=true`（背景輪詢、切分頁、開啟時）路上有就搭同一班；其他呼叫（寫完拉權威資料、本機查無補抓、按重新整理）
+  只搭「呼叫之後才發出」的那班，路上那個是之前發的就等它回來再發新的——不然會拿到不含剛寫入內容的舊資料。
+  路上是 lean、這次要完整的也要等。切分頁 10 秒內剛刷新過就不重抓。`silent=false`（設定頁存檔）照舊自己發。
+  測試：`tests/refresh_coalesce_harness.js`（直接讀 index.html）。
+- 代價：揀貨紀錄分頁、儀表板「本日揀貨品質」最多晚 5 分鐘。現場畫面不受影響（已揀狀態在訂單表，照常當場寫）。
+
+**測試：** `tests/pick_log_queue_harness.js`。舊的測試台沒有 `setProperties`，會走「排不進佇列 → 當場寫」那條退路，結果照舊。
+
+**還可以再做（這次沒做）：** 揀貨紀錄只留最近 N 天、舊的搬到封存分頁；getState 讓多台裝置共用幾秒的快取。
+
 ---
 
 ## 9. 部署
