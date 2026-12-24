@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-24.255';
+const BACKEND_VERSION = '2026-12-24.256';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -1774,6 +1774,7 @@ function setupKpiSheet_(){
     return i < 0 ? null : colLetter2_(i + 1);
   };
   const D = "'" + SHEET_DAILY_STATS + "'";
+  const TD = dashTodayRef_();   // 不用 ' + TD + '，見 dashTodayRef_
   const need = ['出貨張數','出貨件數','一次到位張數','錯誤張數','人工修正張數','無條碼核對張數',
                 '平均出貨耗時(分)','出貨人數','揀貨件數-文山','揀貨件數-調撥調入','取消揀貨次數',
                 '揀貨人數','揀貨完成張數','平均揀貨耗時(分)','揀完到出貨平均等待(分)','新進訂單',
@@ -1820,11 +1821,11 @@ function setupKpiSheet_(){
 
   // 期間定義：條件式直接寫在公式裡，日／月／年只差這一段
   const periods = [
-    ['近7天', '(' + D + '!$' + dateCol + '$2:$' + dateCol + '<>"")*(IFERROR(DATEVALUE(' + D + '!$' + dateCol + '$2:$' + dateCol + '),0)>=TODAY()-6)'],
-    ['近30天', '(' + D + '!$' + dateCol + '$2:$' + dateCol + '<>"")*(IFERROR(DATEVALUE(' + D + '!$' + dateCol + '$2:$' + dateCol + '),0)>=TODAY()-29)'],
-    ['本月', 'EXACT(LEFT(' + D + '!$' + dateCol + '$2:$' + dateCol + ',7),TEXT(TODAY(),"yyyy/MM"))'],
-    ['上月', 'EXACT(LEFT(' + D + '!$' + dateCol + '$2:$' + dateCol + ',7),TEXT(EOMONTH(TODAY(),-1),"yyyy/MM"))'],
-    ['今年', 'EXACT(LEFT(' + D + '!$' + dateCol + '$2:$' + dateCol + ',4),TEXT(TODAY(),"yyyy"))'],
+    ['近7天', '(' + D + '!$' + dateCol + '$2:$' + dateCol + '<>"")*(IFERROR(DATEVALUE(' + D + '!$' + dateCol + '$2:$' + dateCol + '),0)>=' + TD + '-6)'],
+    ['近30天', '(' + D + '!$' + dateCol + '$2:$' + dateCol + '<>"")*(IFERROR(DATEVALUE(' + D + '!$' + dateCol + '$2:$' + dateCol + '),0)>=' + TD + '-29)'],
+    ['本月', 'EXACT(LEFT(' + D + '!$' + dateCol + '$2:$' + dateCol + ',7),TEXT(' + TD + ',"yyyy/MM"))'],
+    ['上月', 'EXACT(LEFT(' + D + '!$' + dateCol + '$2:$' + dateCol + ',7),TEXT(EOMONTH(' + TD + ',-1),"yyyy/MM"))'],
+    ['今年', 'EXACT(LEFT(' + D + '!$' + dateCol + '$2:$' + dateCol + ',4),TEXT(' + TD + ',"yyyy"))'],
     ['累計', '(' + D + '!$' + dateCol + '$2:$' + dateCol + '<>"")']
   ];
 
@@ -2647,6 +2648,57 @@ function previewArchiveShippedOrders_(){
 // 版面配置：會自動長高的區塊（掃描中/包貨人員/需注意紀錄）故意左右並排、都從第14列開始，
 // 各自往下長也不會互相撞到；如果改成上下排，其中一個變長就會蓋掉下面那一區。
 const SHEET_DASHBOARD = '儀表板';
+// ---------------- 儀表板的「今天」（2026-12-24） ----------------
+// 試算表的規則：公式裡有 TODAY()／NOW()，整本試算表任何一格被改，它就要重算一次。
+// 儀表板有幾十個這種公式，每個都整欄掃訂單表（1,400 多列，逐列拆日期時間）、揀貨紀錄（8,000 多列）、
+// 系統紀錄（8,000 多列），KPI 統計還有 120 個。12/24 揀貨送出寫進一格訂單，最後送出（等試算表算完）就要 9 秒，
+// 揀貨完成也 9 秒——大家在寫入鎖後面排隊，前端「系統忙線」。
+// 改成公式讀這一格（程式寫的日期），公式就只在它引用的資料變動時才重算：
+// 揀貨送出只寫已揀品項、開始揀貨時間兩欄，儀表板沒有一個公式引用它們，就完全不用重算。
+// 這一格由 5 分鐘排程檢查，換日才改（一天重算一次）。
+const DASH_TODAY_CELL = 'AA1';
+const DASH_TODAY_MIGRATE_PROP = 'dashTodayAnchorV1';
+function dashTodayRef_(){ return "'" + SHEET_DASHBOARD + "'!$AA$1"; }
+function dashTodayValue_(){
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+  const p = Utilities.formatDate(new Date(), tz, 'yyyy/MM/dd').split('/');
+  return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+}
+function dashTodayWrite_(sh){
+  const r = sh.getRange(DASH_TODAY_CELL);
+  r.setValue(dashTodayValue_());
+  r.setNumberFormat('yyyy/MM/dd');
+  r.setFontColor('#999999');
+  r.setNote('今天的日期。儀表板、KPI統計的公式用這一格代替 TODAY()（TODAY() 會讓整本試算表每改一格就重算一次，拖慢揀貨出貨）。'
+    + '\n程式每 5 分鐘檢查、換日才改，不要手動改或刪掉。');
+}
+// 5 分鐘排程：日期不對（換日、被清掉）才寫
+function dashTodayTick_(){
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_DASHBOARD);
+  if(!sh) return false;
+  const v = sh.getRange(DASH_TODAY_CELL).getValue();
+  const want = dashTodayValue_();
+  const same = Object.prototype.toString.call(v) === '[object Date]' && v.getFullYear() === want.getFullYear()
+    && v.getMonth() === want.getMonth() && v.getDate() === want.getDate();
+  if(same) return false;
+  dashTodayWrite_(sh);
+  return true;
+}
+// 部署後第一次排程：儀表板、KPI統計重建一次，公式換成讀這一格（做過就直接回）
+function dashTodayMigrate_(){
+  const props = PropertiesService.getScriptProperties();
+  if(props.getProperty(DASH_TODAY_MIGRATE_PROP) === '1') return false;
+  setupDashboardSheet_();
+  try{ setupKpiSheet_(); }catch(err){ try{ appendSysLog_('KPI統計重建失敗', '', '', String(err)); }catch(e){} }
+  props.setProperty(DASH_TODAY_MIGRATE_PROP, '1');
+  try{ appendSysLog_('儀表板改用「今天」儲存格', '', '', '儀表板、KPI統計的公式不再用 TODAY()，改讀「' + SHEET_DASHBOARD + '」' + DASH_TODAY_CELL); }catch(e){}
+  return true;
+}
+function dashTodayScheduled_(){
+  try{ dashTodayMigrate_(); }catch(err){ try{ appendSysLog_('儀表板重建失敗', '', '', String(err)); }catch(e){} }
+  try{ dashTodayTick_(); }catch(err){}
+}
+
 function setupDashboardSheet_(){
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(SHEET_DASHBOARD);
@@ -2656,11 +2708,14 @@ function setupDashboardSheet_(){
   // clear() 不會解除儲存格合併，一定要另外拆掉：不然改版面時（例如某個區塊從 J 欄搬到 G 欄）
   // 舊的合併會留在原地，跟新的合併範圍打架，畫面會亂掉。
   sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
+  dashTodayWrite_(sh);   // 公式裡的「今天」都指向這一格，先寫好
 
   const O = "'訂單'";   // 來源分頁名稱有中文，公式裡要加單引號
   const G = "'出貨紀錄'";
   const M = "'文山出貨V2'"; // 來源鏡像：算「今天該出多少」要用它（我們的訂單分頁是累計的，不是當日）
   const SY = "'" + SHEET_SYSLOG + "'"; // 系統紀錄：人工修改訂單的紀錄從這裡撈
+  // 「今天」不用 TODAY()：含 TODAY()/NOW() 的公式，試算表任何一格被改都會整個重算（見 dashTodayRef_）。
+  const TD = dashTodayRef_();
 
   // ---- 標題 ----
   sh.getRange('A1').setValue('文山出貨　即時儀表板');
@@ -2747,7 +2802,7 @@ function setupDashboardSheet_(){
     // 完整規則寫在下面那行說明，不要讓人以為這個數字就是下次會被移走的量。
     ['已出貨滿7天',
       `=SUMPRODUCT((LEFT(${O}!$G$2:$G,3)="已出貨")*(IFERROR(INT(DATEVALUE(LEFT(${O}!$J$2:$J,10))`
-      + `+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)<=TODAY()-7,0)))`]
+      + `+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)<=${TD}-7,0)))`]
   ];
   orderStats.forEach((r, i)=>{
     sh.getRange(5+i, 1).setValue(r[0]);
@@ -2792,7 +2847,7 @@ function setupDashboardSheet_(){
   // 揀貨紀錄是累積的（不像出貨紀錄每晚清空），所以每一條都要自己篩今天。
   // 日期比對用 LEFT(...,10) 會踩到「2026/8/13」不補零的問題，改用 TEXT(DATEVALUE(...)) 正規化。
   const PL = "'" + SHEET_PICKLOG + "'";
-  const plToday = `(IFERROR(INT(DATEVALUE(LEFT(${PL}!$A:$A,10)))=TODAY(),0))`;
+  const plToday = `(IFERROR(INT(DATEVALUE(LEFT(${PL}!$A:$A,10)))=${TD},0))`;
   const plDone = `(${PL}!$I:$I="揀貨完成")`;
   sectionTitle('G11:H11', '🧺 本日揀貨品質');
   const pickStats = [
@@ -2843,8 +2898,8 @@ function setupDashboardSheet_(){
     sh.getRange(SC[i]+(SB+1)).setValue(t);
   });
 
-  const today = 'TEXT(TODAY(),"yyyy/M/d")';
-  const shippedToday = `(IFERROR(INT(DATEVALUE(LEFT(${O}!$J$2:$J,10))+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)=TODAY(),0))`;
+  const today = 'TEXT(' + TD + ',"yyyy/M/d")';
+  const shippedToday = `(IFERROR(INT(DATEVALUE(LEFT(${O}!$J$2:$J,10))+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)=${TD},0))`;
   // 賣場欄可能是空的（實際發生過：有訂單同步進來時來源就沒填賣場／日期）。
   // 空白如果直接進清單，那一列會被下面的 IF($A="") 判成「沒有這個賣場」而整列消失，
   // 結果就是各賣場加總比概況區的待出貨少，而且少的那幾張完全看不見。
@@ -2870,7 +2925,7 @@ function setupDashboardSheet_(){
   for(let i = 0; i < SROWS; i++){
     const row = sr(i);
     const guard = `IF($A${row}="",""`;
-    // 今日訂單：訂單日期是今天的（日期欄存純文字，直接跟 TEXT(TODAY()) 比字串）
+    // 今日訂單：訂單日期是今天的（日期欄存純文字，直接跟 TEXT(今天那一格) 比字串）
     sh.getRange(SC[1]+row).setFormula(
       `=${guard},COUNTIFS(${O}!$B$2:$B,${storeCri(row)},${O}!$C$2:$C,${today}))`
     );
@@ -2931,15 +2986,15 @@ function setupDashboardSheet_(){
   // 出貨紀錄每晚清空，所以那幾項直接統計整張表就等於當日數字，不用再另外篩日期。
   sectionTitle('D4:E4', '📅 當日數據');
   const todayStats = [
-    ['今日新進訂單', `=COUNTIF(${O}!$C$2:$C,TEXT(TODAY(),"yyyy/M/d"))`],
+    ['今日新進訂單', `=COUNTIF(${O}!$C$2:$C,TEXT(${TD},"yyyy/M/d"))`],
     ['今日已出貨（張）',
       `=SUMPRODUCT((LEFT(${O}!$G$2:$G,3)="已出貨")*(${O}!$M$2:$M="")*(IFERROR(INT(DATEVALUE(LEFT(${O}!$J$2:$J,10))`
-      + `+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)=TODAY(),0)))`],
+      + `+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)=${TD},0)))`],
     ['今日出貨（件）', `=SUM(${G}!$J:$J)`],
     ['今日掃描品項列數', `=MAX(0,COUNTA(${G}!$B:$B)-1)`],   // 整欄含表頭那一格，扣掉
     ['今日已進物流籃',
       `=SUMPRODUCT((LEFT(${O}!$N$2:$N,5)="已進物流籃")*(${O}!$M$2:$M="")*(IFERROR(INT(DATEVALUE(LEFT(${O}!$J$2:$J,10))`
-      + `+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)=TODAY(),0)))`],
+      + `+TIMEVALUE(MID(${O}!$J$2:$J,12,8))+8/24)=${TD},0)))`],
     ['今日未進物流籃', '=MAX(0,$E$6-$E$9)'],
     ['今日換貨待補正', `=COUNTIFS(${G}!$R:$R,">0",${G}!$U:$U,"換貨出貨*")`],
     // 今天該由我們出的訂單數：從鏡像算（來源每晚重置，整份就是當日的量）。
@@ -3050,7 +3105,7 @@ function setupDashboardSheet_(){
     .setFontWeight('bold').setBackground('#f3f3f3');
   sh.getRange('J24').setFormula(
     `=IFERROR(CHOOSECOLS(FILTER(${SY}!$A$2:$E,${SY}!$B$2:$B="訂單品項人工修改",`
-    + `LEFT(${SY}!$A$2:$A,10)=TEXT(TODAY(),"yyyy/MM/dd")),1,3,5),"（今日尚無訂單修改）")`
+    + `LEFT(${SY}!$A$2:$A,10)=TEXT(${TD},"yyyy/MM/dd")),1,3,5),"（今日尚無訂單修改）")`
   );
 
   // ---- 版面 ----
@@ -3834,6 +3889,7 @@ function legacyPickSyncScheduled_(){
   shopeeRemoveOldTabsOnce_();   // 舊的蝦皮貼上分頁刪一次（做過就直接回）
   locRecentFlushScheduled_();   // 「最近儲位異動」佇列寫進文山地圖
   logQueueFlushScheduled_();    // 揀貨紀錄、連線失敗的佇列寫進分頁
+  dashTodayScheduled_();        // 儀表板的「今天」：換日才改；部署後第一次把公式換掉
   transferStageEnsureCheckbox_(null);   // 調撥單匯入的「確認匯入」勾選框不見了就補回來
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
   const h = Number(Utilities.formatDate(new Date(), tz, 'H'));
@@ -8953,8 +9009,10 @@ function countPickEventsInSheet_(want){
 function markPickDone(body){
   const orderNo = String((body && body.orderNo) || '').trim();
   if(!orderNo) return {ok:false, error:'missing orderNo'};
+  const _t0 = Date.now();
   const sh = getSheet(SHEET_ORDERS, ORDERS_HEADER);
   const row = findOrderRow_(sh, orderNo);   // 只讀這一列，不整張讀
+  const _tFind = Date.now() - _t0;
   if(!row) return {ok:false, reason:'not_found'};
   if(row.status === 'shipped') return {ok:false, reason:'already_shipped'};
 
@@ -8977,7 +9035,9 @@ function markPickDone(body){
   }
 
   // 揀貨紀錄留一筆，跟逐件的紀錄放同一張表，事後看得出整張單的完整過程
+  const _tC0 = Date.now(), _tWrite = _tC0 - _t0 - _tFind;
   const counts = countPickEvents_(orderNo);
+  const _tCount = Date.now() - _tC0;
   const detail = {
     unpicked: Number((body && body.unpicked) || 0),
     transferPending: Number((body && body.transferPending) || 0),
@@ -8994,6 +9054,8 @@ function markPickDone(body){
     differenceDetails: undo ? '' : buildPickDifference_(detail)
   };
   pickLogAppend_([PICKLOG_HEADER.map(function(h){ return o[h]; })]);
+  // 慢的時候「鎖佔用過久」那一筆會帶上這段（12/24 揀貨完成每次 8～10 秒，看不出是哪一段）
+  _lockNote_ = '找單 ' + _tFind + 'ms／寫訂單 ' + _tWrite + 'ms／數取消掃錯次數 ' + _tCount + 'ms（其餘是最後送出的時間）';
   return {ok:true, orderNo: orderNo, pickDoneAt: time, pickDoneBy: who, holdCleared: holdCleared,
           揀貨結果: o.result, 差異明細: o.differenceDetails};
 }
