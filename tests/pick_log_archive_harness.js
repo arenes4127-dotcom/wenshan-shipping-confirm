@@ -139,6 +139,13 @@ ck('封存整份還是新到舊', orders(arch()) === 'C17,D16,E10,F08', orders(a
 ck('原表剩 G25、A24、B24、Z??', orders(live()) === 'G25,A24,B24,Z??', orders(live()));
 ck('封存分頁不會再整份備份第二次', !r2.archiveBackedUp && !SHEETS['備份2:' + X.SHEET_PICKLOG_ARCHIVE]);
 
+console.log('\n【留下來的順便照時間重排】');
+SHEETS[X.SHEET_PICKLOG]._rows.splice(1, 0, row('2026/12/25 上午9:00:01', 'H25', 1));   // 晚一秒的被排在下面
+SHEETS[X.SHEET_PICKLOG]._rows.splice(1, 0, row('2026/12/25 上午8:59:59', 'I25', 1));
+X.pickLogArchive_(null, new SD(2026, 11, 25, 20, 10, 0));
+ck('新到舊（H25 9:00:01、G25 9:00:00、I25 8:59:59）', orders(live()).indexOf('H25,G25,I25') === 0, orders(live()));
+SHEETS[X.SHEET_PICKLOG]._rows = SHEETS[X.SHEET_PICKLOG]._rows.filter(r => r[col('orderNo')] !== 'H25' && r[col('orderNo')] !== 'I25');   // 拿掉，下面的測試照原本的內容
+
 console.log('\n【沒東西要搬】');
 EVENTS.length = 0;
 const r3 = X.pickLogArchive_(null, new SD(2026, 11, 25, 20, 10, 0));

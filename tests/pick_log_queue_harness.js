@@ -153,6 +153,16 @@ ck('寫完數次數一樣是 2／1（不會重複算）', (() => { const x = X.c
 ck('沒拿全域寫入鎖（揀貨紀錄只有排程在寫）', LOCKS.script === 0, LOCKS);
 ck('佇列是空的時候排程什麼都不寫', (() => { EVENTS.length = 0; const o = X.logQueueFlush_(); return o.pick === 0 && !pickSheetTouched(); })());
 
+console.log('\n【送到的先後跟揀的時間不一樣：照揀的時間排】');
+reset(true);
+// 甲那台 10:05:52 先送到；乙那台 10:05:51、10:05:50 那兩件攢著，晚一點才送到
+X.markPickedBatch([{orderNo: 'N1', sku: 'A', action: 'pick', pickerId: 'S1', qty: 1, time: '2026/12/24 上午10:05:52'}]);
+X.markPickedBatch([{orderNo: 'N2', sku: 'A', action: 'pick', pickerId: 'S2', qty: 1, time: '2026/12/24 上午10:05:50'},
+                   {orderNo: 'N2', sku: 'B', action: 'pick', pickerId: 'S2', qty: 2, time: '2026/12/24 上午10:05:51'}]);
+X.logQueueFlush_();
+ck('新到舊照揀的時間：10:05:52、10:05:51、10:05:50', logRows().slice(0, 3).map(r => r[col('logTime')].slice(-8)).join(',') === '10:05:52,10:05:51,10:05:50',
+  logRows().map(r => r[col('logTime')]));
+
 console.log('\n【舊排法（往下接）也對】');
 reset(false);
 X.markPickedBatch([{orderNo: 'N1', sku: 'A', action: 'pick', pickerId: 'S1', qty: 1, time: 't1'},

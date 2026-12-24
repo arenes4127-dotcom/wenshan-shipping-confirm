@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-24.257';
+const BACKEND_VERSION = '2026-12-24.258';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -9955,10 +9955,12 @@ function pickLogWriteRows_(vals){
   const clean = vals.map(function(v){
     return PICKLOG_HEADER.map(function(h, i){ return (v[i] === undefined || v[i] === null) ? '' : v[i]; });
   });
-  // 新的在最上面時，最後發生的那筆要排最上面。
+  // 新的在最上面時，依「發生時間」排成新到舊再寫（2026-12-24 封存後檢查：同一分鐘裡有前後差 1～3 秒的列順序反了——
+  // 各台揀貨是攢幾件才送，佇列是照「送到的先後」，不是照揀的時間）。同一秒的照送到先後，認不出時間的排在這批最後。
   // 數量欄也要先鎖成文字：部分揀寫的是「2/3」，不鎖的話試算表會把它當成 2 月 3 日轉成日期，
   // 日期格式再被下面的列沿用，連數量 1 都顯示成日期（12/24 檢查：5,640 列的數量是日期格式）。
-  logWriteRows_(getSheet(SHEET_PICKLOG, PICKLOG_HEADER), logNewestTop_() ? clean.reverse() : clean,
+  const top = logNewestTop_();
+  logWriteRows_(getSheet(SHEET_PICKLOG, PICKLOG_HEADER), top ? logSortRows_(clean, colOf(PICKLOG_HEADER, 'logTime') - 1, null) : clean,
                 [colOf(PICKLOG_HEADER, 'logTime'), colOf(PICKLOG_HEADER, 'qty')]);
 }
 // 佇列寫進分頁。先把拿到的 key 刪掉（別的執行就不會重複寫），寫失敗再放回佇列。
@@ -10051,7 +10053,12 @@ function pickLogArchive_(backupSs, now){
         ar.getRange(s, 1, rows.length, w).setValues(rows.slice().reverse());
       }
     }
-    // 原表改寫成只剩近期的（順序不動），多出來的列整列刪掉——只清內容的話格子還在，插入照樣慢
+    // 原表改寫成只剩近期的，多出來的列整列刪掉——只清內容的話格子還在，插入照樣慢。
+    // 新的在最上面時順便依時間重排一次（佇列寫入是一批一批排的，批次交界可能差幾秒）
+    if(logNewestTop_() && keep.length){
+      const sorted = logSortRows_(keep, tCol, null);
+      keep.length = 0; Array.prototype.push.apply(keep, sorted);
+    }
     if(keep.length){
       sh.getRange(2, tCol + 1, keep.length, 1).setNumberFormat('@');
       sh.getRange(2, qCol, keep.length, 1).setNumberFormat('@');   // 順便把數量欄的日期格式修掉
