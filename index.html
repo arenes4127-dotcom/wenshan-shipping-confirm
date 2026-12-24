@@ -2020,7 +2020,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-24.52';
+const FRONTEND_VERSION = '2026-12-24.53';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3528,7 +3528,7 @@ function applyPickOverlay_(){
   pickQueue.forEach(function(op){ queued[op.orderNo + '|' + op.sku] = 1; });
   Object.keys(pickOverlay).forEach(function(key){
     const v = pickOverlay[key], parts = key.split('|'), kind = parts[0], o = orders[parts[1]];
-    if(!o || o.status !== 'pending'){ delete pickOverlay[key]; return; }
+    if(!o || (o.status !== 'pending' && o.status !== 'scanning')){ delete pickOverlay[key]; return; }
     if(kind === 'i'){
       const it = (o.items || []).find(function(i){ return i.sku === parts[2]; });
       if(!it){ delete pickOverlay[key]; return; }
@@ -3589,6 +3589,12 @@ function orderNeedsTransfer(o){
 function pickableOrders(){
   return Object.values(orders).filter(o=>o.status === 'pending' && !isManuallyClosed(o));
 }
+// 揀貨頁「打得開」的單：待出貨，加上包貨的人已經在出貨掃描頁認領的（掃描中）。
+// 2026/12/24 使用者要求：掃描中的也要能揀（261223NCF1FWG3 被認領後揀貨頁打不開）。
+// 只有「指名打開」（掃單號、打後幾碼）才算；抓批次、待揀清單照舊只收待出貨，掃描中的不會被自動分給揀貨的人。
+function pickOpenable_(o){
+  return !!o && (o.status === 'pending' || o.status === 'scanning') && !isManuallyClosed(o);
+}
 function orderFullyPicked(o){
   const its = o.items || [];
   return its.length > 0 && its.every(i=>i.picked);
@@ -3613,7 +3619,7 @@ function setPickMode(mode){
 function pickScopeOrders(){
   if(pickMode === 'single'){
     const o = orders[pickCurrentOrder];
-    return (o && o.status==='pending' && !isManuallyClosed(o)) ? [o] : [];
+    return pickOpenable_(o) ? [o] : [];
   }
   return pickBatch.map(no=>orders[no]).filter(o=>o && o.status==='pending' && !isManuallyClosed(o));
 }
@@ -8217,7 +8223,7 @@ function handlePickScan(code){
   }
   const hits = pickScanCandidates(raw);
   // 單張模式在商品框掃到「另一張訂單的單號」：當作換單（訂單號那格已經收起來了，不用再點）
-  if(!hits.length && pickMode === 'single' && raw !== pickCurrentOrder && orders[raw] && orders[raw].status === 'pending' && !isManuallyClosed(orders[raw])){
+  if(!hits.length && pickMode === 'single' && raw !== pickCurrentOrder && pickOpenable_(orders[raw])){
     scanPickOrder(raw);
     return;
   }
@@ -11028,7 +11034,7 @@ async function scanPickOrder(code){
   if(!code) return;
   if(operatorGate_(function(){ scanPickOrder(code); })) return;
   let o = orders[code];
-  if(!o || o.status !== 'pending' || isManuallyClosed(o)){
+  if(!pickOpenable_(o)){
     // 有些手機相機讀不出訂單條碼：打後幾碼（至少 3 碼）也找得到。只找待出貨的單。
     let hits = (o && o.status === 'shipped') ? [] : pickFindOrders_(code);
     // 本機清單可能還沒有剛同步進來的單（2026/12/8：2612079J10NKM9 在後端改規則匯入後，
@@ -11039,7 +11045,7 @@ async function scanPickOrder(code){
       await refreshFromBackend(true, true);
       o = orders[code];
       hits = (o && (o.status === 'shipped' || isManuallyClosed(o))) ? []
-        : (o && o.status === 'pending') ? [o] : pickFindOrders_(code);
+        : pickOpenable_(o) ? [o] : pickFindOrders_(code);
     }
     if(hits.length > 1){
       const chosen = await pickChooseOrder_(code, hits);
@@ -11051,9 +11057,6 @@ async function scanPickOrder(code){
       errorBeep();
       if(o && o.status === 'shipped') flash('err', '此訂單已出貨', `「${code}」已經出貨了`, 1800);
       else if(o && isManuallyClosed(o)) flash('err', '此訂單已人工結案', `「${code}」已結案：${String(o.manualClose).trim()}`, 2200);
-      // 2026/12/24 現場：261223NCF1FWG3 被包貨的人在出貨掃描頁認領了（掃描中），揀貨頁掃它卻說「找不到此訂單」，
-      // 還附註「山物出的單不會匯入」——完全誤導。揀貨清單只收待出貨的單，掃描中的照舊不給開，但要講清楚是誰在處理。
-      else if(o && o.status === 'scanning') flash('err', '此訂單正在包貨掃描中', pickScanningMsg_(o), 4000);
       else flash('err', '找不到此訂單',
         `「${code}」不在待出貨清單中` + (code.length < 3 ? '（模糊查詢至少打 3 碼）' : '（山物出的單不由文山出，不會匯入）'), 2200);
       return;
@@ -11066,10 +11069,10 @@ async function scanPickOrder(code){
   okBeep();
   renderPickList();
   focusPickScan();
+  if(orders[code] && orders[code].status === 'scanning') flash('warn', '這張正在包貨掃描中', pickScanningMsg_(orders[code]), 3500);
 }
 wireScanInput(document.getElementById('pickOrderInput'), scanPickOrder);
-// 訂單號模糊查：先比「結尾」（打後 4 碼），沒有才比「包含」。不分大小寫。
-// 「掃描中」的單：誰、幾點在出貨掃描頁認領的，怎麼放回來（後端認領逾時 30 分鐘自動放回待出貨，見 STALE_CLAIM_MINUTES）
+// 「掃描中」的單：誰、幾點在出貨掃描頁認領的（揀貨頁打開時提醒，免得兩個人重複拿貨）
 function pickScanningMsg_(o){
   const sid = String(o.claimedBy || '');
   const s = staff.find(function(x){ return x.id === sid; });
@@ -11077,13 +11080,13 @@ function pickScanningMsg_(o){
   let when = '';
   const d = o.claimedAt ? new Date(o.claimedAt) : null;
   if(d && !isNaN(d.getTime())) when = ' ' + d.toLocaleTimeString('zh-TW', {hour: '2-digit', minute: '2-digit', hour12: false});
-  return '「' + o.orderNo + '」' + who + when + ' 在出貨掃描頁開始包這張了，揀貨頁先不能開。'
-    + '請對方完成出貨，或在出貨掃描頁按返回放掉；沒有動作 30 分鐘後會自動放回待出貨。';
+  return who + when + ' 已經在出貨掃描頁開始包這張了，揀之前先跟對方確認，免得重複拿貨。';
 }
+// 訂單號模糊查：先比「結尾」（打後 4 碼），沒有才比「包含」。不分大小寫。待出貨＋掃描中都找。
 function pickFindOrders_(code){
   const q = String(code || '').trim().toUpperCase();
   if(q.length < 3) return [];
-  const list = pickableOrders();
+  const list = Object.values(orders).filter(pickOpenable_);
   let hits = list.filter(function(o){ return String(o.orderNo).toUpperCase().slice(-q.length) === q; });
   if(!hits.length) hits = list.filter(function(o){ return String(o.orderNo).toUpperCase().indexOf(q) >= 0; });
   return hits.sort(function(a, b){ return String(a.orderNo) < String(b.orderNo) ? -1 : 1; });

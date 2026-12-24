@@ -73,21 +73,36 @@ const _srv = http.createServer((q, r) => {
   ck('不打開、不打後端', r.cur === '' && r.gets === 0, r);
   ck('訊息寫出結案原因', /人工結案/.test(await flashText()) && /取消訂單/.test(await flashText()), await flashText());
 
-  console.log('\n【包貨的人已經在出貨掃描頁認領（掃描中）：講清楚誰在處理，不說找不到】');
+  console.log('\n【包貨的人已經在出貨掃描頁認領（掃描中）：照樣打得開，提醒是誰在包】');
   await pg.evaluate(() => {
     pickCurrentOrder = ''; renderPickList();
     staff = [{id: 'S03', name: '陳'}, {id: 'S06', name: '郭'}];
     window.rawApiGet = async () => { SRV.gets++; return {ok: true, orders: JSON.parse(JSON.stringify(SRV.orders)), staff: [{id: 'S03', name: '陳'}, {id: 'S06', name: '郭'}], version: '2026-12-08.231'}; };
     const o = {orderNo: '261223NCF1FWG3', status: 'scanning', claimedBy: 'S06', claimedAt: '2026-12-24T06:29:50.929Z',
-      store: '青森', shipMethod: '蝦皮店到店', routingStatus: '文山', items: [{sku: '2076212T15012DS', baseName: '襪', qty: 1}]};
+      store: '青森', shipMethod: '蝦皮店到店', routingStatus: '文山', items: [{sku: '2076212T15012DS', baseName: '襪', qty: 1, location: 'B03-3'}]};
     SRV.orders[o.orderNo] = o; orders[o.orderNo] = JSON.parse(JSON.stringify(o));
   });
   r = await scan('261223NCF1FWG3');
-  const ft = await flashText();
-  ck('不打開這張（掃描中不能揀）', r.cur === '', r);
-  ck('不說「找不到此訂單」、也不提山物出', !/找不到/.test(ft) && !/山物出/.test(ft), ft);
-  ck('講出正在包貨掃描、是誰、幾點認領（台北時間 14:29）', /正在包貨掃描/.test(ft) && /郭（S06）/.test(ft) && /14:29/.test(ft), ft);
-  ck('講出怎麼放回來（返回放掉、30 分鐘自動放回）', /返回/.test(ft) && /30 分鐘/.test(ft), ft);
+  let ft = await flashText();
+  ck('打開這張、不用多打後端', r.cur === '261223NCF1FWG3' && r.gets === 0, r);
+  ck('清單上有它的品項', /2076212T15012DS|襪/.test(await pg.evaluate(() => document.getElementById('pickList').textContent)));
+  ck('提醒正在包貨掃描、是誰、幾點（台北時間 14:29）', /正在包貨掃描/.test(ft) && /郭（S06）/.test(ft) && /14:29/.test(ft), ft);
+  ck('不說「找不到」', !/找不到/.test(ft), ft);
+  const picked = await pg.evaluate(async () => { const sent = []; window.rawApiPost = async (a, p) => { sent.push(a); return {ok: true}; };
+    await handlePickScan('2076212T15012DS'); await new Promise(r => setTimeout(r, 300));
+    const it = orders['261223NCF1FWG3'].items[0]; return {picked: !!it.picked, q: (pickQueue || []).length, sent}; });
+  ck('掃商品照樣記成已揀', picked.picked, picked);
+
+  console.log('\n【打後 4 碼也找得到掃描中的單】');
+  await pg.evaluate(() => { pickCurrentOrder = ''; renderPickList(); });
+  r = await scan('FWG3');
+  ck('模糊查打開掃描中的單', r.cur === '261223NCF1FWG3', r);
+
+  console.log('\n【抓批次：掃描中的不會被自動抓進來】');
+  const batch = await pg.evaluate(() => { setPickMode('batch'); document.getElementById('pickBatchSize').value = 'all';
+    startNewBatch();
+    const out = pickBatch.slice(); setPickMode('single'); return out; });
+  ck('批次裡沒有掃描中的單', batch.indexOf('261223NCF1FWG3') < 0 && batch.length > 0, batch);
 
   ck('沒有頁面錯誤', errs.length === 0, errs);
   await b.close(); _srv.close();
