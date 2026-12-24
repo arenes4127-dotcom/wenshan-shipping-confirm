@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-24.254';
+const BACKEND_VERSION = '2026-12-24.255';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -915,7 +915,7 @@ function systemSheetNotesMap_(){
   const notes = {};
   notes[SHEET_ORDERS] = ORDERS_SHEET_WARNING;
   notes[SHEET_STAFF] = STAFF_SHEET_WARNING;
-  [SHEET_LOG, SHEET_SYSLOG, SHEET_PICKLOG, SHEET_LOCLOG, SHEET_TRANSFER, SHEET_TRANSFERLOG,
+  [SHEET_LOG, SHEET_SYSLOG, SHEET_PICKLOG, SHEET_PICKLOG_ARCHIVE, SHEET_LOCLOG, SHEET_TRANSFER, SHEET_TRANSFERLOG,
    SHEET_COUNT_SESSION, SHEET_COUNT_DETAIL, SHEET_PRICE_LOG, SHEET_PRICE_SNAP]
     .forEach(function(n){ notes[n] = SYSTEM_SHEET_WARNING; });
   // 這 5 張版面是自訂的（不是走 getSheet()），各自的建立函式裡本來就有各自的附註，
@@ -2078,6 +2078,15 @@ function backupAndClearShippingLogLocked_(){
     Logger.log('備查資料備份失敗（不影響出貨紀錄備份）：' + err);
     try{ appendSysLog_('每日備查資料備份失敗', '', '', String(err)); }catch(e){}
   }
+  // 備份完才搬：今晚的備份檔裡有完整的最近 7 天
+  try{
+    const ar = pickLogArchive_(backupSs);
+    if(ar && ar.moved) appendSysLog_('揀貨紀錄封存', '', '', '搬 ' + ar.moved + ' 列到「' + SHEET_PICKLOG_ARCHIVE + '」，揀貨紀錄留 '
+      + ar.kept + ' 列（最近 ' + PICKLOG_KEEP_DAYS + ' 天）' + (ar.archiveBackedUp ? '；封存分頁已整份放進今晚的備份檔' : ''));
+    else if(ar && ar.busy) appendSysLog_('揀貨紀錄封存略過', '', '', '佇列正在寫入，明晚再搬');
+  }catch(err){
+    try{ appendSysLog_('揀貨紀錄封存失敗', '', '', String(err)); }catch(e){}
+  }
 
   const backupFile = DriveApp.getFileById(backupSs.getId());
   folder.addFile(backupFile);
@@ -2159,15 +2168,18 @@ function backupIncrementalSheetInto_(backupSs, sheetName, header){
 function backupAuditSheets_(backupSs){
   logQueueFlushScheduled_();   // 佇列裡的先寫進分頁再備份
   const results = {};
+  // 揀貨紀錄改整份（2026-12-24）：12/10 起新的插在最上面，「從上次的列號往下抄」抄到的是被往下推的舊列，
+  // 新的反而沒抄到；之後每晚還會把舊的搬去封存、列號更對不上。現在它只留最近 7 天（幾千列），
+  // 每晚整份抄一次最簡單，而且每一列會連續被 7 個晚上的備份檔各收一次，漏一兩晚也不會缺。
   [['人員', SHEET_STAFF, STAFF_HEADER],
    ['調撥單', SHEET_TRANSFER, TRANSFER_HEADER],
-   ['訂單', SHEET_ORDERS, ORDERS_HEADER]
+   ['訂單', SHEET_ORDERS, ORDERS_HEADER],
+   ['揀貨紀錄', SHEET_PICKLOG, PICKLOG_HEADER]
   ].forEach(function(t){
     try{ results[t[0]] = backupFullSheetInto_(backupSs, t[1], t[2]); }
     catch(err){ results[t[0]] = {error: String(err)}; }
   });
   [['系統紀錄', SHEET_SYSLOG, SYSLOG_HEADER],
-   ['揀貨紀錄', SHEET_PICKLOG, PICKLOG_HEADER],
    ['儲位異動紀錄', SHEET_LOCLOG, LOCLOG_HEADER],
    ['調撥驗收紀錄', SHEET_TRANSFERLOG, TRANSFERLOG_HEADER]
   ].forEach(function(t){
@@ -9826,9 +9838,11 @@ function pickLogWriteRows_(vals){
   const clean = vals.map(function(v){
     return PICKLOG_HEADER.map(function(h, i){ return (v[i] === undefined || v[i] === null) ? '' : v[i]; });
   });
-  // 新的在最上面時，最後發生的那筆要排最上面
+  // 新的在最上面時，最後發生的那筆要排最上面。
+  // 數量欄也要先鎖成文字：部分揀寫的是「2/3」，不鎖的話試算表會把它當成 2 月 3 日轉成日期，
+  // 日期格式再被下面的列沿用，連數量 1 都顯示成日期（12/24 檢查：5,640 列的數量是日期格式）。
   logWriteRows_(getSheet(SHEET_PICKLOG, PICKLOG_HEADER), logNewestTop_() ? clean.reverse() : clean,
-                [colOf(PICKLOG_HEADER, 'logTime')]);
+                [colOf(PICKLOG_HEADER, 'logTime'), colOf(PICKLOG_HEADER, 'qty')]);
 }
 // 佇列寫進分頁。先把拿到的 key 刪掉（別的執行就不會重複寫），寫失敗再放回佇列。
 // 揀貨紀錄只有這裡會寫（請求都改排隊），不用跟揀貨出貨搶全域鎖；系統紀錄別的地方也在寫，要在鎖裡。
@@ -9862,6 +9876,87 @@ function logQueueFlush_(){
 }
 function logQueueFlushScheduled_(){
   try{ logQueueFlush_(); }catch(err){ /* 寫失敗：已放回佇列，下一輪再寫 */ }
+}
+
+// ---------------- 揀貨紀錄只留最近幾天，舊的搬到封存分頁（2026-12-24 使用者要求） ----------------
+// 揀貨紀錄從來不清，12/24 已經 8,300 多列、每天多 300～1,000 列；表越大，插入、儀表板整欄公式越慢。
+// 每晚備份完（backupAndClearShippingLogLocked_，在全域鎖裡）把超過 PICKLOG_KEEP_DAYS 天的搬到「揀貨紀錄封存」。
+// 會讀揀貨紀錄的地方都只看近期：揀貨完成數取消次數（揀貨中的單）、本日統計、儀表板本日揀貨品質。
+// 揀貨中的單超過 7 天還沒完成很少見；真的遇到，只是「過程有修正」少算封存那幾筆，不影響出貨。
+// 封存分頁一樣新的在最上面；一晚插一次，晚上沒人在等。
+// 跟佇列寫入共用「寫入中」標記：搬的時候要整張改寫，同時有人插列會錯位。
+const PICKLOG_KEEP_DAYS = 7;
+const SHEET_PICKLOG_ARCHIVE = '揀貨紀錄封存';
+const PICKLOG_ARCHIVE_BACKUP_PROP = 'pickLogArchiveBackedUpV1';
+// 讀回來的數量欄：被誤轉成日期的轉回來。1900 年以前＝原本是數字（1 → 1899/12/31）；
+// 其他＝原本是「已揀/應揀」被當成月/日（2/3 → 2 月 3 日）。
+function pickLogFixQty_(v){
+  if(Object.prototype.toString.call(v) !== '[object Date]' || isNaN(v.getTime())) return v;
+  if(v.getFullYear() < 1901) return Math.round((v.getTime() - new Date(1899, 11, 30).getTime()) / 86400000);
+  return (v.getMonth() + 1) + '/' + v.getDate();
+}
+function pickLogArchive_(backupSs, now){
+  const cache = CacheService.getScriptCache();
+  if(cache.get('logqFlushBusyV1')) return {busy: true};
+  cache.put('logqFlushBusyV1', '1', 600);
+  try{
+    const sh = getSheet(SHEET_PICKLOG, PICKLOG_HEADER);
+    const last = sh.getLastRow();
+    const w = PICKLOG_HEADER.length;
+    const tCol = colOf(PICKLOG_HEADER, 'logTime') - 1, qCol = colOf(PICKLOG_HEADER, 'qty');
+    const d0 = now || new Date();
+    const cutoff = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() - PICKLOG_KEEP_DAYS);
+    const keep = [], old = [];
+    if(last >= 2){
+      sh.getRange(2, 1, last - 1, w).getValues().forEach(function(v){
+        if(!v.some(function(x){ return String(x == null ? '' : x).trim() !== ''; })) return;   // 空白列丟掉
+        v[qCol - 1] = pickLogFixQty_(v[qCol - 1]);
+        v[tCol] = cellToText(v[tCol], true);   // 早期沒鎖文字的時間讀回來是日期，轉回文字再寫（欄位會鎖成文字）
+        const d = parseTwDateTime_(v[tCol]);
+        (d && d < cutoff ? old : keep).push(v);   // 認不出時間的留著，不亂搬
+      });
+    }
+    const out = {moved: old.length, kept: keep.length};
+    if(old.length){
+      // 先寫封存、再改原表：中途失敗頂多封存多一份，原表不會少
+      const ar = getSheet(SHEET_PICKLOG_ARCHIVE, PICKLOG_HEADER);
+      const rows = logSortRows_(old, tCol, null);   // 新到舊
+      if(logNewestTop_()){
+        ar.insertRowsBefore(2, rows.length);
+        ar.getRange(2, 1, rows.length, w).clearFormat();
+        ar.getRange(2, tCol + 1, rows.length, 1).setNumberFormat('@');
+        ar.getRange(2, qCol, rows.length, 1).setNumberFormat('@');
+        ar.getRange(2, 1, rows.length, w).setValues(rows);
+      } else {
+        const s = ar.getLastRow() + 1;
+        ar.getRange(s, tCol + 1, rows.length, 1).setNumberFormat('@');
+        ar.getRange(s, qCol, rows.length, 1).setNumberFormat('@');
+        ar.getRange(s, 1, rows.length, w).setValues(rows.slice().reverse());
+      }
+    }
+    // 原表改寫成只剩近期的（順序不動），多出來的列整列刪掉——只清內容的話格子還在，插入照樣慢
+    if(keep.length){
+      sh.getRange(2, tCol + 1, keep.length, 1).setNumberFormat('@');
+      sh.getRange(2, qCol, keep.length, 1).setNumberFormat('@');   // 順便把數量欄的日期格式修掉
+      sh.getRange(2, 1, keep.length, w).setValues(keep);
+    }
+    const lastUsed = 1 + keep.length;
+    let maxRows = sh.getMaxRows();
+    if(maxRows > lastUsed + 1){
+      sh.deleteRows(lastUsed + 2, maxRows - lastUsed - 1);   // 留一列空白（凍結列以外不能全刪光）
+      maxRows = lastUsed + 1;
+    }
+    if(maxRows > lastUsed) sh.getRange(lastUsed + 1, 1, maxRows - lastUsed, w).clearContent();
+    // 第一次搬：封存分頁整份放進今晚的備份檔一次（12/10～12/24 那段，每晚的累加式備份抓錯列，見 backupAuditSheets_）
+    if(backupSs && old.length && PropertiesService.getScriptProperties().getProperty(PICKLOG_ARCHIVE_BACKUP_PROP) !== '1'){
+      backupFullSheetInto_(backupSs, SHEET_PICKLOG_ARCHIVE, PICKLOG_HEADER);
+      PropertiesService.getScriptProperties().setProperty(PICKLOG_ARCHIVE_BACKUP_PROP, '1');
+      out.archiveBackedUp = true;
+    }
+    return out;
+  } finally {
+    cache.remove('logqFlushBusyV1');
+  }
 }
 
 // 依時間排成新到舊（2026-12-10 改：原本是單純倒過來，但實際的揀貨紀錄早就被人手動排序過一次——
