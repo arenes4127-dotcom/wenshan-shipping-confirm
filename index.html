@@ -2020,7 +2020,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-24.53';
+const FRONTEND_VERSION = '2026-12-24.54';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -8223,8 +8223,8 @@ function handlePickScan(code){
   }
   const hits = pickScanCandidates(raw);
   // 單張模式在商品框掃到「另一張訂單的單號」：當作換單（訂單號那格已經收起來了，不用再點）
-  if(!hits.length && pickMode === 'single' && raw !== pickCurrentOrder && pickOpenable_(orders[raw])){
-    scanPickOrder(raw);
+  if(!hits.length && pickMode === 'single' && orderKeyOf_(raw) && orderKeyOf_(raw) !== pickCurrentOrder && pickOpenable_(orders[orderKeyOf_(raw)])){
+    scanPickOrder(orderKeyOf_(raw));
     return;
   }
   if(!hits.length){
@@ -8803,10 +8803,33 @@ function perfEnd_(extra){
 let scanResidueUntil_ = 0;
 // 看起來像不像訂單號：英數（可含 -、_），5～30 碼。不像的（運單 QR、網址、有空白的一長串）不去後端重抓。
 function looksLikeOrderNo_(code){ return /^[0-9A-Za-z_-]{5,30}$/.test(String(code || '')); }
+// 掃進來的訂單號整理成本機 orders 的 key（2026/12/24：郭慧玉 14:29 掃 261223NCF1FWG3 出現「找不到此訂單」，
+// 再掃一次才認領成功。訂單號原本是一字不差地比，大小寫、全形都會讓它對不到）：
+//   全形轉半形（輸入法在全形模式時掃描槍打出來是全形）、去掉空白；
+//   Caps Lock 開著時掃描槍打出來的大小寫會整個反過來（261223ncf1fwg3），不分大小寫也要對得到——儲位標籤早就這樣處理（見 locQrDecode）。
+function orderCodeNorm_(code){
+  return String(code || '').replace(/[！-～]/g, function(ch){ return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+    .replace(/[\s\u3000]+/g, '');
+}
+// 本機有這張就回它在 orders 裡的寫法，沒有回空字串
+function orderKeyOf_(code){
+  const s = orderCodeNorm_(code);
+  if(!s) return '';
+  if(orders[s]) return s;
+  const up = s.toUpperCase();
+  if(orders[up]) return up;
+  const low = s.toLowerCase();
+  return Object.keys(orders).find(function(k){ return k.toLowerCase() === low; }) || '';
+}
+// 找不到時的補充說明：掃進來有小寫，多半是 Caps Lock 開著
+function orderCodeHint_(code){
+  return /[a-z]/.test(code) && !/[A-Z]/.test(code) ? '（掃進來的是小寫，掃描槍那台的 Caps Lock 可能開著）' : '';
+}
 async function scanOrder(code){
   code = String(code||'').trim();
   inputOrder.value = '';
   if(!code) return;   // 空字串不是一次掃描，計時從這之後才開始
+  code = orderKeyOf_(code) || orderCodeNorm_(code);   // 大小寫、全形不一樣也對得到本機那張
   // 本機查得到的訂單照常處理（動作快的人剛出完一張就掃下一張）；查不到的才當成運單 QR 的殘留丟掉
   if(Date.now() < scanResidueUntil_ && !orders[code]){ scanResidueUntil_ = Date.now() + 800; return; }
   if(operatorGate_(function(){ scanOrder(code); })) return;
@@ -8831,12 +8854,12 @@ async function scanOrder(code){
     flash('', '查詢中…', '本機清單沒有這張，正在跟後端確認', 1500);
     // 走 lean：這一步人正站在機台前等，只需要訂單，不需要連出貨紀錄一起搬
     const ok = await refreshFromBackend(true, true);
-    if(ok) order = orders[code];
+    if(ok){ const k = orderKeyOf_(code); if(k){ code = k; order = orders[k]; } }
     perfMark_('本機查無→補抓後端');
   }
   if(!order){
     errorBeep();
-    flash('err','找不到此訂單', `「${code}」不在待出貨清單中，或已完成出貨`, 1300);
+    flash('err','找不到此訂單', `「${code}」不在待出貨清單中，或已完成出貨` + orderCodeHint_(code), orderCodeHint_(code) ? 3000 : 1300);
     perfAbort_('找不到訂單 ' + code);
     return;
   }
@@ -11033,6 +11056,7 @@ async function scanPickOrder(code){
   el.value = '';
   if(!code) return;
   if(operatorGate_(function(){ scanPickOrder(code); })) return;
+  code = orderKeyOf_(code) || orderCodeNorm_(code);   // 大小寫、全形不一樣也對得到
   let o = orders[code];
   if(!pickOpenable_(o)){
     // 有些手機相機讀不出訂單條碼：打後幾碼（至少 3 碼）也找得到。只找待出貨的單。
@@ -11043,6 +11067,7 @@ async function scanPickOrder(code){
     if(!hits.length && !(o && (o.status === 'shipped' || isManuallyClosed(o))) && hasBackend() && code.length >= 3){
       flash('', '查詢中…', '本機清單沒有這張，正在跟後端確認', 1500);
       await refreshFromBackend(true, true);
+      const k = orderKeyOf_(code); if(k) code = k;
       o = orders[code];
       hits = (o && (o.status === 'shipped' || isManuallyClosed(o))) ? []
         : pickOpenable_(o) ? [o] : pickFindOrders_(code);
@@ -11058,7 +11083,7 @@ async function scanPickOrder(code){
       if(o && o.status === 'shipped') flash('err', '此訂單已出貨', `「${code}」已經出貨了`, 1800);
       else if(o && isManuallyClosed(o)) flash('err', '此訂單已人工結案', `「${code}」已結案：${String(o.manualClose).trim()}`, 2200);
       else flash('err', '找不到此訂單',
-        `「${code}」不在待出貨清單中` + (code.length < 3 ? '（模糊查詢至少打 3 碼）' : '（山物出的單不由文山出，不會匯入）'), 2200);
+        `「${code}」不在待出貨清單中` + (code.length < 3 ? '（模糊查詢至少打 3 碼）' : (orderCodeHint_(code) || '（山物出的單不由文山出，不會匯入）')), 2200);
       return;
     }
     code = o.orderNo;
