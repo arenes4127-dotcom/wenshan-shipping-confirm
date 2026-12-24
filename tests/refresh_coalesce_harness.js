@@ -24,8 +24,8 @@ function setup(){
     Date: { now: () => clock },
     tick(ms){ clock += ms; },
     hasBackend: () => true,
-    refreshFromBackendNow_(silent, lean){
-      const c = {silent, lean: !!lean};
+    refreshFromBackendNow_(silent, lean, share){
+      const c = {silent, lean: !!lean, share: !!share};
       c.p = new Promise((res, rej) => { c.res = res; c.rej = rej; });
       calls.push(c);
       return c.p;
@@ -89,6 +89,19 @@ const flush = () => new Promise(r => setImmediate(r));
   s.calls[1].res(true);
   const rs = await Promise.all(q);
   ck('三個都拿到', rs.every(x => x === true));
+
+  console.log('\n【可以共用的才跟後端說 shared】');
+  s = setup();
+  s.refreshFromBackend(true, true, true);
+  ck('背景輪詢：帶 share 下去', s.calls[0].share === true);
+  s.calls[0].res(true); await flush();
+  s.refreshFromBackend(true, true);
+  ck('寫完要最新的：不帶 share', s.calls[1].share === false);
+  const um = html.match(/function getUrlFresh_\(lean, shared\)\{[\s\S]*?\n\}\n/);
+  const us = {settings: {backendUrl: 'https://x.invalid/exec'}, Date, Math};
+  vm.createContext(us); vm.runInContext(um[0] + '\nthis.u = getUrlFresh_;', us);
+  ck('網址：lean＋shared 才有 shared=1', /lean=1&shared=1&/.test(us.u(true, true)) && !/shared/.test(us.u(true, false)) && !/shared/.test(us.u(false, true)),
+    [us.u(true, true), us.u(true, false), us.u(false, true)]);
 
   console.log('\n【silent=false 照舊自己發；失敗不卡住後面】');
   s = setup();

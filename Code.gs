@@ -21,7 +21,7 @@
 // 每次改完這個檔案要重新部署時，把這個版本號也順手改一下（例如日期+序號）。
 // 部署後直接用瀏覽器打開 .../exec 網址，檢查回傳JSON裡的 "version" 是不是這個數字，
 // 就能確認 Apps Script 編輯器裡真的是最新內容、部署也真的套用了最新版本，不用再用其他方式猜。
-const BACKEND_VERSION = '2026-12-24.256';
+const BACKEND_VERSION = '2026-12-24.257';
 
 // 開外部試算表（SpreadsheetApp.openById）實測要350-570ms，同一次執行裡如果重複開
 // 同一份試算表（例如查儲位時「文山地圖」被開了一次，找不到又在 cacheInfoFor_ 裡
@@ -137,7 +137,62 @@ function doGet(e){
   // ?lean=1 給背景輪詢用：只要訂單，不要出貨紀錄。
   // 舊版前端不帶這個參數，拿到的還是完整回應，所以前後端誰先上線都不會壞。
   const lean = !!(e && e.parameter && e.parameter.lean);
+  // ?shared=1：背景輪詢、切分頁這種「晚幾秒沒關係」的，可以共用別台 10 秒內剛讀好的（見 getStateShared_）
+  if(lean && e.parameter.shared) return getStateShared_();
   return respond(getState({lean: lean}));
+}
+
+// ---------------- 訂單資料多台共用（2026-12-24） ----------------
+// 每台裝置每 20 秒背景刷新一次、切分頁也刷新，每一次後端都要整張讀訂單表（1,400 多列、含品項 JSON）。
+// 12/24 早上現場截圖：一次 10～35 秒。幾台同時讀，後端更慢，寫入也跟著排隊。
+// 改成：前端標明「可以共用」的請求（背景輪詢、切分頁、開啟時），10 秒內有別台剛讀好的就直接給同一份，不再讀表。
+// 寫完要拉權威資料、本機查無補抓、按重新整理的不帶 shared，照舊每次都讀。
+// 晚 10 秒的資料不會蓋掉自己剛做的事：前端本來就有本機覆蓋（剛點的揀貨、還沒送到的出貨），
+// 而且請求本來就要好幾秒才回來，原本拿到的資料也是「幾秒前」的。
+// 存法：整份 JSON 壓縮成 gzip → base64，切成 95KB 一片（快取一格上限 100KB）；
+// 每一份用自己的編號當 key 的一部分，讀的人不會拿到兩份拼在一起的。
+const STATE_SHARE_TTL_MS = 10000;
+const STATE_SHARE_META_KEY = 'stateShareMetaV1';
+const STATE_SHARE_PIECE = 95000;
+const STATE_SHARE_MAX_PIECES = 8;
+function stateShareRead_(){
+  try{
+    const cache = CacheService.getScriptCache();
+    const metaRaw = cache.get(STATE_SHARE_META_KEY);
+    if(!metaRaw) return null;
+    const m = JSON.parse(metaRaw);
+    if(!m || !(Date.now() - Number(m.t) < STATE_SHARE_TTL_MS) || BACKEND_VERSION !== m.v) return null;
+    const keys = [];
+    for(let i = 0; i < m.n; i++) keys.push('stateShareV1_' + m.g + '_' + i);
+    const vals = cache.getAll(keys);
+    if(keys.some(function(k){ return typeof vals[k] !== 'string'; })) return null;
+    const bytes = Utilities.base64Decode(keys.map(function(k){ return vals[k]; }).join(''));
+    const json = Utilities.ungzip(Utilities.newBlob(bytes, 'application/x-gzip')).getDataAsString('UTF-8');
+    if(json.length !== m.len) return null;   // 對不上長度就當沒中，照舊讀表
+    return json;
+  }catch(err){ return null; }
+}
+function stateShareWrite_(json){
+  try{
+    const gz = Utilities.gzip(Utilities.newBlob(json, 'application/json'));
+    const b64 = Utilities.base64Encode(gz.getBytes());
+    const n = Math.ceil(b64.length / STATE_SHARE_PIECE);
+    if(n > STATE_SHARE_MAX_PIECES) return false;   // 太大就不共用，照舊每次讀
+    const g = String(Date.now()) + Math.random().toString(36).slice(2, 6);
+    const put = {};
+    for(let i = 0; i < n; i++) put['stateShareV1_' + g + '_' + i] = b64.slice(i * STATE_SHARE_PIECE, (i + 1) * STATE_SHARE_PIECE);
+    const cache = CacheService.getScriptCache();
+    cache.putAll(put, 60);   // 片段先放、說明最後放：讀的人看到說明時片段一定都在
+    cache.put(STATE_SHARE_META_KEY, JSON.stringify({t: Date.now(), g: g, n: n, len: json.length, v: BACKEND_VERSION}), 60);
+    return true;
+  }catch(err){ return false; }
+}
+function getStateShared_(){
+  const hit = stateShareRead_();
+  if(hit) return ContentService.createTextOutput(hit).setMimeType(ContentService.MimeType.JSON);
+  const json = JSON.stringify(getState({lean: true}));
+  stateShareWrite_(json);
+  return ContentService.createTextOutput(json).setMimeType(ContentService.MimeType.JSON);
 }
 
 // 多人同步時，這些動作只讀不寫（不動文山地圖／訂單／出貨紀錄等共用表格，

@@ -933,6 +933,20 @@ S03 有 66 次 Failed to fetch，多半是卡頓時 `markPickedBatch` 連續重�
 - 揀貨完成也加分段計時（找單／寫訂單／數取消掃錯次數／其餘），慢的時候寫進「鎖佔用過久」。
 - 測試：`tests/dash_today_harness.js`（真的跑 setupDashboardSheet_／setupKpiSheet_，檢查每一個產生的公式）。
 
+### 8.10 訂單資料多台共用（後端 .257、前端 .55）
+
+- 每台裝置每 20 秒背景刷新、切分頁也刷新，每次後端都整張讀訂單表。12/24 早上截圖一次 10～35 秒。
+- 前端 `refreshFromBackend(silent, lean, share)` 的 `share=true`（背景輪詢、切分頁、開啟時）一路帶到 `getUrlFresh_` → `?lean=1&shared=1`。
+  寫完拉權威資料、本機查無補抓、按重新整理不帶，照舊每次讀表。
+- 後端 `doGet` 看到 lean＋shared 走 `getStateShared_`：`STATE_SHARE_TTL_MS`（10 秒）內有別台剛讀好的就直接回那份 JSON，不讀表。
+  存法：JSON → gzip → base64，切 95KB 一片（快取一格上限 100KB），最多 8 片；每份用自己的編號當 key，
+  先放片段、最後放說明（`stateShareMetaV1`：時間、編號、片數、長度、後端版本），讀的人不會拿到兩份拼起來的。
+  片段缺、解不開、長度對不上、版本不同 → 當沒中、照舊讀表；太大 → 不共用。
+- 12/24 試算：1,450 筆、兩成待出貨，JSON 約 141KB → 壓縮後 1 片約 13KB。
+- 晚 10 秒不會蓋掉自己剛做的事：前端本來就有本機覆蓋（剛點的揀貨、還沒送到的出貨），而且原本回應要好幾秒，拿到的也是「幾秒前」的。
+- 前後端誰先上線都可以：舊後端不認得 shared 就照舊讀表；舊前端不帶 shared 也照舊。
+- 測試：`tests/state_share_harness.js`（zlib 模擬 gzip）、`tests/refresh_coalesce_harness.js`（share 有帶下去、網址正確）。
+
 ---
 
 ## 9. 部署

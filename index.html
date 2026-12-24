@@ -2020,7 +2020,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-24.54';
+const FRONTEND_VERSION = '2026-12-24.55';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -2367,13 +2367,14 @@ function fetchWithTimeout_(url, opts, ms){
 // 而 claimOrder / finalizeShipment 那些總共只有個位數。
 //
 // 加參數之後每次都是新網址，拿不到舊的快取轉址，就會重新跟 /exec 要一次。
-function getUrlFresh_(lean){
+// shared：背景輪詢、切分頁這種晚幾秒沒關係的，讓後端可以給別台 10 秒內剛讀好的那份（後端 getStateShared_，只對 lean 有效）
+function getUrlFresh_(lean, shared){
   const base = settings.backendUrl;
   const sep = base.indexOf('?') >= 0 ? '&' : '?';
-  return base + sep + (lean ? 'lean=1&' : '') + '_=' + Date.now() + '.' + Math.random().toString(36).slice(2, 8);
+  return base + sep + (lean ? 'lean=1&' : '') + (lean && shared ? 'shared=1&' : '') + '_=' + Date.now() + '.' + Math.random().toString(36).slice(2, 8);
 }
 
-async function rawApiGet(lean){
+async function rawApiGet(lean, shared){
   // 讀取是冪等的，失敗重試一次不會有副作用。寫入（POST）沒有這個待遇：
   // 「逾時但其實已經寫進去了」的重試會把掃描算兩次，寧可讓它失敗。
   //
@@ -2382,7 +2383,7 @@ async function rawApiGet(lean){
   let res = null, lastErr = null;
   for(let attempt = 0; attempt < 2; attempt++){
     try{
-      res = await fetchWithTimeout_(getUrlFresh_(lean), {method:'GET', cache:'no-store'}, GET_TIMEOUT_MS);
+      res = await fetchWithTimeout_(getUrlFresh_(lean, shared), {method:'GET', cache:'no-store'}, GET_TIMEOUT_MS);
       if(res.ok) break;
       lastErr = new Error('HTTP ' + res.status);
       if(res.status !== 404 && res.status < 500) break;   // 其他狀態碼重試沒有意義
@@ -2433,9 +2434,9 @@ async function rawApiPost(action, payload, _attempt, _timeoutMs){
   return data;
 }
 
-async function apiGet(lean){
+async function apiGet(lean, shared){
   try{
-    const data = await rawApiGet(lean);
+    const data = await rawApiGet(lean, shared);
     flushNetFailures();
     return data;
   }catch(err){ recordNetFailure('getState', err.message); throw err; }
@@ -2492,16 +2493,16 @@ async function refreshFromBackend(silent, lean, share){
     await cur.p.catch(function(){ return false; });
   }
   const rec = {lean: !!lean, startedAt: Date.now()};
-  rec.p = refreshFromBackendNow_(silent, lean).finally(function(){ if(_refreshInflight === rec) _refreshInflight = null; });
+  rec.p = refreshFromBackendNow_(silent, lean, share).finally(function(){ if(_refreshInflight === rec) _refreshInflight = null; });
   _refreshInflight = rec;
   return rec.p;
 }
 // lean=true：只更新訂單，不抓出貨紀錄。每 20 秒的背景輪詢用這個。
-async function refreshFromBackendNow_(silent, lean){
+async function refreshFromBackendNow_(silent, lean, share){
   if(!hasBackend()) { setConnStatus('', '單機模式'); return; }
   const _t0 = (performance && performance.now ? performance.now() : Date.now());
   try{
-    const data = await apiGet(lean);
+    const data = await apiGet(lean, share);
     const _tNet = (performance && performance.now ? performance.now() : Date.now());
     orders = data.orders || {};
     Object.values(orders).forEach(o=>{ o.date = normalizeDateField(o.date); });
