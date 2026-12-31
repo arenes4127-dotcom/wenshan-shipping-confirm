@@ -179,7 +179,8 @@ async function api(payload){
 }
 
 // 手持掃描器有些會把結尾的換行打成字面上的「\n」
-function cleanCode(s){ return String(s || '').replace(/\\[nr]$/g, '').trim(); }
+// 掃描槍讀 Code 39 會連前後的星號一起送（例如 3076ST3I51003*），去掉
+function cleanCode(s){ return String(s || '').replace(/\\[nr]$/g, '').trim().replace(/^\*+|\*+$/g, '').trim(); }
 
 let seq = 0;
 let shownCode = '';   // 目前大卡片顯示的那一個，「剛剛查過」就不重複列

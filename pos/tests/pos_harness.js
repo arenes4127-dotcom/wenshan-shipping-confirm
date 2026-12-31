@@ -523,6 +523,31 @@ ck('setupAutoUpdate 再跑一次：已是最新版', /最新版/.test(X.setupAut
 r = X.backendInfo_();
 ck('backendInfo：版本、兩個排程都在', r.version === X.POS_BACKEND_VERSION && r.autoUpdate && r.catalogSync, r);
 
+console.log('\n【ERP 沒有的商品（賣完了）】');
+{
+  const ship = BOOKS['1ogk_YvgJvFhjlnlF0QFiy1LaNMd89Qoe49slswk7Ubs'];
+  ship.getSheetByName('條碼轉品號')._rows.push(['', 'SOLD-1', '4719999999990', '已賣完的帽子']);
+  BOOKS['1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4'].getSheets().find(x => x.getName().trim() === '文山倉儲位')._rows.push(['SOLD-2', '只剩儲位的杯子', 'D-01-1', '']);
+  const before = X.posLookup_({ codes: ['SKU-B'], posKey: POSKEY }).items[0];
+  const erpSh = BOOKS['1hZ6fJU7CZyx79NRqSErmJBPkRssegublxK0TgniXbs4'].getSheetByName('山物地圖(快取)');
+  const iB = erpSh._rows.findIndex(r => r && r[0] === 'SKU-B');
+  const saved = erpSh._rows[iB]; erpSh._rows[iB] = [];
+  const sy2 = X.syncCatalog_(); X.resetMemo();
+  const s1 = X.posLookup_({ codes: ['4719999999990'], posKey: POSKEY }).items[0];
+  ck('條碼轉品號有、ERP 沒有：掃條碼查得到品名，各倉 0、標 noErp', s1.found && s1.sku === 'SOLD-1' && s1.name === '已賣完的帽子' && s1.noErp && s1.stock.every(x => x.qty === 0) && s1.reason === 'no_price', s1);
+  const s2 = X.posLookup_({ codes: ['SOLD-2'], posKey: POSKEY }).items[0];
+  ck('文山倉儲位有、ERP 沒有：查得到品名和儲位', s2.found && s2.name === '只剩儲位的杯子' && s2.wsLoc === 'D-01-1' && s2.noErp, s2);
+  const b2 = X.posLookup_({ codes: ['SKU-B'], posKey: POSKEY }).items[0];
+  ck('上次在 ERP、這次不見了：留住上次的品名和定價／特惠價，各倉 0', b2.found && b2.noErp && b2.name === before.name && b2.listPrice === before.listPrice && b2.specialPrice === before.specialPrice && b2.stockTotal === 0 && b2.stock.every(x => x.qty === 0), [before, b2]);
+  ck('同步結果回報補了幾筆', sy2.fromBarcode >= 1 && sy2.fromWsLoc >= 1 && sy2.carried >= 1, [sy2.fromBarcode, sy2.fromWsLoc, sy2.carried]);
+  ck('條碼前後的星號（Code 39）去掉再查', X.posLookup_({ codes: ['*SKU-A*'] }).items[0].sku === 'SKU-A' && X.posLookup_({ codes: ['4719999999990*'] }).items[0].sku === 'SOLD-1');
+  ck('沒金鑰：noErp 商品也不會帶出庫存儲位', X.posLookup_({ codes: ['SOLD-2'] }).items[0].wsLoc === undefined);
+  erpSh._rows[iB] = saved;
+  X.syncCatalog_(); X.resetMemo();
+  const b3 = X.posLookup_({ codes: ['SKU-B'], posKey: POSKEY }).items[0];
+  ck('重新進貨回到 ERP：以 ERP 為準、不再標 noErp', b3.found && !b3.noErp && b3.listPrice === before.listPrice, b3);
+}
+
 console.log('\n【入口】');
 let out = JSON.parse(X.doPost({ postData: { contents: JSON.stringify({ action: 'publicPriceLookup', session: SESS, code: 'SKU-D' }) } }));
 ck('doPost 查價', out.ok && out.found && out.item.price === 88, out);

@@ -382,7 +382,7 @@ function info(sku){
           price: useShopee ? low.price : erp, from: useShopee ? '蝦皮最低・' + low.shop : (erp === null ? '' : 'ERP 價'),
           image: rec[4] ? catalog.imagePrefix + rec[4] : '',
           stock: rec[6] ? rec[6].map(function(q, i){ return {name: catalog.stockNames[i] || ('倉' + (i + 1)), qty: Number(q) || 0}; }) : null,
-          total: rec[9] === undefined || rec[9] === '' ? null : Number(rec[9]), wsLoc: rec[7] || '', swLoc: rec[8] || ''};
+          total: rec[9] === undefined || rec[9] === '' ? null : Number(rec[9]), wsLoc: rec[7] || '', swLoc: rec[8] || '', noErp: rec[10] === 'noerp'};
 }
 function myQty(x){ if(!x.stock || !settings.store) return null; const s = x.stock.find(function(y){ return y.name === settings.store; }); return s ? s.qty : null; }
 function barcodesOf(sku){
@@ -456,7 +456,8 @@ function show(sku){
     '<div class="locs"><div><span>文山倉儲位</span><b>' + (x.wsLoc ? esc(x.wsLoc) : '—') + '</b></div><div><span>山物倉儲位</span><b>' + (x.swLoc ? esc(x.swLoc) : '—') + '</b></div></div>' +
     (x.stock ? '<div class="stk" style="margin-top:8px;">' + x.stock.map(function(s){
         return '<div class="' + (s.qty > 0 ? 'on' : s.qty < 0 ? 'neg' : '') + (s.name === settings.store ? ' me' : '') + '"><span>' + esc(s.name) + (s.name === settings.store ? '（本店）' : '') + '</span><b>' + money(s.qty) + '</b></div>'; }).join('') +
-        (x.total != null ? '<div class="tot"><span>總計</span><b>' + money(x.total) + '</b></div>' : '') + '</div>'
+        (x.total != null ? '<div class="tot"><span>總計</span><b>' + money(x.total) + '</b></div>' : '') + '</div>' +
+        (x.noErp ? '<div class="hint" style="margin-top:6px;">ERP 庫存表目前沒有這個品號（賣完了，或只有蝦皮上架）：各倉都沒有庫存</div>' : '')
       : '<div class="hint" style="margin-top:6px;">ERP 庫存表沒有這個品號（可能只有蝦皮上架），沒有各倉庫存資料</div>');
   $('detail').innerHTML = '<div class="card dt"><div class="hd">' + img + '<div style="min-width:0;">' +
     '<h2>' + esc(x.name || x.sku) + '</h2>' + (x.spec ? '<div>' + esc(x.spec) + '</div>' : '') + '<div class="sku">' + esc(x.sku) + '</div>' +
@@ -725,7 +726,7 @@ $('q').addEventListener('input', function(){
 $('q').addEventListener('keydown', function(e){
   if(e.key !== 'Enter') return;
   e.preventDefault(); clearTimeout(qT);
-  const v = this.value.trim(); if(!v || !catalog) return;
+  const v = this.value.trim().replace(/^\*+|\*+$/g, '').trim(); if(!v || !catalog) return;
   const sku = catalog.codes[v] || catalog.codes[v.toUpperCase()] || (catalog.items[v] ? v : catalog.items[v.toUpperCase()] ? v.toUpperCase() : '');
   if(sku){ show(sku); this.select(); return; }
   const r = search(v);
@@ -739,7 +740,7 @@ document.addEventListener('click', function(e){
   if(e.target.classList && e.target.classList.contains('mask')) e.target.classList.remove('show');
 });
 $('imgMask').addEventListener('click', function(){ this.classList.remove('show'); });
-$('cam').addEventListener('click', function(){ CamScan.open(function(code){ $('q').value = code; const sku = catalog && (catalog.codes[code] || (catalog.items[code] ? code : '')); if(sku) show(sku); else { renderResults(code); toast('err', '找不到 ' + code); } }); });
+$('cam').addEventListener('click', function(){ CamScan.open(function(code){ code = String(code).trim().replace(/^\*+|\*+$/g, ''); $('q').value = code; const sku = catalog && (catalog.codes[code] || (catalog.items[code] ? code : '')); if(sku) show(sku); else { renderResults(code); toast('err', '找不到 ' + code); } }); });
 $('chipStore').addEventListener('click', openSettings);
 $('setSave').addEventListener('click', saveSettings);
 $('reload').addEventListener('click', async function(){

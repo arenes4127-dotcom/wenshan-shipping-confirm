@@ -797,7 +797,8 @@ function pickSearch(i){
 }
 
 // ---------- 加入商品 ----------
-function cleanCode(s){ return String(s || '').replace(/\\[nr]$/g, '').trim(); }
+// 掃描槍讀 Code 39 會連前後的星號一起送（例如 3076ST3I51003*），去掉
+function cleanCode(s){ return String(s || '').replace(/\\[nr]$/g, '').trim().replace(/^\*+|\*+$/g, '').trim(); }
 
 async function addCode(raw){
   const code = cleanCode(raw);
@@ -1885,7 +1886,7 @@ function lookInfoFromCatalog(sku){
           image: rec[4] ? (catalog.imagePrefix || IMAGE_PREFIX) + rec[4] : '',
           shops: (rec[5] || []).map(function(x){ return {shop: catalog.shops[x[0]] || x[0], price: x[1], src: x[2] === 'p' ? 'POS 匯入' : '每週表'}; }),
           price: f.ok ? f.price : null, priceSource: f.priceSource || '', shop: f.shop || '', erpPrice: f.erpPrice, codes: barcodesOf(sku),
-          locked: !!catalog.stockLocked,
+          locked: !!catalog.stockLocked, noErp: rec[10] === 'noerp',
           stock: rec[6] ? rec[6].map(function(q, i){ return {name: catalog.stockNames[i] || ('倉' + (i + 1)), qty: q}; }) : null,
           stockTotal: rec[9] === undefined ? '' : rec[9], wsLoc: rec[7] || '', swLoc: rec[8] || ''};
 }
@@ -1893,7 +1894,7 @@ function lookInfoFromServer(x, locked){
   return {sku: x.sku, name: x.name, spec: x.spec, list: x.listPrice, special: x.specialPrice, image: x.image || '',
           shops: (x.shopee || []).map(function(s){ return {shop: s.shop, price: s.price, src: s.from === 'pos' ? 'POS 匯入' : '每週表'}; }),
           price: x.ok ? x.price : null, priceSource: x.priceSource || '', shop: x.shop || '', erpPrice: x.erpPrice, codes: [],
-          locked: !!locked, stock: x.stock || null, stockTotal: x.stockTotal === undefined ? '' : x.stockTotal, wsLoc: x.wsLoc || '', swLoc: x.swLoc || ''};
+          locked: !!locked, noErp: !!x.noErp, stock: x.stock || null, stockTotal: x.stockTotal === undefined ? '' : x.stockTotal, wsLoc: x.wsLoc || '', swLoc: x.swLoc || ''};
 }
 function renderLook(info){
   $('lookList').innerHTML = '';
@@ -1943,7 +1944,7 @@ function stockHtml(info){
     (info.stock ? '<div class="stk">' + info.stock.map(function(x){
       return '<div class="' + (x.qty > 0 ? 'on' : x.qty < 0 ? 'neg' : '') + '"><span>' + esc(x.name) + '</span><b>' + money(x.qty) + '</b></div>'; }).join('') +
       (info.stockTotal !== '' ? '<div class="tot"><span>總計</span><b>' + money(info.stockTotal) + '</b></div>' : '') + '</div>' +
-      (has.length ? '' : '<div class="hint" style="margin-top:4px;">各倉都沒有庫存</div>')
+      (info.noErp ? '<div class="hint" style="margin-top:4px;">ERP 庫存表目前沒有這個品號（賣完了，或只有蝦皮上架）：各倉都沒有庫存</div>' : has.length ? '' : '<div class="hint" style="margin-top:4px;">各倉都沒有庫存</div>')
     : '<div class="hint">ERP 庫存表沒有這個品號（可能只有蝦皮上架），沒有各倉庫存資料</div>') + '</div>';
 }
 function renderLookHist(){
