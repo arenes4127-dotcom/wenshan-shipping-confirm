@@ -720,6 +720,13 @@ function catalogLookup(code){
 }
 setInterval(function(){ checkCatalog(false); }, CATALOG_CHECK_MS);
 
+// 條碼對不到單一商品，但有品號以它開頭的（例如貼紙印母品號 3076ST3I51003，系統裡只有 3076ST3I51003A／B 分顏色）
+// 2026-12-31 使用者實際踩到：回傳這些子品號，讓人從清單選
+function variantSkus(code){
+  if(!catalog || !code || code.length < 4) return [];
+  const k = normKey(code);
+  return searchIndex.filter(function(e){ return e.k.indexOf(k) === 0 && e.k !== k; }).map(function(e){ return e.sku; }).slice(0, SEARCH_MAX);
+}
 // ---------- 模糊查詢（品號）----------
 // 在本機主檔裡找：打品號的一部分（不分大小寫、可以少打 - 或空白），也可以打品名／規格的字。
 // 空白隔開的多個關鍵字要全部符合。排序：品號開頭符合 > 品號包含 > 只有品名／規格符合。
@@ -817,6 +824,12 @@ async function addCode(raw){
       return;
     }
     it = null;
+  }
+  if(!it && catalog && !catalog.codes[code] && variantSkus(code).length){
+    beep(false);
+    $('scanInput').value = code; renderSearch(code); $('scanInput').focus();
+    toast('err', '這個條碼是母品號，請從清單選顏色／尺寸', code, 3000);
+    return;
   }
   if(!it) it = itemCache[code];
   if(!it || (!it.fromCatalog && Date.now() - it.t > ITEM_FRESH_MS)){
@@ -1958,6 +1971,12 @@ async function lookShow(code){
   const sku = catalog ? (catalog.codes[code] || code) : code;
   const info = lookInfoFromCatalog(sku);
   if(info){ renderLook(info); beep(true); return; }
+  if(catalog && variantSkus(code).length){
+    beep(false); $('lookDetail').innerHTML = '';
+    $('lookInput').value = code; renderLookList(code);
+    toast('err', '這個條碼是母品號，請從清單選顏色／尺寸', code, 3000);
+    return;
+  }
   $('lookDetail').innerHTML = '<div class="card"><p class="hint">查詢中… ' + esc(code) + '</p></div>';
   try{
     const r = await api('posLookup', {codes: [code]}, 20000);
