@@ -2020,7 +2020,7 @@ let shipIssues = loadJSON(LS.shipIssues, []);
 let backendVersion = loadJSON(LS.backendVersion, '');
 // 前端版本：每次改 index.html 推上去就改這裡。標題旁邊顯示「前端 / 後端」版本，
 // 現場回報問題時看一眼就知道那台是不是已經重新整理到新版、後端有沒有部署。
-const FRONTEND_VERSION = '2026-12-24.55';
+const FRONTEND_VERSION = '2026-12-31.56';
 function renderAppVersion_(){
   const el = document.getElementById('appVersion');
   if(!el) return;
@@ -3011,6 +3011,19 @@ function wireScanInput(el, handler, opts){
       el.value = v.slice(0, -2);
       submit();
     }
+  });
+  // 2026/12/31 現場（iPhone，查詢售價）：框已經選好了，手指再點它，iOS 只跳出「貼上／自動填寫」，鍵盤不出來，
+  // 看起來就是「不能用」——要另外按右邊的 ⌨ 才知道能打字。
+  // 改成：框已經選好（而且是空的）時再點它一下，就當成按了 ⌨，叫出鍵盤。
+  // 第一次點（框還沒選好）照舊不跳鍵盤，藍牙掃描器不受影響。iOS 要在點擊當下同步 blur→focus 鍵盤才會出來（見 ⌨ 那段）。
+  el.addEventListener('focus', function(){ el._focusAt = Date.now(); });
+  el.addEventListener('click', function(){
+    if(el._kbdSwitching || el._kbdOn || el.getAttribute('inputmode') !== 'none') return;
+    if(document.activeElement !== el || el.value) return;
+    if(Date.now() - (el._focusAt || 0) < 400) return;   // 這一下點擊就是讓它選好的那一下，不算
+    el._kbdOn = true; el.removeAttribute('inputmode');
+    el._kbdSwitching = true;
+    try{ el.blur(); el.focus(); }finally{ el._kbdSwitching = false; }
   });
   el.addEventListener('blur', function(){
     if(el._kbdSwitching) return;   // ⌨ 正在切換（見上面），不是人離開
