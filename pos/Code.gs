@@ -28,7 +28,7 @@
 //   3. 蝦皮最低價比 ERP 價還貴 → 用 ERP 價（2026-12-17 使用者：「不用加收，以最低價結帳」）。
 //      最後成交價一律是「蝦皮最低價」和「ERP 價」裡低的那個，所以不會比鼎新貴、不會要在鼎新加收。
 
-const POS_BACKEND_VERSION = '2026-12-18.5';
+const POS_BACKEND_VERSION = '2026-12-31.1';
 
 // 同一個品號在好幾個賣場上架、價格不同時：空陣列＝取最低價（2026-12-17 使用者指定）。
 // 要改成某個賣場優先，就照順序填賣場名稱（用「包含」比對），清單裡的都沒有才取最低。
@@ -150,6 +150,8 @@ function nowStamp_(){ return Utilities.formatDate(new Date(), tz_(), 'yyyy/MM/dd
 function round2_(n){ return Math.round(Number(n) * 100) / 100; }
 
 // 跟出貨系統同一套規則：同一個國際碼的 11／12／13／14 碼寫法都算同一個。
+// 掃描槍讀 Code 39 條碼會把前後的星號（起訖符號）一起送出來，例如「3076ST3I51003*」（2026-12-31 實際踩到）
+function normCode_(x){ return String(x == null ? '' : x).trim().replace(/^\*+|\*+$/g, '').trim(); }
 function barcodeVariants_(code){
   const c = String(code || '').trim();
   if(!c) return [];
@@ -402,7 +404,7 @@ function imageUrl_(sku){
 function lookupCore_(codes, withImage){
   const list = [], seen = {};
   (codes || []).forEach(function(x){
-    const c = String(x || '').trim();
+    const c = normCode_(x);
     if(c && !seen[c] && c.length <= 64){ seen[c] = 1; list.push(c); }
   });
   if(!list.length) return {ok: false, error: '請提供條碼或品號'};
@@ -863,6 +865,7 @@ function readExternalCatalog_(){
     });
   }
   stat.stockNames = stockCols.map(function(x){ return x.name; });
+  const stockZero = stockCols.map(function(){ return 0; });   // ERP 沒有＝各倉都 0（ERP 只匯出有庫存的）
   const num = function(v){ const n = Number(String(v == null ? '' : v).replace(/[,\s]/g, '')); return isFinite(n) ? n : 0; };
   const elast = erp.getLastRow();
   // 從第 2 列開始讀（第 2 列已經是資料）；碰到像表頭的列（品號欄寫「品號」）就跳過
@@ -887,7 +890,7 @@ function readExternalCatalog_(){
   if(np && np.getLastRow() >= 2){
     np.getRange(2, 1, np.getLastRow() - 1, 3).getValues().forEach(function(v){
       const sku = String(v[0] || '').trim();
-      if(sku && !items[sku]) items[sku] = [String(v[1] || '').trim(), String(v[2] || '').trim(), '', '', '', []];
+      if(sku && !items[sku]) items[sku] = [String(v[1] || '').trim(), String(v[2] || '').trim(), '', '', '', [], stockZero, '', '', 0, 'noerp'];
     });
   }
   // 每週蝦皮表：同賣場同貨號取低的
@@ -904,19 +907,39 @@ function readExternalCatalog_(){
       if(p === '' || !(Number(p) > 0)) return;
       const key = String(g('賣場ID') || '').trim() || String(g('賣場名稱') || '').trim();
       let it = items[sku];
-      if(!it) it = items[sku] = [String(g('商品名稱') || '').trim(), String(g('商品規格名稱') || '').trim(), '', '', '', []];
+      if(!it) it = items[sku] = [String(g('商品名稱') || '').trim(), String(g('商品規格名稱') || '').trim(), '', '', '', [], stockZero, '', '', 0, 'noerp'];
       const ex = it[5].find(function(x){ return x[0] === key; });
       if(ex){ if(Number(p) < ex[1]) ex[1] = Number(p); }
       else { it[5].push([key, Number(p), 'w']); n++; }
     });
     stat.weekly = n;
   }
-  // 商品圖：有規格圖用規格圖
-  const im = ship.getSheetByName(TAB_IMAGE);
-  if(im && im.getLastRow() >= 2){
-    im.getRange(2, 1, im.getLastRow() - 1, 3).getValues().forEach(function(v){
-      const it = items[String(v[0] || '').trim()];
-      if(it && !it[4]) it[4] = String(v[2] || '').trim() || String(v[1] || '').trim();
+  // 條碼：條碼轉品號（B 品號 C 條碼）優先，條碼補充（A 條碼 B 品號）補沒有的
+  const addCode = function(code, sku){
+    barcodeVariants_(code).forEach(function(v){ if(v !== sku && !codes[v]) codes[v] = sku; });
+  };
+  // ERP 庫存表只匯出「有庫存」的商品（2026-12-31 實測：山物倉地圖「庫存表」3.8 萬列，賣完的品號就不在裡面），
+  // 所以賣完的商品掃條碼會查不到。條碼轉品號（D 欄品名）不看庫存，用它補回品名，至少查得到是什麼東西、各倉都沒貨。
+  const addBare = function(sku, name){
+    if(!sku || items[sku]) return false;
+    items[sku] = [name, '', '', '', '', [], stockZero, '', '', 0, 'noerp'];
+    return true;
+  };
+  const bc = ship.getSheetByName(TAB_BARCODE);
+  if(bc && bc.getLastRow() >= 2){
+    let n = 0;
+    bc.getRange(2, 2, bc.getLastRow() - 1, 3).getValues().forEach(function(v){
+      const sku = String(v[0] || '').trim(), code = String(v[1] || '').trim(), name = String(v[2] || '').trim();
+      if(sku && name && addBare(sku, name)) n++;
+      if(sku && code) addCode(code, sku);
+    });
+    stat.fromBarcode = n;
+  }
+  const bp = ship.getSheetByName(TAB_BARCODE_PATCH);
+  if(bp && bp.getLastRow() >= 2){
+    bp.getRange(2, 1, bp.getLastRow() - 1, 2).getValues().forEach(function(v){
+      const code = String(v[0] || '').trim(), sku = String(v[1] || '').trim();
+      if(sku && code) addCode(code, sku);
     });
   }
   // 文山倉儲位：「文山地圖」的「 文山倉儲位」（名稱前面有空白，去空白比對）A 品號 C 儲位
@@ -925,10 +948,15 @@ function readExternalCatalog_(){
     const ws = wsBook.getSheets().find(function(x){ return x.getName().trim() === WS_LOC_TAB; });
     if(ws && ws.getLastRow() >= 2){
       let n = 0;
+      let add = 0;
       ws.getRange(2, 1, ws.getLastRow() - 1, 3).getValues().forEach(function(v){
-        const it = items[String(v[0] || '').trim()], loc = String(v[2] || '').trim();
+        const sku = String(v[0] || '').trim(), name = String(v[1] || '').trim(), loc = String(v[2] || '').trim();
+        // 文山倉有儲位、ERP 沒有的（賣完了）：也補回來（B 欄品名）
+        if(sku && name && loc && addBare(sku, name)) add++;
+        const it = items[sku];
         if(it && loc && !it[7]){ it[7] = loc; n++; }
       });
+      stat.fromWsLoc = add;
       stat.wsLoc = n;
     }else stat.wsLoc = '找不到「' + WS_LOC_TAB + '」分頁';
   }catch(err){ stat.wsLoc = '讀不到：' + err; }
@@ -965,22 +993,12 @@ function readExternalCatalog_(){
       stat.swLoc = n; stat.swLocTab = found.sh.getName();
     }else stat.swLoc = '山物倉地圖裡找不到儲位分頁（名稱要有「儲位」、表頭要有「品號」和「儲位」）';
   }catch(err){ stat.swLoc = '讀不到山物倉地圖：' + err; }
-  // 條碼：條碼轉品號（B 品號 C 條碼）優先，條碼補充（A 條碼 B 品號）補沒有的
-  const addCode = function(code, sku){
-    barcodeVariants_(code).forEach(function(v){ if(v !== sku && !codes[v]) codes[v] = sku; });
-  };
-  const bc = ship.getSheetByName(TAB_BARCODE);
-  if(bc && bc.getLastRow() >= 2){
-    bc.getRange(2, 2, bc.getLastRow() - 1, 2).getValues().forEach(function(v){
-      const sku = String(v[0] || '').trim(), code = String(v[1] || '').trim();
-      if(sku && code) addCode(code, sku);
-    });
-  }
-  const bp = ship.getSheetByName(TAB_BARCODE_PATCH);
-  if(bp && bp.getLastRow() >= 2){
-    bp.getRange(2, 1, bp.getLastRow() - 1, 2).getValues().forEach(function(v){
-      const code = String(v[0] || '').trim(), sku = String(v[1] || '').trim();
-      if(sku && code) addCode(code, sku);
+  // 商品圖：有規格圖用規格圖
+  const im = ship.getSheetByName(TAB_IMAGE);
+  if(im && im.getLastRow() >= 2){
+    im.getRange(2, 1, im.getLastRow() - 1, 3).getValues().forEach(function(v){
+      const it = items[String(v[0] || '').trim()];
+      if(it && !it[4]) it[4] = String(v[2] || '').trim() || String(v[1] || '').trim();
     });
   }
   stat.codes = Object.keys(codes).length;
@@ -1083,6 +1101,35 @@ function writeCatalog_(strs, meta, onlyBuckets){
 }
 
 // 讀整份主檔（每一桶的 JSON 字串）
+// 賣完的商品會從 ERP 庫存表消失（ERP 只匯出有庫存的），價格也跟著不見。
+// 同步時看上一份主檔：ERP 這次沒有、上次有 ERP 價格的，把上次的品名、規格、定價、特惠價、圖留下來，各倉庫存記 0，
+// 標成 noerp（畫面會寫「ERP 目前沒有這個品號」）。重新進貨回到 ERP 後就以 ERP 為準。
+function carryOverErp_(items, stockLen){
+  let strs = null;
+  try{ strs = readCatalogStrs_(); }catch(e){ strs = null; }
+  if(!strs) return 0;
+  const zero = []; for(let i = 0; i < stockLen; i++) zero.push(0);
+  let n = 0;
+  strs.forEach(function(str){
+    if(!str) return;
+    let o; try{ o = JSON.parse(str); }catch(e){ return; }
+    Object.keys(o.i || {}).forEach(function(sku){
+      const old = o.i[sku];
+      if(!old || (old[2] === '' && old[3] === '')) return;   // 上次也沒有 ERP 價格：沒什麼好留
+      const cur = items[sku];
+      if(!cur){
+        items[sku] = [old[0], old[1], old[2], old[3], old[4] || '', [], zero.slice(), '', '', 0, 'noerp'];
+        n++;
+      }else if(cur[10] === 'noerp' && cur[2] === '' && cur[3] === ''){
+        cur[2] = old[2]; cur[3] = old[3];
+        if(!cur[1]) cur[1] = old[1];
+        if(!cur[4]) cur[4] = old[4] || '';
+        n++;
+      }
+    });
+  });
+  return n;
+}
 function readCatalogStrs_(){
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_CATALOG);
   if(!sh || sh.getLastRow() < 2) return null;
@@ -1101,6 +1148,7 @@ function syncCatalog_(){
   return withLock_(function(){
     if(staff && staff.length) writeStaffMirror_(staff);
     const posRows = mergePosShopee_(ext.items);
+    const carried = carryOverErp_(ext.items, (ext.stat.stockNames || []).length);
     const strs = bucketize_(ext.items, ext.codes);
     const count = Object.keys(ext.items).length;
     try{ PropertiesService.getScriptProperties().setProperty('stockNames', JSON.stringify(ext.stat.stockNames || [])); }catch(e){}
@@ -1110,6 +1158,7 @@ function syncCatalog_(){
     if(w.changed || !searchChunks) searchChunks = writeSearchIndex_(buildSearchText_(ext.items));
     return {ok: true, version: w.version, changed: w.changed, count: count, codes: ext.stat.codes, searchChunks: searchChunks,
             erp: ext.stat.erp, weekly: ext.stat.weekly || 0, posShopee: posRows,
+            fromBarcode: ext.stat.fromBarcode || 0, fromWsLoc: ext.stat.fromWsLoc || 0, carried: carried,
             stockNames: ext.stat.stockNames || [], wsLoc: ext.stat.wsLoc, swLoc: ext.stat.swLoc, swLocTab: ext.stat.swLocTab || '',
             swLocHead: ext.stat.swLocHead || null, erpHead: ext.stat.erpHead || null, stockHeaderFrom: ext.stat.stockHeaderFrom || '',
             bytes: strs.reduce(function(a, s){ return a + s.length; }, 0), ms: Date.now() - t0};
@@ -1187,6 +1236,7 @@ function itemFromCatalog_(sku, rec, withImage){
   if(rec[6]){ const names = stockNames_(); x.stock = rec[6].map(function(q, i){ return {name: names[i] || ('倉' + (i + 1)), qty: q}; }); }
   x.stockTotal = rec[9] === undefined ? '' : rec[9];
   x.wsLoc = rec[7] || ''; x.swLoc = rec[8] || '';
+  x.noErp = rec[10] === 'noerp';
   return x;
 }
 function catalogLookupCore_(list, withImage){
