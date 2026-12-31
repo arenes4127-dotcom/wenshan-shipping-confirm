@@ -740,7 +740,7 @@ document.addEventListener('click', function(e){
   if(e.target.classList && e.target.classList.contains('mask')) e.target.classList.remove('show');
 });
 $('imgMask').addEventListener('click', function(){ this.classList.remove('show'); });
-$('cam').addEventListener('click', function(){ CamScan.open(function(code){ code = String(code).trim().replace(/^\*+|\*+$/g, ''); $('q').value = code; const sku = catalog && (catalog.codes[code] || (catalog.items[code] ? code : '')); if(sku) show(sku); else { renderResults(code); toast('err', '找不到 ' + code); } }); });
+$('cam').addEventListener('click', function(){ CamScan.open(function(code){ code = String(code).trim().replace(/^\*+|\*+$/g, ''); $('q').value = code; const sku = catalog && (catalog.codes[code] || (catalog.items[code] ? code : '')); if(sku) show(sku); else { renderResults(code); toast('err', search(code).list.length ? '條碼對不到單一商品，請從清單選' : '找不到 ' + code); } }); });
 $('chipStore').addEventListener('click', openSettings);
 $('setSave').addEventListener('click', saveSettings);
 $('reload').addEventListener('click', async function(){
